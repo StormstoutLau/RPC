@@ -2098,9 +2098,11 @@ Scott 提供外部诊断清单后，我按第 2 条（**网卡绑定 ⇒ 静默�
   ★ **推荐**：只跑这一次 ⇒ (丙)/(甲)；要变一等公民 ⇒ (乙) 并**先裁**"要不要为审计类任务开第三个档"。
 - ★★ **2026-10-20 续③（用户：「如何体现 RPC 集群的价值 / 充分利用集群潜力」）** —— 稿新增 **§12 三层分工**：
   **L-A 产出与判定**（主控 · 唯一有写权 · 异基座 OpenRouter 档）· **L-B 站上独立核**（≥2 站 · 与 L-A **不同族**：
-  glm-5.3-flash / qwen3.8-flash-next · **只做不需 repo 的核**）· **L-C 判官**（eview · **跨族** ⇒ 把异基座从【声明】升为【可机判】）。
+  glm-5.3-flash / qwen3.8-flash-next · **只做不需 repo 的核**）· **L-C 判官**（
+eview · **跨族** ⇒ 把异基座从【声明】升为【可机判】）。
   ★★ **关键洞察：分工由物理约束推出** —— 站上**挂不到 F: 盘** ⇒ 站在站上的角色**结构上不可能违反卡 §0.1**（只读义务）。
-  ★★ **并把问题切开**：§10 的 (C)（eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写**
+  ★★ **并把问题切开**：§10 的 (C)（
+eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写**
   ⇒ ★ **零改造成本即可用上 RPC**：L-A 手工 · L-B/L-C 走 RPC。★ 全部读数见稿 §12（**不在此重述**）。
 - ★★ **2026-10-20 续②（用户令「先修正卡面描述，将 `deepseek` 加入排除清单」）** —— **改的是 `F:\Full_Weather` 的卡**
   （**不动 RPC**）：**四处**同源更正 = front-matter 注释 · 正文 **§0.2 异基座条款** · **§6 禁止事项** · **§7 交接表「目标模型」格**；
@@ -2109,6 +2111,18 @@ Scott 提供外部诊断清单后，我按第 2 条（**网卡绑定 ⇒ 静默�
   ⚠ **改后必办**：该卡是 **tracked 文件** ⇒ 改动**令其工作树变脏**（实测 `git status --porcelain` =
   ` M spec/p019-independent-verification/TASK-CARD.md`）⇒ ★ **必须由产出方提交**，
   否则卡 §3 **Step 0** 会**当场 `BLOCKED_DIRTY` 停机**（= §6(A) 那条复活）。★ 全部读数见稿 §11.4（**不在此重述**）。
+
+
+- **2026-12-11 — D6/D7 P0 批次（O-190 + O-09）Step 1–3**：
+  ① **O-190 权限模型**：Step 1 调研 v1.3 + Step 2 独立审查（MiniMax-M2.7，PASS-WITH-ISSUES，8 条 findings 全回写）
+  + Step 3 设计 v1.0（[DESIGN.md](specwf/d7-p3-1-permissions/DESIGN.md)）。现状订正：「不得自审」
+  （`Resolve-SelfReviewGuard` L6298-6338）与 J-1/J-2 判定本体（`rpc_docs.py` L241/L267）**已落**，
+  缺口收敛为 **PERM-1..4**（产物未改写 / 能力裁剪 / `input_hash` / 已加载快照），物理隔离**明确后置**。
+  ② **O-09 BS-1**：Step 2 复核 + **T3 收口（零代码）**，`isolate-xdg` 适用条件/边界/默认策略写入
+  [CROSS-PROJECT-WORK-STANDARD.md](CROSS-PROJECT-WORK-STANDARD.md) §4（升 v1.1）。
+  ③ **订正**：BS-1 RESEARCH v1.4 修正对 O-10/O-11「均未闭环」的误述（以台账 L53-54 与本文 L1943 为准）。
+  门禁：`doc-index` 重生成 273 篇 PASS；`doclinks`/`doc-frontmatter`/`md-tables`/`doc-status` 4 绿；
+  **Step 4 独立审查待做**（不得读成设计已定稿）。
 
 ***
 

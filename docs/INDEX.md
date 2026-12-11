@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **242** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **247** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -191,6 +191,7 @@
 | [证明状态图（P3）—— AND-OR 超图领域语义与最小闭环设计](../spec/d6-agent-standard/PROOF-STATE-GRAPH.md) | `—` | spec | — | — |
 | [D6 开放项：优先级分析与修复计划（2026-09-21）](../spec/d6-agent-standard/REMEDIATION-PLAN.md) | `—` | spec | — | — |
 | [RESEARCH: F:\Cpp_Hub 调用三台工作站执行之规范调研](../spec/d6-agent-standard/RESEARCH_2026-09-12_Cpp_Hub_3station.md) | `—` | spec | — | — |
+| [D6/D7 开发流程规范指针（F:\Spec_Workflow）](../spec/d6-agent-standard/SPEC-WORKFLOW-POINTER.md) | `—` | spec | — | — |
 | [model-flavor 吞吐基准表（O-25 P0-①）](../spec/d6-agent-standard/THROUGHPUT-BASELINE.md) | `—` | spec | — | — |
 | [U-1 产物身份规范（内容寻址）](../spec/d6-agent-standard/U1-ARTIFACT-IDENTITY.md) | `—` | spec | — | — |
 | [U-3 依赖边格式 Schema（统一基座 · 边）](../spec/d6-agent-standard/U3-EDGE-FORMAT.md) | `—` | spec | — | — |
@@ -201,6 +202,10 @@
 | [agent 证据链 —— 实现级可行性落档（DESIGN）](../spec/d6-agent-standard/evidence-chain/DESIGN.md) | `—` | spec | — | — |
 | [阶段 3-b 校准报告（20260918193642）](../spec/d6-agent-standard/evidence-chain/audits/AUDIT-JUDGE-20260918193642.md) | `—` | spec | — | — |
 | [阶段 3-b 校准报告（20260919004146）](../spec/d6-agent-standard/evidence-chain/audits/AUDIT-JUDGE-20260919004146.md) | `—` | spec | — | — |
+| [Step 2 独立审查报告（P0 批次：O-190 + O-09）](../spec/d6-agent-standard/specwf/_review/2026-12-11_step2.md) | `d6-agent-specwf-p0-step2-review` | design | verified | 2026-12-11 |
+| [调研：BS-1 isolate_db（O-09 跨工作区并行 opencode.db 隔离）](../spec/d6-agent-standard/specwf/bs-1-isolate-db/RESEARCH.md) | `bs-1-isolate-db-RESEARCH` | design | draft | 2026-12-11 |
+| [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | draft | 2026-12-11 |
+| [调研：D7-P3-1 权限模型（L2 只读凭据 → 可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/RESEARCH.md) | `d7-p3-1-permissions-RESEARCH` | design | draft | 2026-12-11 |
 | [设计文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/DESIGN.md) | `d6-strong-accept-DESIGN` | design | verified | 2026-09-09 |
 | [实施文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/IMPLEMENTATION.md) | `d6-strong-accept-IMPLEMENTATION` | implementation | verified | 2026-09-09 |
 | [调研文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/RESEARCH.md) | `d6-strong-accept-RESEARCH` | design | draft | 2026-09-09 |

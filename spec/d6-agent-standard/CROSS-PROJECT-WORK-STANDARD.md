@@ -3,7 +3,7 @@
 ***
 id: d6-agent-standard-CROSS-PROJECT-WORK-STANDARD
 type: standard
-version: 1.0
+version: 1.1
 status: finalized（成稿；集合既有规范，单一真值仍归各源文档）
 date: 2026-09-12
 scope: RPC(主控 Agent 编排) / Paper(D:\Paper) / Auto_Prover(F:\Auto_Prover) / Cpp_Hub(F:\Cpp_Hub) 等本地任务，跨 A/B/C 三机集群执行
@@ -45,7 +45,7 @@ D6 `DESIGN.md` 顶层目标已声明：为 RPC / Paper / Auto_Prover / Cpp_Hub �
 - `proj`（注册于 `agent-cli.ps1 $PROJECTS`）、`task`、`model`、`cli`、`sensitivity`
 - `readonly`、`timeout_s`、`continue-timeout-s`（续跑独立预算）
 - `accept-golden`（主控独立断言，`source`+`cmd`；实现/测试分离）
-- 可选：`isolate-xdg`（同站并行兜底）、`decompose`（拆片 A/B 并行）
+- 可选：`isolate-xdg`（同站并行兜底；**适用条件** = 同站上**并发 ≥2 个写任务**时置 `true`：每任务独立 `XDG_DATA_HOME=$W/.xdg`，消除 `opencode.db` 写锁串行化（O-09/BS-1，L1 实测 A/B=0.49、busy_hits=0）。**边界**：只隔离 data 目录，`~/.config/opencode`（provider/baseURL）仍共享；`memory.db` 以 symlink 保留；`--continue` 同 `$W` 同 XDG 不受影响。**默认关闭**：跨站各 1 并发（§5 第 5 条）优先，本闸只作同站兜底）、`decompose`（拆片 A/B 并行）
 - 可选（**"显式接受出网"家族**）：`review-model`（把该卡的 review 钉到指定 judge）、**`attach-egress: ok`**（**附件默认不出网** —— 有附件且后端会出网时，必须写它才放行；判据 = **可判性**，见 [REMEDIATION-PLAN §5.5.2](REMEDIATION-PLAN.md)）
 - 可选（2026-09-30 新增，`O-125` 候选① 已落）：**`backend: local|egress`** —— **显式选择执行后端**，
   把"内容档位"与"执行后端"两件事**分开声明**（原先 `sensitivity` 一个字段扛两个语义）。
@@ -108,3 +108,4 @@ D6 `DESIGN.md` 顶层目标已声明：为 RPC / Paper / Auto_Prover / Cpp_Hub �
 ## 9. 演进记录
 
 - **2026-09-13 · Auto_Prover 接入 D6（台账↔实现脱节修复）**: D6 审计发现规范 §5 声称 Auto_Prover 由 D6 派发执行，但 `agent-cli.ps1 $PROJECTS` 仅注册 paper/Cpp_Hub，执行 `agent-cli task auto_prover ...` 会抛 `unknown/missing project`。本轮将 `Auto_Prover='F:\Auto_Prover'` 注册进 `$Script:PROJECTS`（agent-cli.ps1 L42），并创建 `F:\Auto_Prover\.agentsync` 专属排除规则（27 条，剔除 `.venv-embed/`、`.hf-embed-cache/`、`download/`、`.trae/` 等本地大目录，规避 G4 200MB 同步上限）。已通过 AST 解析 0 错误 + `_fm_golden_test.ps1` 离线回归全 PASS + `Get-AgentsyncExcludes` 规则读取验证。注：Agent 工具受限无法直接写 `F:\`（沙箱仅限工作目录），.agentsync 经 Shell 落盘。
+- **2026-12-11 · `isolate-xdg` 适用条件成文（O-09 / BS-1 收口）**: §4 该字段原仅一行「同站并行兜底」，本轮补齐**适用条件**（同站并发 ≥2 写任务）、**边界**（config 共享 / `memory.db` symlink / `--continue` 不受影响）与**默认策略**（opt-in，跨站优先）；依据 = O-09 闭环证据与 `specwf/bs-1-isolate-db/RESEARCH.md`（v1.4）。零代码变更。

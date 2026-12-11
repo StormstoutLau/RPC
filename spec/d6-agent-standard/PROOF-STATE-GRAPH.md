@@ -18,7 +18,7 @@
 |---|---|---|
 | P1 | 补 `split` 的**汇聚语义**（先定义归并/冲突/责任） | **已落**（`D7-PROTOCOL-CONCLUSION-CONTRACT.md` §6，只定义、零实现） |
 | P2 | `G1` 决策表 + `multi-round.yaml` 的轮数上限变**可机判** | **已落**（`doc_caps` 口径） |
-| **P3（本件）** | **证明状态图最小闭环** = AND-OR 超图 + 依赖聚合 + verifier 闭环 + 最简搜索策略 | **本文档 = 设计段** |
+| **P3（本件）** | **证明状态图最小闭环** = AND-OR 超图 + 依赖聚合 + verifier 闭环 + 最简搜索策略 | **本文档 = 设计段**；★ **2026-12-11 回写：实施段已在 `F:\Auto_Prover` 落地（T12 `proof_graph.py` + 31 tests passed）** |
 | P4 | 把**执行外壳**换成图引擎（须另立 ADR） | 未开始（前置未满足） |
 
 **本文档只做 P3 的「设计段」，零实现** —— 与 P1 的同款姿势（`D7-PROTOCOL-CONCLUSION-CONTRACT.md` §6 逐字写着「只定义、零实现」）。
@@ -235,6 +235,8 @@ root: ⊢ a + b = b + a                      (goal: G0)
 ---
 
 ## 9. 未实测登记
+
+> ★ **2026-12-11 回写**：实施段已在 `F:\Auto_Prover` 落地 —— `proof_pipeline/proof_graph.py`（`norm_goal` / `HyperEdge` / `ProofGraph` / `aggregate` / `coerce_verdict` / `best_first_search`）+ `tests/test_t12_proof_graph_semantics.py` / `test_t12_proof_graph_aggregation.py` **31 passed**；配套 `case_sanitizer.py`（输入净化）、`heuristic_calibration.py`（D070 启发式校准）、`t12_input.py`（D071 输入池）。本文档的设计语义未改；**图语义判据仍归 `F:\Auto_Prover\tests/`，不进本仓门禁**（§10.5 约定）。
 
 > ⚠ 本节是**自愿声明**：本文件逃逸 `spec-untested` / index-sync（见 §2.3），**无门禁背书**。
 
