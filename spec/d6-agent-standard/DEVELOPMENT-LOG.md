@@ -2143,6 +2143,20 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   边界：U-11 task e2e、U-12 local CLI 成功路、U-3 trim 行为级；RULE-5 异构复审留独立会话。
   本批按用户裁定**一次性提交**（代码 + 四文档 + 报告）。
 
+- **2026-12-12 — O-190 RULE-5 异构第二会话复审 + 修复**：复审者 `halogen-qwen3.8-flash-next`
+  （C 站 8743，原生 262144 ctx；与实施者异构基座、独立会话、首审最终交付态 `354bd806`）。
+  任务书 + 材料包 14 件（全取提交原始字节）scp 站上 `/tmp/review/rule5/`；temperature=0，
+  prompt 53,289 tok / reasoning 27,878 tok。结论**有条件通过**（7×P2 + 7×P3）：
+  抓出 **C-71 漏回填**（实数 67☑+1☐，声称 68☑ 不成立）、**盲判 hash 输入仍走 `ConvertTo-Json`**
+  （跨版本不可复算）、**PERM-3 product 截断只单向**（超长可绕 trim）、**站空快照落 n/a**
+  （违背 N5 冻结 unknown）等 4 阻塞。实施侧逐项复核（纠 1 误报：时间戳实为 Z 形；
+  1 不采纳：盲判双算同源）后修复：TDD 红 731/1 → 绿 **732/0**；lib ALL PASS；
+  quick 44/2/0；`_models_snapshot.sh` 补 `/slots` 回退 + trap 清理（8743 真跑零残留）；
+  perm 提取改容错（缺失走 FAIL 分支，与 C-22 声称一致）。文档 DESIGN **v1.7** /
+  IMPLEMENTATION **v1.4**（§13.6）/ CHECKLIST **v1.1**（68 ☑ 复真）/ ARCHITECTURE **v1.2**；
+  报告 [rule5](specwf/_review/2026-12-12_rule5.md)。复审后 qwen4-test 容器 stop 保留、
+  qwen38-review 容器按需清理。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

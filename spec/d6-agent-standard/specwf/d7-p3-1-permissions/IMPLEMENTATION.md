@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.3
+version: 1.4
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -146,6 +146,7 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 - **canonical 行**：固定键序 `bytes, judge_chars, name, original_chars, projection, role, sha256, truncated`；手工拼 JSON：数字裸写、布尔 `true/false`、字符串仅转义 `\` `"` 与 `<0x20`（`\u00XX`），**非 ASCII 原样输出**。
 - `input_hash = "sha256:" + Get-Sha256Text(join("\n", canonical_lines))`；空 manifest ⇒ `state='empty'`、`hash=''`。
 - **文件工件**（product/card）的 `sha256` 一律 `Get-FileHash` **原始字节**口径（F7）；**断言行**用 `Get-Sha256Text(断言块文本)`。
+- **断言块文本构造**（RULE-5 #2 冻结，2026-12-12）：`assertionText = '[' + 逐条 '"' + ConvertTo-JsonEscapedString(条目) + '"' 以 ',' 连接 + ']'`——**禁用 `ConvertTo-Json`**（它是 `blindHash` 的哈希输入，跨 PS 版本转义不同 ⇒ 不可复算，与 manifest 同纪律）。
 - 夹具钉一条**含中文 `name` 的期望哈希字面量** ⇒ PS5.1/7.x 必须同值。
 
 ### 4.3 四要素 → 判据（实现层）
@@ -426,6 +427,27 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | M3 | P2 | `Build-JudgePrompt` 加 `-Facts` 回传 `card_projection` 实际串；卡 `JudgeChars` 取其长度（不再平行重建） |
 | P3-a | P3 | card 投影**空段丢弃**（仅非空段 `\n` 连接） |
 | P3-b | P3 | `$taskLine`/`$body` 取 front-matter **值**（不含键名/`---`） |
+
+### 13.6 RULE-5 异构第二会话复审回写（2026-12-12，v1.4）
+
+复审者：`halogen-qwen3.8-flash-next`（C 站 8743，独立会话/异构基座，与实施者不同模型家族）；报告 [rule5](../_review/2026-12-12_rule5.md)。结论**有条件通过**（7×P2 + 7×P3；4 项阻塞条件全部修复）。
+
+| # | 级别 | 回写（v1.4 + 代码） |
+|---|---|---|
+| #1 | P2 | CHECKLIST C-71 漏回填 ☐ ⇒ 按 `git show 354bd806` 零触及 self_review_guard 的证据回填 ☑；计数 68 ☑ 复真；脚注 C-01..C-71 |
+| #2 | P2 | 盲判 `assertionText` 弃 `ConvertTo-Json -Compress` ⇒ 手工 JSON 数组（`ConvertTo-JsonEscapedString`）；§4.2 冻结构造式 |
+| #3 | P2 | `Test-Perm3Input` 补 product 路定义式反向机判（超 40000 未截断 ⇒ fail）；夹具反例红（731/1）→ 绿（732/0）；DESIGN v1.7 规则 ③ |
+| #4 | P2 | `Get-ReviewLoadedSnapshot` 站空/站不可解析 ⇒ `unknown` 快照（原 `$null` 落 n/a 违背本文件 §7.2 冻结口径）；C-44 证据订正 |
+| #5 | P2 | `_models_snapshot.sh` 补 llama-server `/slots` 回退；`source` 如实记录实际端点（DESIGN §3.5 v1.2 冻结口径落地）；C 站 8743 真跑验证 |
+| #6 | P2 | 「新增 11 纯函数」为漏计 ⇒ **12**（`ConvertTo-JsonEscapedString`）；C-09/Step 9 报告同步订正 |
+| #7 | P2 | 夹具 perm 12 函数提取改**容错**（缺失 ⇒ 跳过 + 提示，走「函数缺失」FAIL 分支）；其余函数保持 throw |
+| #8 | P3 | ARCHITECTURE §3.1 `loaded_snapshot` 字段行补 `station/endpoint`（与实现 7 键一致） |
+| #9 | P3 | **不采纳**：盲判 entry.sha256 与 BlindHash 同源同语句派生（同一字符串两次哈希），交叉校验不增独立证据 |
+| #10 | P3 | **复核不成立**：代码用 `[DateTime]::UtcNow.ToString('o')`，Kind=Utc 的 round-trip 以 `Z` 结尾，与文档示例一致 |
+| #11 | P3 | `_models_snapshot.sh` 临时件 trap EXIT 清理（C 站真跑验证 `/tmp/_models_snapshot_*.json` 零残留） |
+| #12 | P3 | `Invoke-Judge` local 分支：临时目录创建/配置写入纳入 try（失败走 JUDGE_LOCAL_FAIL 记因，不再泄漏 `$td`） |
+| #13 | P3 | C-42 补后续动作（随下次跨租户 e2e 批次真跑） |
+| #14 | P3 | C-27 反例计数订正：8 条（原写 9 漏准）+ #3 补 1 ⇒ 复跑后如实 9 条 |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

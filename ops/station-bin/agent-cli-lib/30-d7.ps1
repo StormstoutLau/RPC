@@ -305,6 +305,9 @@ function Test-Perm3Input {
         }
         if ($proj -eq 'head+tail:20000' -and -not $tr) { return 'fail' }
         if ($proj -eq 'full' -and $tr) { return 'fail' }
+        # RULE-5 复审 finding#3（2026-12-12）：DESIGN §3.4「product 路 truncated = original_chars > 40000」为定义式
+        #   ⇒ 双向都要机判：超 40000 却未截断 = 绕过 trim 策略（判官被喂全量长文）。
+        if ($role -eq 'product' -and $oc -gt 40000 -and -not $tr) { return 'fail' }
     }
     if ($BlindManifest) {
         $b = @($BlindManifest)

@@ -101,13 +101,20 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 # B2 (2026-10-01): **P3 回收 / P4a-P4b-P5** 的**纯**那半（产 RunReport / 相序列 / 产 Verdict）
 #   ⚠ 有副作用的那半（`Invoke-D7Cli` / `Write-D7Report` / `Write-D7Adjudication`）**刻意不提取** ——
 #     它们起子进程；只在本夹具里做**接线形态**断言（判据本体由 py 侧用例覆盖）。
-'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict',
-# D7-P3-1 / O-190（2026-12-12）：权限模型纯函数（PERM-1..4 + manifest/hash/capability）
-'ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
-'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
-'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection')) {
+'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict')) {
     $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
     if (-not $f) { throw "$nm not found in agent-cli.ps1" }
+    Invoke-Expression $f.Extent.Text
+}
+# D7-P3-1 / O-190（2026-12-12）：权限模型纯函数（PERM-1..4 + manifest/hash/capability）
+# ★ RULE-5 复审 finding#7（2026-12-12）：perm 12 函数改**容错提取** —— 缺失 ⇒ 跳过 + 显式提示，
+#   行为用例走下方「函数缺失」FAIL 分支（RED 可观测性：函数缺失只记 FAIL，**不中断**夹具，
+#   与 C-22 声称一致）；其余函数保持 throw（清单与库漂移 = 夹具自身失真，必须响）。
+foreach ($nm in @('ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
+                  'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
+                  'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection')) {
+    $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
+    if (-not $f) { Write-Host ("PERM-EXTRACT-SKIP: {0} 缺失 ⇒ 行为用例走「函数缺失」FAIL 分支（不中断）" -f $nm); continue }
     Invoke-Expression $f.Extent.Text
 }
 
@@ -3553,6 +3560,10 @@ if (Get-Command Test-Perm3Input -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-3 card 1500/1100 pass（N1 回归钉）" ((Test-Perm3Input -Manifest @($mCard) -ManifestState 'ok' -InputHash (Get-InputHash @($mCard)).hash) -eq 'pass')
     $mCardWide = New-ManifestEntry -Role 'card' -Name 'c' -Sha256 'sha256:ee' -Bytes 1100 -OriginalChars 1100 -JudgeChars 1500 -Projection 'task+body+accept+golden'
     Assert-True "perm⑨: PERM-3 card judge>orig fail" ((Test-Perm3Input -Manifest @($mCardWide) -ManifestState 'ok' -InputHash (Get-InputHash @($mCardWide)).hash) -eq 'fail')
+    # RULE-5 复审 finding#3（2026-12-12）：DESIGN §3.4 冻结口径「product 路 truncated = original_chars > 40000」是**定义式（双向）**
+    #   ⇒ product 超 40000 却 full/未截断 = 违背口径（判官被喂全量长文，绕过 trim 策略）⇒ 必须机判 fail。
+    $mBigFull = New-ManifestEntry -Role 'product' -Name 'big.txt' -Sha256 'sha256:ee' -Bytes 41000 -OriginalChars 41000 -JudgeChars 41000 -Projection 'full'
+    Assert-True "perm⑨: PERM-3 product 超长未截断 fail（RULE-5 #3）" ((Test-Perm3Input -Manifest @($mBigFull) -ManifestState 'ok' -InputHash (Get-InputHash @($mBigFull)).hash) -eq 'fail')
     Assert-True "perm⑨: PERM-3 empty+hash fail" ((Test-Perm3Input -Manifest @() -ManifestState 'empty' -InputHash 'sha256:x') -eq 'fail')
     Assert-True "perm⑨: PERM-3 empty 无 hash pass" ((Test-Perm3Input -Manifest @() -ManifestState 'empty' -InputHash '') -eq 'pass')
     $aText = 'A1 counting'

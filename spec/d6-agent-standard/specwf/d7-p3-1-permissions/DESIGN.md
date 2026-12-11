@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.6
+version: 1.7
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -114,7 +114,7 @@ upstream: null
 - **口径**（Step 4 F-S4-1 / Step 6 F1 / 复审 N1 回写）：`original_chars` = 来源文件字符数；`judge_chars` = 判官实际收到的投影字符数（**实测**，含截断标记串）；**product 路** `truncated = original_chars > 40000`，**card / assertions 路恒 `false`**；`projection=full` 时 `judge_chars = original_chars`，`head+tail:20000` 时 `judge_chars ≥ 40000`（= 40000 + 标记串长度）。manifest 记**来源工件哈希**，`projection` 记**文本投影**（card = `task+body+accept+golden`，不含其他 front-matter）。
 - **`input_hash` 规范**（Step 4 F-S4-2 / Step 6 F4 回写）：逐条按 `json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(",", ":"))` 的**等价语义**手工序列化（固定 8 键升序、非 ASCII 原样、仅转义 `\` `"` 与控制符），按 manifest 顺序用 `"\n"` 连接后取 `"sha256:" + sha256(UTF-8 bytes)`；**不做冒号拼接**。空 manifest ⇒ **不写 `input_hash`**，改写 `metadata.manifest_state="empty"`（不伪造哈希）。
 - 落点：`review.json.metadata.input_manifest` + `metadata.input_hash`；盲判路径（`review-blind=true`）另落 `review.json.blind.input_manifest`（`role=assertions`，`projection=assertions-digest`）。
-- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`，出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ 截断/投影自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000`；`projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars`；`projection=task+body+accept+golden ⇒ judge_chars≤original_chars`（卡文件含 front-matter，投影是其子集）；`bytes` 仅作体积记录；④ `projection` 在封闭枚举 `{full, head+tail:20000, task+body+accept+golden, assertions-digest}` 内，且 `role=assertions ⇒ projection=assertions-digest`；⑤ `manifest_state=empty` 时不得出现 `input_hash`；⑥ 若 `blind.input_manifest` 存在 ⇒ 恰好 1 条 `role=assertions`、`projection=assertions-digest`，且 hash == `sha256(断言块文本)`；不存在 ⇒ 跳过（不判 fail）。
+- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`，出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ 截断/投影自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000`；`projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars`；`projection=task+body+accept+golden ⇒ judge_chars≤original_chars`（卡文件含 front-matter，投影是其子集）；**`role=product ∧ original_chars>40000 ∧ truncated=false ⇒ fail`（product 路 `truncated = original_chars > 40000` 是定义式 ⇒ 双向都要机判，防超长 product 以 `full` 绕过 trim 策略 —— RULE-5 #3 补）**；`bytes` 仅作体积记录；④ `projection` 在封闭枚举 `{full, head+tail:20000, task+body+accept+golden, assertions-digest}` 内，且 `role=assertions ⇒ projection=assertions-digest`；⑤ `manifest_state=empty` 时不得出现 `input_hash`；⑥ 若 `blind.input_manifest` 存在 ⇒ 恰好 1 条 `role=assertions`、`projection=assertions-digest`，且 hash == `sha256(断言块文本)`；不存在 ⇒ 跳过（不判 fail）。
 - **与 J-2 的关系**：J-2（`cross_input_verdict`，`rpc_docs.py` L267）继续用两侧 prompt 摘要，**本批不替换**（存量审计口径不断裂）；新增 `J-2b`（artifact 级）作为补充判据，灰度报数。理由：`prompt_hash` 混入模板/runId ⇒ 两侧不同只能当下界；`input_hash` 才是"看到的工件集合"。
 - **被拒方案**：用 `input_hash` 直接替换 `prompt_sha256` / `prompt_hash`。代价 = 存量 `agent_pair_audit` 读数断裂，且 prompt 摘要仍能证明"载荷不同"（下界有效）。
 
@@ -277,6 +277,8 @@ upstream: null
 **v1.5（Step 6 第三轮复审期间）**：`truncated` 明确为 **product 路独有**（`>40000`），card/assertions 恒 `false`；来源 = 第三轮 P3-e（通用式与 §4.2 未对齐）。
 
 **v1.6（Step 8 一致性审查）**：补齐 PERM-3 规则 ⑥（盲判断言行）、`manifest_state`/`checked_at` 进 C2/C5、`profile_sha256` 改配置文本口径、快照路由与 N5/U-10 对齐、术语「盲写=输入面受控」；**仅文档对齐，无判据语义变化**。
+
+**v1.7（RULE-5 异构第二会话复审，2026-12-12）**：PERM-3 规则 ③ 补 product 路定义式的**反向机判**（`role=product ∧ original_chars>40000 ∧ truncated=false ⇒ fail`）——复审抓出原判据只单向（`truncated=true ⇒ …`），超长 product 以 `full` 投影可绕过 trim 策略；夹具补反例（红→绿）。同批：盲判断言块文本序列化禁用 `ConvertTo-Json`（复用 `ConvertTo-JsonEscapedString` 手工 JSON 数组，与 manifest 同纪律）；`Get-ReviewLoadedSnapshot` 站空/站不可解析 ⇒ `unknown` 快照（不再借道 `$null` 落 `n/a`）；`_models_snapshot.sh` 补 llama-server `/slots` 回退且 `source` 如实记录（§3.5 v1.2 冻结口径落地）。
 
 ## 10. 参考文献
 

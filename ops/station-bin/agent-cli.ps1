@@ -496,13 +496,24 @@ function Get-LoadedSnapshot {
 
 function Get-ReviewLoadedSnapshot {
     # 仅 `http-local ∧ 无 REVIEW_HTTP_BASE`（站上直发）才探站；其余 n/a（DESIGN N5/U-10）。
+    # ★ RULE-5 复审 finding#4（2026-12-12）：IMPL §7.2/N5 冻结「站为空 ⇒ unknown（不猜）」——
+    #   站空/站名不可解析是「**该判而判不了**」⇒ 记 unknown 快照（PERM-4 unknown），
+    #   **不得**借道 $null 落成 n/a（n/a = 不适用，语义不同）。
     param($Judge)
     if ([string]$Judge['type'] -ne 'http-local') { return $null }
     if ($env:REVIEW_HTTP_BASE) { return $null }
     $st = [string]$Judge['station']
-    if (-not $st) { return $null }
+    if (-not $st) {
+        return [ordered]@{ captured_at = [DateTime]::UtcNow.ToString('o'); station = ''
+            endpoint = ''; status = 'unknown'; models = @()
+            slots = [ordered]@{ total = 0; busy = 0; queue = 0 }; source = 'station-empty' }
+    }
     $hn = Get-TargetHost $st
-    if (-not $hn) { return $null }
+    if (-not $hn) {
+        return [ordered]@{ captured_at = [DateTime]::UtcNow.ToString('o'); station = $st
+            endpoint = ''; status = 'unknown'; models = @()
+            slots = [ordered]@{ total = 0; busy = 0; queue = 0 }; source = 'station-unresolved' }
+    }
     return (Get-LoadedSnapshot -Station $st -HostName $hn -Port 8080)
 }
 
@@ -6144,15 +6155,17 @@ echo "REVIEW_B64_END"
             }
             $m = $env:REVIEW_MAIN_MODEL
             if (-not $m) { $m = 'local/nemotron' }   # in-cluster model, NOT outbound gateway (local-only safe)
+            # ★ RULE-5 复审 finding#12（2026-12-12）：临时目录创建/配置写入**纳入 try** ——
+            #   此前在 try 外，失败即泄漏 $td 且不走失败路（无 trim_error 记因）。
             $td = Join-Path $env:TEMP ("agent-judge-" + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $td -Force | Out-Null
-            $cfgPath = Join-Path $td 'opencode.json'
-            if ($TrimProfile -and $TrimProfile['text']) {
-                [IO.File]::WriteAllText($cfgPath, [string]$TrimProfile['text'], (New-Object System.Text.UTF8Encoding $false))
-            }
             $oldCfg = $env:OPENCODE_CONFIG
             $pushed = $false
             try {
+                New-Item -ItemType Directory -Path $td -Force | Out-Null
+                $cfgPath = Join-Path $td 'opencode.json'
+                if ($TrimProfile -and $TrimProfile['text']) {
+                    [IO.File]::WriteAllText($cfgPath, [string]$TrimProfile['text'], (New-Object System.Text.UTF8Encoding $false))
+                }
                 if (Test-Path -LiteralPath $cfgPath) { $env:OPENCODE_CONFIG = $cfgPath }
                 Push-Location $td; $pushed = $true
                 $tf = Join-Path $td 'judge-in.txt'
@@ -7045,7 +7058,10 @@ function Invoke-Review {
         }
         else {
             # D7-P3-1 / O-190：盲判行的输入面（断言块文本；PERM-3 规则 6）
-            $assertionText = (@($ab['assertions']) | ConvertTo-Json -Compress -Depth 6)
+            # ★ RULE-5 复审 finding#2（2026-12-12）：此文本是 blindHash 的**哈希输入** ⇒ 与 manifest 同纪律，
+            #   **禁用 ConvertTo-Json**（跨 PS 版本转义不同 ⇒ 哈希不可复算，Step 6 F4 同族）；
+            #   改手工 JSON 数组（复用 ConvertTo-JsonEscapedString，非 ASCII 原样、仅转义 \ " 控制符）。
+            $assertionText = '[' + ((@($ab['assertions']) | ForEach-Object { '"' + (ConvertTo-JsonEscapedString ([string]$_)) + '"' }) -join ',') + ']'
             $blindEntry = New-ManifestEntry -Role 'assertions' -Name 'assertions' `
                 -Sha256 ('sha256:' + (Get-Sha256Text $assertionText)) `
                 -Bytes ([Text.Encoding]::UTF8.GetByteCount($assertionText)) `

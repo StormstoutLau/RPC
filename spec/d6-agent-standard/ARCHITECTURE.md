@@ -4,8 +4,8 @@
 
 id: d6-agent-standard-ARCHITECTURE
 type: architecture
-version: 1.1
-status: verified（与 DESIGN v1.4 / IMPLEMENTATION v1.2 实况对齐，2026-09-04；v1.1 补复杂度路由 M3/契约字段 + wrapper 稳定性 preflight/exit12，2026-09-07）
+version: 1.2
+status: verified（与 DESIGN v1.4 / IMPLEMENTATION v1.2 实况对齐，2026-09-04；v1.1 补复杂度路由 M3/契约字段 + wrapper 稳定性 preflight/exit12，2026-09-07；v1.2 §3.1 `loaded_snapshot` 补 `station/endpoint` 键与实现 7 键对齐 —— RULE-5 复审 #8，2026-12-12）
 date: 2026-09-04
 depends: \[d6-agent-standard-DESIGN v1.4 (approved), d6-agent-standard-IMPLEMENTATION v1.2, d6-agent-standard-CHECKLIST v1.0 (验收通过)]
 upstream: \[d6-agent-standard-DESIGN, ADR-0002]
@@ -155,7 +155,7 @@ upstream: \[d6-agent-standard-DESIGN, ADR-0002]
 
 | 文件 | 字段 | 语义 | 缺失时 |
 |---|---|---|---|
-| `run.json` | `loaded_snapshot` | 派发前站上引擎快照（`status/models/slots/source/captured_at`） | legacy 忽略 |
+| `run.json` | `loaded_snapshot` | 派发前站上引擎快照（7 键：`station/endpoint/status/models/slots/source/captured_at`） | legacy 忽略 |
 | `review.json.metadata` | `input_manifest` / `input_hash` / `manifest_state` | 判官可见工件清单与可复算哈希 | 不判（legacy） |
 | `review.json.metadata` | `capability {transport,tools,trimmed,profile_sha256}` | 判官能力档（PERM-2） | 不判（legacy） |
 | `review.json.metadata` | `judge_loaded_snapshot` | review 侧引擎快照（仅 http-local 站上直发） | 不写（n/a） |
