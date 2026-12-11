@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.1
+version: 1.2
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -118,7 +118,7 @@ upstream: null
 
 ### 3.5 D5 站 ↔ 已加载模型（运行时快照，fail-closed）
 
-- 采集点：本地引擎派发前 / review 前，复用 `Invoke-SlotGate`（L419-455）的 SSH 探测路径，取 `GET :8080/v1/models` 与 `/slots`。
+- 采集点：本地引擎派发前 / review 前，复用 `Invoke-SlotGate`（L419-455）的 SSH 探测路径，取 `GET :8080/v1/models` 与**槽位面**（studio = `/api/inference/active-generations`，见 `_slot_gate.sh` L18；llama-server 回退 `/slots`）。
 - **`loaded_snapshot` 字段**（新落点）：
 
 ```json
@@ -129,7 +129,7 @@ upstream: null
   "status": "ok",
   "models": [{"id":"MiniMax-M2.7-...","loaded":true,"context_length":32768}],
   "slots": {"total":4,"busy":0,"queue":0},
-  "source": "/v1/models+/slots"
+  "source": "/v1/models+active-generations"
 }
 ```
 
@@ -265,6 +265,8 @@ upstream: null
 | F-S4-6 | P3 | §3.2 明确本批只机判产物，目录级写面后置（U-7） |
 
 设计版本升至 **v1.1**，`status: verified`；结论方向未变。
+
+**v1.2（Step 5 期间）**：槽位面端点按 `_slot_gate.sh` L18 澄清为「studio = `/api/inference/active-generations`，llama-server 回退 `/slots`」——**事实澄清，非结论变更**；Step 4 的 6 条 findings 处置不受影响。
 
 ## 10. 参考文献
 

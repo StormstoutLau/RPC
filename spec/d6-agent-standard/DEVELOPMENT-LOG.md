@@ -2123,7 +2123,9 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   ③ **订正**：BS-1 RESEARCH v1.4 修正对 O-10/O-11「均未闭环」的误述（以台账 L53-54 与本文 L1943 为准）。
   门禁：`doc-index` 重生成 273 篇 PASS；`doclinks`/`doc-frontmatter`/`md-tables`/`doc-status` 4 绿；
   **Step 4 独立审查完成**（Qwen3.8 Flash 1M / C 站 halogen，PASS-WITH-ISSUES，6 findings 全回写 ⇒ DESIGN v1.1
-  `verified`，报告 `specwf/_review/2026-12-11_step4.md`）；下一步 = Step 5 IMPLEMENTATION（不得读成已实施）。
+  `verified`，报告 `specwf/_review/2026-12-11_step4.md`）；**Step 5 IMPLEMENTATION 已落**（v1.0 draft：
+  B1-B4 + 纯函数签名 + 先验红夹具 + ARCHITECTURE 字段回写；DESIGN 同步升 v1.2 澄清槽位端点）。
+  下一步 = Step 6 实施计划独立审查（不得读成已实施）。
 
 ***
 
