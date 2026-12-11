@@ -99,6 +99,7 @@ station_runtime:
   - ops/station-bin/gguf-meta
   - ops/station-bin/_oc_session_meta.sh
   - ops/station-bin/_slot_gate.sh
+  - ops/station-bin/_models_snapshot.sh
   - ops/station-bin/_worker_entry.sh
   - ops/station-bin/_worker_gate.sh
   - ops/station-bin/_station_ready.sh
@@ -138,7 +139,7 @@ shell_strict:
       why: "报告型门禁：四条规则必须全部跑完再给 [ABORT]/[WARN]/[OK]，abort 会丢结论；取数函数在逻辑或列表中被调用 ⇒ -e 本就不生效（SC2310），保留 set +e 是显式化，不是疏漏"
 
 # `station-bin` 布局（review-p2-big #8A）：根目录只放 部署件 / 入口运行时件 / 在跑夹具。
-#   一次性 `_*` 探针 → `probes_dir`；根目录 `_*` 只允许 `root_keep`（11 项，逐条有角色）。
+#   一次性 `_*` 探针 → `probes_dir`；根目录 `_*` 只允许 `root_keep`（12 项，逐条有角色）。
 #   ⚠ 迁移纪律：`git mv` 不改内容；登记 `frozen_ops_scripts` 同步删除（只减不增）。
 station_bin_layout:
   probes_dir: archive/station-bin-probes
@@ -146,6 +147,7 @@ station_bin_layout:
     # 运行时件：agent-cli 上传到站上执行（station_runtime）
     - _station_ready.sh
     - _slot_gate.sh
+    - _models_snapshot.sh
     - _oc_session_meta.sh
     - _worker_entry.sh
     - _worker_gate.sh

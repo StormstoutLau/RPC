@@ -454,6 +454,58 @@ function Invoke-SlotGate {
     return @{ na = $false; ok = $true; slot_total = $t; slot_busy = $b; slot_queue = $q }
 }
 
+function Get-LoadedSnapshot {
+    # D7-P3-1 / O-190（2026-12-12）：站 ↔ 已加载模型的**运行时事实**（PERM-4）。
+    # ⚠ 只做探测，不做判据；失败一律返回 status=unknown（不省略键、不猜）。
+    [CmdletBinding()]
+    param([string]$Station, [string]$HostName, [int]$Port)
+    $now = [DateTime]::UtcNow.ToString('o')
+    $na = [ordered]@{
+        captured_at = $now; station = $Station; endpoint = "http://127.0.0.1:$Port"
+        status = 'unknown'; models = @(); slots = [ordered]@{ total = 0; busy = 0; queue = 0 }
+        source = 'probe-failed'
+    }
+    if (-not $HostName -or $Port -le 0) { return $na }
+    if (-not (Test-RemoteReach $HostName)) { return $na }
+    $tmp = Join-Path $Script:TMP_ROOT '_models_snapshot.sh'
+    New-Item -ItemType Directory -Path $Script:TMP_ROOT -Force | Out-Null
+    Copy-Item (Join-Path $Script:REPO_ROOT 'ops\station-bin\_models_snapshot.sh') $tmp -Force | Out-Null
+    scp -q -o BatchMode=yes -o ConnectTimeout=10 $tmp "${HostName}:/tmp/_models_snapshot.sh"
+    if ($LASTEXITCODE -ne 0) { return $na }
+    try {
+        $out = ssh -o BatchMode=yes -o ConnectTimeout=10 $HostName "bash /tmp/_models_snapshot.sh $Port" 2>&1
+    }
+    catch { return $na }
+    $b64 = Get-MarkerValue -text ($out -join "`n") -start 'MODELS_JSON_B64_START' -end 'MODELS_JSON_B64_END'
+    if (-not $b64) { return $na }
+    try {
+        $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+        $obj = $json | ConvertFrom-Json
+    }
+    catch { return $na }
+    return [ordered]@{
+        captured_at = [string]$obj.captured_at
+        station = $Station
+        endpoint = [string]$obj.endpoint
+        status = [string]$obj.status
+        models = @($obj.models | Where-Object { $_ })
+        slots = $obj.slots
+        source = [string]$obj.source
+    }
+}
+
+function Get-ReviewLoadedSnapshot {
+    # 仅 `http-local ∧ 无 REVIEW_HTTP_BASE`（站上直发）才探站；其余 n/a（DESIGN N5/U-10）。
+    param($Judge)
+    if ([string]$Judge['type'] -ne 'http-local') { return $null }
+    if ($env:REVIEW_HTTP_BASE) { return $null }
+    $st = [string]$Judge['station']
+    if (-not $st) { return $null }
+    $hn = Get-TargetHost $st
+    if (-not $hn) { return $null }
+    return (Get-LoadedSnapshot -Station $st -HostName $hn -Port 8080)
+}
+
 # ---------------- Invoke-Workspace (M1) ----------------
 
 # ★★ O-78② (2026-09-26): 「框架保留目录 / 根级文件」的**唯一真值**。
@@ -2569,6 +2621,14 @@ function Invoke-Task {
         Write-Host "SLOT-GATE: skip (egress $id)"
     }
 
+    # D7-P3-1 / O-190：本地引擎派发前采「站↔已加载」快照（PERM-4 事实；失败 status=unknown）
+    $loadedSnapshot = $null
+    if ($id -like 'local/*' -and $port -gt 0) {
+        $loadedSnapshot = Get-LoadedSnapshot -Station $station -HostName $hostName -Port $port
+        Write-Host ("LOADED-SNAPSHOT: station=" + $station + " status=" + $loadedSnapshot['status'] +
+                    " models=" + @($loadedSnapshot['models']).Count)
+    }
+
     $prof = Resolve-Profile -model $m -complexity $cx -taskType $tt -EngineCtx $engineCtx
     $profTxt = "profile=$($prof.profile) ctx=$($prof.context) max_out=$($prof.max_output) thinking=$($prof.thinking) template=$($prof.template) reasoning=$($prof.reasoning_format) flavor=$($prof.flavor) ($($prof.source))"
     Write-Host "PROFILE: $profTxt"
@@ -3644,6 +3704,8 @@ exit `$FINAL_RC
         accept = [ordered]@{ cmd = $accept; passed = $acceptPassed }
         collect = if ($collectOk) { 'ok' } else { 'failed' }
     }
+    # D7-P3-1 / O-190：快照是**新事实**（additive；旧消费者忽略缺键）
+    if ($loadedSnapshot) { $run['loaded_snapshot'] = $loadedSnapshot }
     # ADR-0007 阶段 1 + 路B(2026-09-18): evidence-manifest 落 run.json。
     #   阶段1 时是"卡声明什么就照收什么"; 路B 改为**框架基线合并** ——
     #   框架固定件由 `Get-FrameworkSubjects`(产出方)声明一次, 卡只声明卡特有件。
@@ -5747,7 +5809,8 @@ function Resolve-ReviewProduct {
 
 
 function Build-JudgePrompt {
-    param($fm, [string]$product, [string]$runId, [string]$cardPath, [string]$productName)
+    param($fm, [string]$product, [string]$runId, [string]$cardPath, [string]$productName,
+          [hashtable]$Facts = $null)
     $tmpl = Read-ReviewResource 'judge-prompt.tmpl'
     $rubric = Read-ReviewResource 'rubric-4level.txt'
     $taskLine = if ($fm['task']) { $fm['task'] } else { '' }
@@ -5769,6 +5832,12 @@ function Build-JudgePrompt {
     #   ⇒ "相对根 = `runDir`" 只能由**外壳把它已经知道的东西**喂进去（**不新造 `root` 字段**）。
     $p = $p.Replace('{{PRODUCT_NAME}}', $productName)
     $p = $p.Replace('{{PRODUCT}}', $product)
+    # D7-P3-1 / O-190：回传**实际卡投影串**（供 manifests 实测长度；空段/占位 none 丢弃）
+    if ($Facts) {
+        $segs = @($taskLine, $body, $acceptMeta, $goldenMeta) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne 'none' }
+        $Facts['card_projection'] = ($segs -join "`n")
+    }
     return $p
 }
 
@@ -6033,15 +6102,23 @@ echo "REVIEW_B64_END"
 
 function Invoke-Judge {
     # dispatch judge call by JUDGE_TABLE type -> raw judge reply text.
-    param([hashtable]$judge, [string]$prompt, [int]$timeoutS)
+    # D7-P3-1 / O-190: -TrimProfile（入，只读配置文本/hash）+ -Facts（出，transport/trimmed/profile_sha256/trim_error）
+    param([hashtable]$judge, [string]$prompt, [int]$timeoutS,
+          [hashtable]$TrimProfile = $null, [hashtable]$Facts = $null)
+    if ($Facts) { $Facts['transport'] = [string]$judge['type'] }
     switch ($judge['type']) {
         'egress' {
             $hostName = if ($judge['station']) { (Get-TargetHost $judge['station']) } else { (Get-TargetHost 'B') }
             $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($prompt))
+            $cfgB64 = ''
+            if ($TrimProfile -and $TrimProfile['text']) {
+                $cfgB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$TrimProfile['text']))
+            }
             $body = @"
 set -eu
 D=`$(mktemp -d)
 printf '%s' "$b64" | base64 -d > "`$D/judge-in.txt"
+if [ -n "$cfgB64" ]; then printf '%s' "$cfgB64" | base64 -d > "`$D/opencode.json"; export OPENCODE_CONFIG="`$D/opencode.json"; fi
 cd "`$D"
 timeout -k 10 $timeoutS opencode run -m "$($judge['id'])" < "`$D/judge-in.txt" > "`$D/judge-out.txt" 2>&1
 echo "REVIEW_B64_START"
@@ -6052,6 +6129,9 @@ echo "REVIEW_B64_END"
             $cap = Invoke-RemoteCapture -HostName $hostName -ScriptBody $body -LocalName "agent-cli-review.sh"
             $b = Get-MarkerValue -text $cap -start 'REVIEW_B64_START' -end 'REVIEW_B64_END'
             if ($b) {
+                if ($Facts -and $TrimProfile) {
+                    $Facts['trimmed'] = 'true'; $Facts['profile_sha256'] = [string]$TrimProfile['sha256']
+                }
                 try { return ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))) }
                 catch { return $cap }
             }
@@ -6064,15 +6144,35 @@ echo "REVIEW_B64_END"
             }
             $m = $env:REVIEW_MAIN_MODEL
             if (-not $m) { $m = 'local/nemotron' }   # in-cluster model, NOT outbound gateway (local-only safe)
-            $tf = Join-Path $env:TEMP "agent-cli-review-in-$(Get-Random).txt"
-            [System.IO.File]::WriteAllText($tf, $prompt, (New-Object System.Text.UTF8Encoding $false))
-            $errPath = $tf + '.err'
-            try {
-                $raw = (Get-Content -Raw -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
+            $td = Join-Path $env:TEMP ("agent-judge-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $td -Force | Out-Null
+            $cfgPath = Join-Path $td 'opencode.json'
+            if ($TrimProfile -and $TrimProfile['text']) {
+                [IO.File]::WriteAllText($cfgPath, [string]$TrimProfile['text'], (New-Object System.Text.UTF8Encoding $false))
             }
-            catch { $raw = "JUDGE_LOCAL_FAIL: $($_.Exception.Message)" }
-            Remove-Item $tf -ErrorAction SilentlyContinue | Out-Null; Remove-Item $errPath -ErrorAction SilentlyContinue | Out-Null
-            return ($raw.Trim())
+            $oldCfg = $env:OPENCODE_CONFIG
+            $pushed = $false
+            try {
+                if (Test-Path -LiteralPath $cfgPath) { $env:OPENCODE_CONFIG = $cfgPath }
+                Push-Location $td; $pushed = $true
+                $tf = Join-Path $td 'judge-in.txt'
+                [System.IO.File]::WriteAllText($tf, $prompt, (New-Object System.Text.UTF8Encoding $false))
+                $errPath = Join-Path $td 'judge.err'
+                $raw = (Get-Content -Raw -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
+                if ($Facts -and $TrimProfile) {
+                    $Facts['trimmed'] = 'true'; $Facts['profile_sha256'] = [string]$TrimProfile['sha256']
+                }
+                return ($raw.Trim())
+            }
+            catch {
+                if ($Facts) { $Facts['trimmed'] = 'false'; $Facts['trim_error'] = 'local-trim-fail' }
+                return ("JUDGE_LOCAL_FAIL: " + $_.Exception.Message)
+            }
+            finally {
+                if ($pushed) { Pop-Location }
+                $env:OPENCODE_CONFIG = $oldCfg
+                Remove-Item $td -Recurse -Force -ErrorAction SilentlyContinue | Out-Null
+            }
         }
         'http-local' {
             # source ③ rpc / ④ m27: OpenAI-compatible **站上本地引擎**。
@@ -6672,6 +6772,15 @@ function Invoke-Review {
     }
     Write-Host ("REVIEW_PRODUCT: " + $pr['name'] + " (source=" + $pr['source'] + ")")
     $product = $pr['path']
+    # D7-P3-1 / O-190：产物写面凭据（PERM-1）；文件哈希统一原始字节口径
+    $productBytes = (Get-Item -LiteralPath $product).Length
+    $productBefore = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()
+    $cardSha = ''
+    $cardOriginalChars = 0
+    if ($card -and (Test-Path -LiteralPath $card)) {
+        $cardSha = "sha256:" + (Get-FileHash -LiteralPath $card -Algorithm SHA256).Hash.ToLower()
+        $cardOriginalChars = ([IO.File]::ReadAllText($card, [Text.UTF8Encoding]::new($false))).Length
+    }
 
     # advisory (O-16): review.json is a parallel key; NEVER alters run.json/task accept semantics
     # ADR-0013 D6⑥⑤: 跨租户 ⇒ 裁决件落内核区（**不写目标租户 runDir** ⇒ 只读由路径结构保证）。
@@ -6729,13 +6838,31 @@ function Invoke-Review {
     }
 
     $productText = [System.IO.File]::ReadAllText($product, [System.Text.UTF8Encoding]::new($false))
+    $productOriginalChars = $productText.Length
     if ($productText.Length -gt 40000) {
         # G4: head+tail truncation - judge needs the conclusion/tail most (agent-tool-use-eval)
         $head = $productText.Substring(0, 20000)
         $tail = $productText.Substring($productText.Length - 20000)
         $productText = $head + '...[TRUNCATED mid (head+tail 40K total)]...' + $tail
     }
-    $prompt = Build-JudgePrompt -fm $fm -product $productText -runId $runName -cardPath $card -productName $pr['name']
+    # D7-P3-1 / O-190：判官输入面清单（PERM-3）；product 用**实测**投影长度
+    $productJudgeChars = $productText.Length
+    $productProjection = if ($productOriginalChars -gt 40000) { 'head+tail:20000' } else { 'full' }
+    $promptFacts = @{}
+    $prompt = Build-JudgePrompt -fm $fm -product $productText -runId $runName -cardPath $card -productName $pr['name'] -Facts $promptFacts
+    $cardProjectionChars = 0
+    if ($promptFacts.ContainsKey('card_projection')) { $cardProjectionChars = ([string]$promptFacts['card_projection']).Length }
+    $cardBytes = 0
+    if ($card -and (Test-Path -LiteralPath $card)) { $cardBytes = (Get-Item -LiteralPath $card).Length }
+    $cardEntry = New-ManifestEntry -Role 'card' -Name (Split-Path $card -Leaf) -Sha256 $cardSha -Bytes $cardBytes `
+        -OriginalChars $cardOriginalChars -JudgeChars $cardProjectionChars -Projection 'task+body+accept+golden'
+    $productEntry = New-ManifestEntry -Role 'product' -Name $pr['name'] -Sha256 $productBefore -Bytes $productBytes `
+        -OriginalChars $productOriginalChars -JudgeChars $productJudgeChars -Projection $productProjection
+    $inputManifest = @($cardEntry, $productEntry)
+    $inputHash = Get-InputHash $inputManifest
+    $blindManifest = $null; $blindHash = ''; $assertionText = ''
+    Write-Host ("PERM_MANIFEST: state=" + $inputHash.state + " input_hash=" + $inputHash.hash +
+                " card_chars=" + $cardOriginalChars + "/" + $cardProjectionChars + " product_chars=" + $productOriginalChars + "/" + $productJudgeChars)
     # W1b 裁定 A（2026-09-22）: **判据提示词出网前也要过 scrub + block**，且位置必须在**发请求之前**。
     #   与派发路径同规矩（同一套 `Get-ScrubRules`）；决策本身是纯函数 `Resolve-ReviewPrompt` ⇒ 可离线单测。
     # ⚠ 打印顺序刻意如此: `SANITIZED gate:` 行**只在真抹了时**才打 —— 实测第一版把它放在判定之前，
@@ -6753,12 +6880,17 @@ function Invoke-Review {
     $rtFm = 0
     if ([int]::TryParse([string]$fm['review-timeout-s'], [ref]$rtFm) -and $rtFm -gt 0) { $rt = $rtFm }
 
+    # D7-P3-1 / O-190：trim profile 每次评审只算一次（重试复用）；Facts 由 Invoke-Judge 回传
+    $trimProfile = Get-JudgeTrimProfile -Transport ([string]$judge['type'])
+    $judgeFacts = @{}
+
     $t0 = [DateTime]::UtcNow
     $raw = $null; $callCode = 0; $callError = ''; $retries = 0
     # G3: retry<=3 (theneuralbase: timeout+health+fast-degrade on a retry budget)
     for ($try = 1; $try -le 3; $try++) {
-        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt; break }
+        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt -TrimProfile $trimProfile -Facts $judgeFacts; break }
         catch {
+            $judgeFacts['trimmed'] = 'unknown'
             $callError = $_.Exception.Message
             Write-Host "JUDGE_CALL_FAIL(attempt $try/3): $callError"
             if ($callError -like 'NETFAIL*') { $callCode = 5 }
@@ -6771,8 +6903,9 @@ function Invoke-Review {
     if ($callCode -eq 0 -and -not (ConvertFrom-JudgeOutput -raw $raw)) {
         Write-Host "JUDGE_JSON_RETRY: unparseable reply, retrying once"
         Start-Sleep -Seconds 3
-        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt; $retries++ }
+        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt -TrimProfile $trimProfile -Facts $judgeFacts; $retries++ }
         catch {
+            $judgeFacts['trimmed'] = 'unknown'
             $callError = $_.Exception.Message
             if ($callError -like 'NETFAIL*') { $callCode = 5 }
             elseif ($callError -match 'timed out|timeout') { $callCode = 6 }
@@ -6780,6 +6913,23 @@ function Invoke-Review {
         }
     }
     $elapsed = [int]([DateTime]::UtcNow - $t0).TotalSeconds
+
+    # D7-P3-1 / O-190：能力档 + 快照（快照仅 http-local 站上直发才探；其余 n/a）
+    $capability = Get-JudgeCapability -Judge $judge -Trimmed ([string]$judgeFacts['trimmed']) -ProfileSha ([string]$judgeFacts['profile_sha256'])
+    $judgeSnapshot = Get-ReviewLoadedSnapshot -Judge $judge
+    $loadedMatch = 'none'
+    if ($judgeSnapshot) {
+        $normJudge = Get-NormalizedModelId ([string]$judge['id'])
+        foreach ($mm in @($judgeSnapshot['models'])) {
+            $nid = Get-NormalizedModelId ([string]$mm.id)
+            if (-not $nid -or -not $normJudge) { continue }
+            if ($nid -eq $normJudge) { $loadedMatch = 'exact'; break }
+            if ($nid.EndsWith($normJudge) -or $normJudge.EndsWith($nid)) { $loadedMatch = 'suffix'; break }
+        }
+    }
+    Write-Host ("PERM_CAPABILITY: transport=" + $capability.transport + " tools=" + $capability.tools +
+                " trimmed=" + $capability.trimmed + " profile_sha256=" + [string]$capability.profile_sha256)
+    Write-Host ("PERM_LOADED: snapshot=" + $(if ($judgeSnapshot) { $judgeSnapshot['status'] } else { 'n/a' }) + " match=" + $loadedMatch)
 
     $judgeObj = ConvertFrom-JudgeOutput -raw $raw
     # ── D7-P2-2（2026-09-26）：**结论契约**校验 + 综合（站上当前是**单判官**路径）──────────
@@ -6851,6 +7001,20 @@ function Invoke-Review {
         #   而夹具只**计数不判序** ⇒ **假绿**）。⇒ 同 `O-139` 的"**顺序承重**"家族；与 `blind` /
         #   `after_chain_guard` 同款"跑过才加"（sink 非空即证跑过）。
         if ($d7g.Count -gt 0) { $review['d7_guard'] = $d7g }
+        # D7-P3-1 / O-190：写盘前最后一次取产物哈希（含重试/盲判），再注入事实与判据
+        $productAfter = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()
+        $permSection = Get-PermissionSection -BeforeSha $productBefore -AfterSha $productAfter `
+            -Capability $capability -Manifest $inputManifest -ManifestState $inputHash.state -InputHash $inputHash.hash `
+            -BlindManifest $blindManifest -BlindHash $blindHash -AssertionText $assertionText `
+            -Snapshot $judgeSnapshot -Match $loadedMatch
+        $review['metadata']['input_manifest'] = $inputManifest
+        $review['metadata']['manifest_state'] = $inputHash.state
+        if ($inputHash.state -eq 'ok') { $review['metadata']['input_hash'] = $inputHash.hash }
+        $review['metadata']['capability'] = $capability
+        if ($judgeSnapshot) { $review['metadata']['judge_loaded_snapshot'] = $judgeSnapshot }
+        $review['permission'] = $permSection
+        Write-Host ("PERM_GUARD: PERM-1=" + $permSection.guard['PERM-1'] + " PERM-2=" + $permSection.guard['PERM-2'] +
+                    " PERM-3=" + $permSection.guard['PERM-3'] + " PERM-4=" + $permSection.guard['PERM-4'] + "（灰度：不阻断）")
         $review | ConvertTo-Json -Depth 8 | Set-Content $reviewPath -Encoding utf8
         Write-Host "REVIEW_WRITTEN(advisory,error) $reviewPath"
         if ($callCode -ge 5) { return $callCode }   # NETFAIL(5)/timeout(6)/unparseable(7) surfaced, non-blocking
@@ -6880,6 +7044,13 @@ function Invoke-Review {
             $blindSection = [ordered]@{ status = 'SKIPPED'; reason = [string]$ab['reason'] }
         }
         else {
+            # D7-P3-1 / O-190：盲判行的输入面（断言块文本；PERM-3 规则 6）
+            $assertionText = (@($ab['assertions']) | ConvertTo-Json -Compress -Depth 6)
+            $blindEntry = New-ManifestEntry -Role 'assertions' -Name 'assertions' `
+                -Sha256 ('sha256:' + (Get-Sha256Text $assertionText)) `
+                -Bytes ([Text.Encoding]::UTF8.GetByteCount($assertionText)) `
+                -OriginalChars $assertionText.Length -JudgeChars $assertionText.Length -Projection 'assertions-digest'
+            $blindManifest = @($blindEntry); $blindHash = $blindEntry.sha256
             $blindPrompt = Build-BlindPrompt -fm $fm -assertions $ab['assertions'] -runId $runName
             $brp = Resolve-ReviewPrompt -prompt $blindPrompt -sensitivity $sens
             if ($brp['action'] -eq 'reject') {
@@ -6888,7 +7059,8 @@ function Invoke-Review {
             }
             else {
                 $braw = $null
-                try { $braw = Invoke-Judge -judge $judge -prompt $brp['prompt'] -timeoutS $rt }
+                $blindFacts = @{}
+                try { $braw = Invoke-Judge -judge $judge -prompt $brp['prompt'] -timeoutS $rt -TrimProfile $trimProfile -Facts $blindFacts }
                 catch { $braw = $_.Exception.Message }
                 $bobj = ConvertFrom-JudgeOutput $braw
                 if (-not $bobj) {
@@ -6908,6 +7080,7 @@ function Invoke-Review {
                                 "（states: " + ((@($cmp | ForEach-Object { $_.state }) | Sort-Object -Unique) -join ',') + "）")
                 }
             }
+            if ($blindSection) { $blindSection['input_manifest'] = @($blindEntry) }
         }
     }
 
@@ -6957,6 +7130,20 @@ function Invoke-Review {
     }
     # ★ 报数落点**在填充它的调用之后**（顺序承重，同 `O-139`；与失败路**同一处置**）
     if ($d7g.Count -gt 0) { $review['d7_guard'] = $d7g }
+    # D7-P3-1 / O-190：写盘前最后一次取产物哈希（**含盲判**），再注入事实与判据（M2）
+    $productAfter = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()
+    $permSection = Get-PermissionSection -BeforeSha $productBefore -AfterSha $productAfter `
+        -Capability $capability -Manifest $inputManifest -ManifestState $inputHash.state -InputHash $inputHash.hash `
+        -BlindManifest $blindManifest -BlindHash $blindHash -AssertionText $assertionText `
+        -Snapshot $judgeSnapshot -Match $loadedMatch
+    $review['metadata']['input_manifest'] = $inputManifest
+    $review['metadata']['manifest_state'] = $inputHash.state
+    if ($inputHash.state -eq 'ok') { $review['metadata']['input_hash'] = $inputHash.hash }
+    $review['metadata']['capability'] = $capability
+    if ($judgeSnapshot) { $review['metadata']['judge_loaded_snapshot'] = $judgeSnapshot }
+    $review['permission'] = $permSection
+    Write-Host ("PERM_GUARD: PERM-1=" + $permSection.guard['PERM-1'] + " PERM-2=" + $permSection.guard['PERM-2'] +
+                " PERM-3=" + $permSection.guard['PERM-3'] + " PERM-4=" + $permSection.guard['PERM-4'] + "（灰度：不阻断）")
     $review | ConvertTo-Json -Depth 8 | Set-Content $reviewPath -Encoding utf8
     Write-Host "REVIEW_WRITTEN(advisory) $reviewPath"
     Write-Host ("REVIEW score=" + $review.output.score + " pass=" + $review.output.pass + " judge=" + $judge['id'] + " elapsed_s=" + $elapsed)

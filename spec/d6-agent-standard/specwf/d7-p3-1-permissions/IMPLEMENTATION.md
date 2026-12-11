@@ -11,8 +11,8 @@ upstream: null
 ---
 
 > **Feature**: O-190 · D7-P3-1 权限模型
-> **Spec 步骤**: Step 5 产物；Step 6 三轮审查通过（F1-F11 / N1-N7 / M1-M3，见 §13.3-§13.5），Step 7 待做
-> **设计基线**: [DESIGN.md](./DESIGN.md) v1.5 `verified`
+> **Spec 步骤**: Step 5 产物；Step 6 三轮审查通过；Step 7 CHECKLIST 已落；**Step 8 一致性审查已完成**；Step 9 待实施
+> **设计基线**: [DESIGN.md](./DESIGN.md) v1.6 `verified`
 > **实施基线**: `agent-cli.ps1` + `agent-cli-lib/30-d7.ps1` 现行工作树（2026-12-12）
 > **⚠ 行号口径**: 文内行号 = 2026-12-12 基线，**实施时以函数名为锚**；行号漂移不算偏离。
 
@@ -347,6 +347,8 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | U-8 | 别名归一误配 | 只做 exact/双向后缀；`none` ⇒ fail |
 | U-9 | claude 路是否需快照 | 本批判定 n/a（非引擎派发）；若后续要求，另立 |
 | U-10 | `local` 档无站上端点事实 | 本批 `n/a`；若后续接入本地端点，另立 |
+| U-11 | task 端到端真跑（C 站当前 8742，agent-cli 契约 8080） | 函数级真跑已过；task 端到端待引擎回 8080 或 B 站载模型（清单 C-55 记 `—`） |
+| U-12 | `local` CLI 判官在本机无 opencode | 失败路已真跑（trimmed=unknown）；成功路待装 opencode 或站上跑（C-60 记 `—`） |
 
 ## 12. 回滚
 

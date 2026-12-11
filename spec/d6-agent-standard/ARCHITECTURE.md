@@ -151,6 +151,19 @@ upstream: \[d6-agent-standard-DESIGN, ADR-0002]
 - out/ 单向流（不变式 6）：站上→主控站只回收 out/，永不以 out/ 反向覆盖主控站源文件
 - 一切发给模型的输入落 .agent-run.json 哈希（不变式 5）
 
+### 3.1 运行记录新增字段（D7-P3-1 / O-190，2026-12-12）
+
+| 文件 | 字段 | 语义 | 缺失时 |
+|---|---|---|---|
+| `run.json` | `loaded_snapshot` | 派发前站上引擎快照（`status/models/slots/source/captured_at`） | legacy 忽略 |
+| `review.json.metadata` | `input_manifest` / `input_hash` / `manifest_state` | 判官可见工件清单与可复算哈希 | 不判（legacy） |
+| `review.json.metadata` | `capability {transport,tools,trimmed,profile_sha256}` | 判官能力档（PERM-2） | 不判（legacy） |
+| `review.json.metadata` | `judge_loaded_snapshot` | review 侧引擎快照（仅 http-local 站上直发） | 不写（n/a） |
+| `review.json.permission` | `product {before,after,mutated}` · `guard {PERM-1..4}` · `checked_at` | 权限判据事实（灰度报数，不阻断） | 不写（legacy） |
+| `review.json.blind` | `input_manifest` | 盲判断言输入行（仅 `review-blind=true`） | 未盲判不写 |
+
+> 详细形状与判据见 [specwf/d7-p3-1-permissions/DESIGN.md](specwf/d7-p3-1-permissions/DESIGN.md) §3-§5。
+
 ## 4. 并发模型（G11 双层锁，DESIGN §4.1）
 
 ```

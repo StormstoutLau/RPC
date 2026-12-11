@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **251** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **254** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -204,9 +204,12 @@
 | [阶段 3-b 校准报告（20260919004146）](../spec/d6-agent-standard/evidence-chain/audits/AUDIT-JUDGE-20260919004146.md) | `—` | spec | — | — |
 | [Step 2 独立审查报告（P0 批次：O-190 + O-09）](../spec/d6-agent-standard/specwf/_review/2026-12-11_step2.md) | `d6-agent-specwf-p0-step2-review` | design | verified | 2026-12-11 |
 | [Step 4 独立审查报告（O-190 D7-P3-1 权限模型设计）](../spec/d6-agent-standard/specwf/_review/2026-12-11_step4.md) | `d6-agent-specwf-p0-step4-review` | design | verified | 2026-12-11 |
+| [Step 10 ADD 审计报告（O-190 D7-P3-1 权限模型）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step10.md) | `d6-agent-specwf-p0-step10-audit` | implementation | verified | 2026-12-12 |
 | [Step 6 独立审查报告（O-190 实施计划）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step6.md) | `d6-agent-specwf-p0-step6-review` | implementation | verified | 2026-12-12 |
+| [Step 8 一致性审查报告（O-190 四文档）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step8.md) | `d6-agent-specwf-p0-step8-consistency` | design | verified | 2026-12-12 |
+| [Step 9 实施报告（O-190 D7-P3-1 权限模型）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step9.md) | `d6-agent-specwf-p0-step9-implementation` | implementation | verified | 2026-12-12 |
 | [调研：BS-1 isolate_db（O-09 跨工作区并行 opencode.db 隔离）](../spec/d6-agent-standard/specwf/bs-1-isolate-db/RESEARCH.md) | `bs-1-isolate-db-RESEARCH` | design | draft | 2026-12-11 |
-| [审查验收 Checklist：O-190 D7-P3-1 权限模型](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/CHECKLIST.md) | `d7-p3-1-permissions-CHECKLIST` | design | pending | 2026-12-12 |
+| [审查验收 Checklist：O-190 D7-P3-1 权限模型](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/CHECKLIST.md) | `d7-p3-1-permissions-CHECKLIST` | design | accepted | 2026-12-12 |
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
 | [实施计划：D7-P3-1 权限模型（PERM-1..4 + 真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/IMPLEMENTATION.md) | `d7-p3-1-permissions-IMPLEMENTATION` | implementation | verified | 2026-12-12 |
 | [调研：D7-P3-1 权限模型（L2 只读凭据 → 可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/RESEARCH.md) | `d7-p3-1-permissions-RESEARCH` | design | draft | 2026-12-11 |

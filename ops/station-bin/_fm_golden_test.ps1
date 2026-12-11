@@ -101,7 +101,11 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 # B2 (2026-10-01): **P3 回收 / P4a-P4b-P5** 的**纯**那半（产 RunReport / 相序列 / 产 Verdict）
 #   ⚠ 有副作用的那半（`Invoke-D7Cli` / `Write-D7Report` / `Write-D7Adjudication`）**刻意不提取** ——
 #     它们起子进程；只在本夹具里做**接线形态**断言（判据本体由 py 侧用例覆盖）。
-'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict')) {
+'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict',
+# D7-P3-1 / O-190（2026-12-12）：权限模型纯函数（PERM-1..4 + manifest/hash/capability）
+'ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
+'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
+'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection')) {
     $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
     if (-not $f) { throw "$nm not found in agent-cli.ps1" }
     Invoke-Expression $f.Extent.Text
@@ -3490,6 +3494,110 @@ $outCross = Resolve-ReviewOutputPath -RepoRoot $repoRoot -RunDir 'C:\run' -RunNa
 Assert-True "d172(行为): 跨租户写内核区（不写租户 runDir）" (
     $outCross -eq (Join-Path $repoRoot 'ops\station-bin\reviews\paper\20260101000000000000.review.json') -and
     -not $outCross.StartsWith('C:\run'))
+
+# === D7-P3-1 PERM（O-190 · Step 9 TDD；先验红：函数缺失只记 FAIL，不中断） ===
+$permFns = @('ConvertTo-CanonicalJson','ConvertTo-JsonEscapedString','New-ManifestEntry','Get-InputHash',
+             'Get-JudgeCapability','Get-NormalizedModelId','Get-JudgeTrimProfile',
+             'Test-Perm1Product','Test-Perm2Capability','Test-Perm3Input','Test-Perm4Loaded','Get-PermissionSection')
+foreach ($nm in $permFns) {
+    Assert-True "perm⑨: $nm 存在" ([bool](Get-Command $nm -ErrorAction SilentlyContinue))
+}
+if (Get-Command New-ManifestEntry -ErrorAction SilentlyContinue) {
+    $mFull = New-ManifestEntry -Role 'product' -Name 'a.txt' -Sha256 'sha256:aa' -Bytes 10 -OriginalChars 10 -JudgeChars 10 -Projection 'full'
+    Assert-True "perm⑨: full ⇒ truncated=false ∧ judge=orig" ((-not $mFull.truncated) -and ($mFull.judge_chars -eq 10))
+    $mTrunc = New-ManifestEntry -Role 'product' -Name 'a.txt' -Sha256 'sha256:aa' -Bytes 41000 -OriginalChars 41000 -JudgeChars 40040 -Projection 'head+tail:20000'
+    Assert-True "perm⑨: head+tail ⇒ truncated=true ∧ judge≥40000" ($mTrunc.truncated -and ($mTrunc.judge_chars -ge 40000))
+    $mCard = New-ManifestEntry -Role 'card' -Name '中文卡.md' -Sha256 'sha256:bb' -Bytes 1500 -OriginalChars 1500 -JudgeChars 1100 -Projection 'task+body+accept+golden'
+    Assert-True "perm⑨: card ⇒ truncated=false ∧ judge=投影长" ((-not $mCard.truncated) -and ($mCard.judge_chars -eq 1100))
+    $mAssert = New-ManifestEntry -Role 'assertions' -Name 'assertions' -Sha256 'sha256:cc' -Bytes 20 -OriginalChars 10 -JudgeChars 10 -Projection 'assertions-digest'
+    Assert-True "perm⑨: assertions ⇒ judge=orig" ((-not $mAssert.truncated) -and ($mAssert.judge_chars -eq 10))
+} else { Assert-True "perm⑨: manifest 行为用例（函数缺失）" $false }
+
+if (Get-Command Get-InputHash -ErrorAction SilentlyContinue) {
+    $manA = @($mCard, $mTrunc)
+    $h1 = Get-InputHash $manA; $h2 = Get-InputHash $manA
+    Assert-True "perm⑨: hash 稳定且 sha256 形" (($h1.state -eq 'ok') -and ($h1.hash -eq $h2.hash) -and ($h1.hash -match '^sha256:[0-9a-f]{64}$'))
+    $mCard2 = New-ManifestEntry -Role 'card' -Name '中文卡.md' -Sha256 'sha256:bd' -Bytes 1500 -OriginalChars 1500 -JudgeChars 1100 -Projection 'task+body+accept+golden'
+    Assert-True "perm⑨: 改 1 字节 ⇒ hash 变" ((Get-InputHash @($mCard2, $mTrunc)).hash -ne $h1.hash)
+    $h0 = Get-InputHash @()
+    Assert-True "perm⑨: 空 manifest ⇒ empty/无 hash" (($h0.state -eq 'empty') -and ($h0.hash -eq ''))
+} else { Assert-True "perm⑨: hash 行为用例（函数缺失）" $false }
+
+if (Get-Command Test-Perm1Product -ErrorAction SilentlyContinue) {
+    Assert-True "perm⑨: PERM-1 同哈希 pass" ((Test-Perm1Product 'sha256:a' 'sha256:a') -eq 'pass')
+    Assert-True "perm⑨: PERM-1 异哈希 fail" ((Test-Perm1Product 'sha256:a' 'sha256:b') -eq 'fail')
+    Assert-True "perm⑨: PERM-1 空 before unknown" ((Test-Perm1Product '' 'sha256:b') -eq 'unknown')
+    Assert-True "perm⑨: PERM-1 空 after unknown" ((Test-Perm1Product 'sha256:a' '') -eq 'unknown')
+} else { Assert-True "perm⑨: PERM-1 行为用例（函数缺失）" $false }
+
+if (Get-Command Test-Perm2Capability -ErrorAction SilentlyContinue) {
+    Assert-True "perm⑨: PERM-2 http/none/na pass" ((Test-Perm2Capability @{ tools='none'; trimmed='na'; profile_sha256=$null }) -eq 'pass')
+    Assert-True "perm⑨: PERM-2 cli/true/hash pass" ((Test-Perm2Capability @{ tools='cli'; trimmed='true'; profile_sha256='sha256:x' }) -eq 'pass')
+    Assert-True "perm⑨: PERM-2 cli/false fail" ((Test-Perm2Capability @{ tools='cli'; trimmed='false'; profile_sha256='' }) -eq 'fail')
+    Assert-True "perm⑨: PERM-2 cli/true/空 hash unknown" ((Test-Perm2Capability @{ tools='cli'; trimmed='true'; profile_sha256='' }) -eq 'unknown')
+    Assert-True "perm⑨: PERM-2 none/true unknown" ((Test-Perm2Capability @{ tools='none'; trimmed='true'; profile_sha256=$null }) -eq 'unknown')
+    Assert-True "perm⑨: PERM-2 非法 tools unknown" ((Test-Perm2Capability @{ tools='x'; trimmed='na'; profile_sha256=$null }) -eq 'unknown')
+} else { Assert-True "perm⑨: PERM-2 行为用例（函数缺失）" $false }
+
+if (Get-Command Test-Perm3Input -ErrorAction SilentlyContinue) {
+    $manOk = @($mCard, $mTrunc)
+    $hOk = Get-InputHash $manOk
+    Assert-True "perm⑨: PERM-3 合法 manifest pass" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash) -eq 'pass')
+    Assert-True "perm⑨: PERM-3 记录 hash 不符 fail" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash 'sha256:dead') -eq 'fail')
+    $mBadRole = New-ManifestEntry -Role 'producer_prompt' -Name 'p' -Sha256 'sha256:dd' -Bytes 1 -OriginalChars 1 -JudgeChars 1 -Projection 'full'
+    Assert-True "perm⑨: PERM-3 非法 role fail" ((Test-Perm3Input -Manifest @($mBadRole) -ManifestState 'ok' -InputHash (Get-InputHash @($mBadRole)).hash) -eq 'fail')
+    $mBadProj = @{ role='product'; name='a'; sha256='sha256:aa'; bytes=1; original_chars=1; judge_chars=1; projection='bogus'; truncated=$false }
+    Assert-True "perm⑨: PERM-3 非法 projection fail" ((Test-Perm3Input -Manifest @($mBadProj) -ManifestState 'ok' -InputHash (Get-InputHash @($mBadProj)).hash) -eq 'fail')
+    $mBadTrunc = New-ManifestEntry -Role 'product' -Name 'a' -Sha256 'sha256:aa' -Bytes 41000 -OriginalChars 41000 -JudgeChars 39999 -Projection 'head+tail:20000'
+    Assert-True "perm⑨: PERM-3 截断不自洽 fail" ((Test-Perm3Input -Manifest @($mBadTrunc) -ManifestState 'ok' -InputHash (Get-InputHash @($mBadTrunc)).hash) -eq 'fail')
+    Assert-True "perm⑨: PERM-3 card 1500/1100 pass（N1 回归钉）" ((Test-Perm3Input -Manifest @($mCard) -ManifestState 'ok' -InputHash (Get-InputHash @($mCard)).hash) -eq 'pass')
+    $mCardWide = New-ManifestEntry -Role 'card' -Name 'c' -Sha256 'sha256:ee' -Bytes 1100 -OriginalChars 1100 -JudgeChars 1500 -Projection 'task+body+accept+golden'
+    Assert-True "perm⑨: PERM-3 card judge>orig fail" ((Test-Perm3Input -Manifest @($mCardWide) -ManifestState 'ok' -InputHash (Get-InputHash @($mCardWide)).hash) -eq 'fail')
+    Assert-True "perm⑨: PERM-3 empty+hash fail" ((Test-Perm3Input -Manifest @() -ManifestState 'empty' -InputHash 'sha256:x') -eq 'fail')
+    Assert-True "perm⑨: PERM-3 empty 无 hash pass" ((Test-Perm3Input -Manifest @() -ManifestState 'empty' -InputHash '') -eq 'pass')
+    $aText = 'A1 counting'
+    $aSha = 'sha256:' + (Get-Sha256Text $aText)
+    $mB = New-ManifestEntry -Role 'assertions' -Name 'assertions' -Sha256 $aSha -Bytes ([Text.Encoding]::UTF8.GetByteCount($aText)) -OriginalChars $aText.Length -JudgeChars $aText.Length -Projection 'assertions-digest'
+    Assert-True "perm⑨: PERM-3 盲判行 pass" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB) -BlindHash $aSha -AssertionText $aText) -eq 'pass')
+    Assert-True "perm⑨: PERM-3 盲判双条 fail" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB, $mB) -BlindHash $aSha -AssertionText $aText) -eq 'fail')
+    Assert-True "perm⑨: PERM-3 盲判 hash 不符 fail" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB) -BlindHash 'sha256:dead' -AssertionText $aText) -eq 'fail')
+} else { Assert-True "perm⑨: PERM-3 行为用例（函数缺失）" $false }
+
+if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {
+    Assert-True "perm⑨: PERM-4 ok+exact pass" ((Test-Perm4Loaded @{ status='ok' } 'exact') -eq 'pass')
+    Assert-True "perm⑨: PERM-4 ok+suffix pass" ((Test-Perm4Loaded @{ status='ok' } 'suffix') -eq 'pass')
+    Assert-True "perm⑨: PERM-4 ok+none fail" ((Test-Perm4Loaded @{ status='ok' } 'none') -eq 'fail')
+    Assert-True "perm⑨: PERM-4 无快照 n/a" ((Test-Perm4Loaded $null '') -eq 'n/a')
+    Assert-True "perm⑨: PERM-4 unknown" ((Test-Perm4Loaded @{ status='unknown' } 'none') -eq 'unknown')
+} else { Assert-True "perm⑨: PERM-4 行为用例（函数缺失）" $false }
+
+if (Get-Command Get-NormalizedModelId -ErrorAction SilentlyContinue) {
+    Assert-True "perm⑨: 归一 vendor/model" ((Get-NormalizedModelId 'Vendor/Qwen4-35B') -eq 'qwen4-35b')
+    Assert-True "perm⑨: 归一 host:port/model" ((Get-NormalizedModelId 'h:8080/M') -eq 'm')
+} else { Assert-True "perm⑨: 归一行為用例（函数缺失）" $false }
+
+if (Get-Command Get-JudgeCapability -ErrorAction SilentlyContinue) {
+    $cHttp = Get-JudgeCapability -Judge @{ type='http' }
+    Assert-True "perm⑨: capability http ⇒ none/na" (($cHttp.transport -eq 'http') -and ($cHttp.tools -eq 'none') -and ($cHttp.trimmed -eq 'na'))
+    $cCli = Get-JudgeCapability -Judge @{ type='egress' } -Trimmed 'true' -ProfileSha 'sha256:x'
+    Assert-True "perm⑨: capability egress ⇒ cli/true" (($cCli.tools -eq 'cli') -and ($cCli.trimmed -eq 'true') -and ($cCli.profile_sha256 -eq 'sha256:x'))
+    $cMiss = Get-JudgeCapability -Judge @{ type='local' }
+    Assert-True "perm⑨: capability 缺 trimmed ⇒ unknown" (($cMiss.tools -eq 'cli') -and ($cMiss.trimmed -eq 'unknown'))
+} else { Assert-True "perm⑨: capability 行为用例（函数缺失）" $false }
+
+if (Get-Command Get-JudgeTrimProfile -ErrorAction SilentlyContinue) {
+    $tp = Get-JudgeTrimProfile -Transport 'egress'
+    Assert-True "perm⑨: trim profile 有 permission 且 hash 可复算" (
+        $tp.text.Contains('"permission"') -and ($tp.sha256 -eq ('sha256:' + (Get-Sha256Text $tp.text))))
+} else { Assert-True "perm⑨: trim profile 行为用例（函数缺失）" $false }
+
+if (Get-Command Get-PermissionSection -ErrorAction SilentlyContinue) {
+    $manS = @($mCard, $mTrunc); $hS = Get-InputHash $manS
+    $sec = Get-PermissionSection -BeforeSha 'sha256:a' -AfterSha 'sha256:a' -Capability @{ tools='none'; trimmed='na'; profile_sha256=$null } `
+        -Manifest $manS -ManifestState 'ok' -InputHash $hS.hash -Snapshot $null -Match ''
+    Assert-True "perm⑨: section product.mutated=false" (-not $sec.product.mutated)
+    Assert-True "perm⑨: section guard 四态齐" (($sec.guard['PERM-1'] -eq 'pass') -and ($sec.guard['PERM-2'] -eq 'pass') -and ($sec.guard['PERM-3'] -eq 'pass') -and ($sec.guard['PERM-4'] -eq 'n/a'))
+} else { Assert-True "perm⑨: section 行为用例（函数缺失）" $false }
 
 Write-Host "--------------------------------"
 Write-Host "FM_GOLDEN_TEST pass=$pass fail=$fail"

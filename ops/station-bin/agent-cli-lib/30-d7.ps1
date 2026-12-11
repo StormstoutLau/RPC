@@ -167,3 +167,180 @@ function Get-AttachEgressReject {
     if ($d -eq 'ok' -or $d -eq 'yes' -or $d -eq 'true') { return '' }
     return 'attach-egress-unconfirmed'
 }
+
+# ── D7-P3-1 / O-190（2026-12-12）：权限模型 PERM-1..4 的**判据本体** ─────────────
+# ⚠ 例外登记：本文件头说「判据本体一律在 ops/rpc_check.py」；PERM 无 Python 消费面且要求
+#   离线真跑（`_fm_golden_test.ps1` AST 提取）⇒ 判据落在此处，已在 DESIGN §1.2 登记。
+# ⚠ 全部纯函数：不碰文件系统/站/网络；文件哈希由调用方算好后传入。
+
+function ConvertTo-JsonEscapedString {
+    # JSON 字符串转义：仅 `\` `"` 与控制符；**非 ASCII 原样**（跨 PS 5.1/7.x 同值）
+    param([string]$Text)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $Text.ToCharArray()) {
+        $code = [int][char]$ch
+        if ($ch -eq [char]0x22) { [void]$sb.Append('\"') }
+        elseif ($ch -eq [char]0x5C) { [void]$sb.Append('\\') }
+        elseif ($code -lt 0x20) { [void]$sb.Append(('\u{0:x4}' -f $code)) }
+        else { [void]$sb.Append($ch) }
+    }
+    return $sb.ToString()
+}
+
+function ConvertTo-CanonicalJson {
+    # 固定 8 键升序：bytes, judge_chars, name, original_chars, projection, role, sha256, truncated
+    param($Entry)
+    $order = @('bytes', 'judge_chars', 'name', 'original_chars', 'projection', 'role', 'sha256', 'truncated')
+    $parts = @()
+    foreach ($k in $order) {
+        $v = $Entry[$k]
+        if ($k -eq 'truncated') { $parts += $(if ($v) { 'true' } else { 'false' }) }
+        elseif ($k -in @('bytes', 'judge_chars', 'original_chars')) { $parts += [string]([int64]$v) }
+        else { $parts += ('"' + (ConvertTo-JsonEscapedString ([string]$v)) + '"') }
+    }
+    return ('{' + ($parts -join ',') + '}')
+}
+
+function New-ManifestEntry {
+    # 纯函数：只记录，不判据。truncated 由 projection 决定（product 路 head+tail ⇒ true）
+    param([string]$Role, [string]$Name, [string]$Sha256, [long]$Bytes,
+          [int]$OriginalChars, [int]$JudgeChars, [string]$Projection)
+    $truncated = $false
+    if ($Projection -eq 'head+tail:20000') { $truncated = $true }
+    return [ordered]@{
+        role = $Role; name = $Name; sha256 = $Sha256; bytes = [int64]$Bytes
+        original_chars = [int]$OriginalChars; judge_chars = [int]$JudgeChars
+        projection = $Projection; truncated = [bool]$truncated
+    }
+}
+
+function Get-InputHash {
+    # 空 manifest ⇒ state=empty/hash=''（调用方不得写 input_hash）
+    param($Manifest)
+    $items = @($Manifest)
+    if ($items.Count -eq 0) { return @{ state = 'empty'; hash = '' } }
+    $lines = @()
+    foreach ($e in $items) { $lines += (ConvertTo-CanonicalJson $e) }
+    return @{ state = 'ok'; hash = ('sha256:' + (Get-Sha256Text ($lines -join "`n"))) }
+}
+
+function Get-JudgeCapability {
+    # transport/tools/trimmed 冻结枚举；trimmed 缺失 ⇒ unknown（不静默当 false）
+    param($Judge, [string]$Trimmed = '', [string]$ProfileSha = '')
+    $t = [string]$Judge['type']
+    if ($t -notin @('http', 'http-local', 'local', 'egress')) {
+        return [ordered]@{ transport = 'unknown'; tools = 'unknown'; trimmed = 'unknown'; profile_sha256 = $null }
+    }
+    if ($t -eq 'http' -or $t -eq 'http-local') {
+        return [ordered]@{ transport = $t; tools = 'none'; trimmed = 'na'; profile_sha256 = $null }
+    }
+    $tr = $Trimmed
+    if ($tr -notin @('true', 'false', 'na')) { $tr = 'unknown' }
+    $ps = $null
+    if ($tr -eq 'true') { $ps = $ProfileSha }
+    return [ordered]@{ transport = $t; tools = 'cli'; trimmed = $tr; profile_sha256 = $ps }
+}
+
+function Get-NormalizedModelId {
+    # 小写 + 取最后一个 '/' 与 ':' 之后的子串；空 ⇒ ''
+    param([string]$Id)
+    if ([string]::IsNullOrWhiteSpace($Id)) { return '' }
+    $s = $Id.ToLowerInvariant()
+    $i = [Math]::Max($s.LastIndexOf('/'), $s.LastIndexOf(':'))
+    if ($i -ge 0 -and $i -lt ($s.Length - 1)) { return $s.Substring($i + 1) }
+    return $s
+}
+
+function Get-JudgeTrimProfile {
+    # 只读 permission 配置（U-3：键名待 probe；失败由调用方记 trimmed=false）
+    param([string]$Transport)
+    $cfg = '{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny"}}'
+    return @{ text = $cfg; sha256 = ('sha256:' + (Get-Sha256Text $cfg)) }
+}
+
+function Test-Perm1Product {
+    param([string]$BeforeSha, [string]$AfterSha)
+    if ([string]::IsNullOrWhiteSpace($BeforeSha) -or [string]::IsNullOrWhiteSpace($AfterSha)) { return 'unknown' }
+    if ($BeforeSha -eq $AfterSha) { return 'pass' }
+    return 'fail'
+}
+
+function Test-Perm2Capability {
+    param($Capability)
+    $tools = [string]$Capability['tools']
+    $trim = [string]$Capability['trimmed']
+    $prof = [string]$Capability['profile_sha256']
+    if ($tools -eq 'none' -and $trim -eq 'na') { return 'pass' }
+    if ($tools -eq 'cli' -and $trim -eq 'true' -and $prof) { return 'pass' }
+    if ($tools -eq 'cli' -and $trim -eq 'false') { return 'fail' }
+    return 'unknown'
+}
+
+function Test-Perm3Input {
+    param($Manifest, [string]$ManifestState, [string]$InputHash = '',
+          $BlindManifest, [string]$BlindHash = '', [string]$AssertionText = '')
+    $items = @($Manifest)
+    if ($ManifestState -eq 'empty') {
+        if ($items.Count -gt 0 -or $InputHash) { return 'fail' }
+    }
+    elseif ($ManifestState -ne 'ok') { return 'unknown' }
+    else {
+        if (-not $InputHash -or $items.Count -eq 0) { return 'fail' }
+        $h = Get-InputHash $items
+        if ($h.state -ne 'ok' -or $h.hash -ne $InputHash) { return 'fail' }
+    }
+    foreach ($e in $items) {
+        $role = [string]$e['role']
+        $proj = [string]$e['projection']
+        if ($role -notin @('card', 'product', 'assertions')) { return 'fail' }
+        if ($proj -notin @('full', 'head+tail:20000', 'task+body+accept+golden', 'assertions-digest')) { return 'fail' }
+        if ($role -eq 'assertions' -and $proj -ne 'assertions-digest') { return 'fail' }
+        $oc = [int]$e['original_chars']; $jc = [int]$e['judge_chars']; $tr = [bool]$e['truncated']
+        if ($tr) {
+            if ($oc -le 40000 -or $jc -lt 40000) { return 'fail' }
+        }
+        else {
+            if ($proj -in @('full', 'assertions-digest') -and $jc -ne $oc) { return 'fail' }
+            if ($proj -eq 'task+body+accept+golden' -and $jc -gt $oc) { return 'fail' }
+        }
+        if ($proj -eq 'head+tail:20000' -and -not $tr) { return 'fail' }
+        if ($proj -eq 'full' -and $tr) { return 'fail' }
+    }
+    if ($BlindManifest) {
+        $b = @($BlindManifest)
+        if ($b.Count -ne 1) { return 'fail' }
+        if ([string]$b[0]['role'] -ne 'assertions' -or [string]$b[0]['projection'] -ne 'assertions-digest') { return 'fail' }
+        if (-not $AssertionText) { return 'fail' }
+        if ($BlindHash -ne ('sha256:' + (Get-Sha256Text $AssertionText))) { return 'fail' }
+    }
+    return 'pass'
+}
+
+function Test-Perm4Loaded {
+    param($Snapshot, [string]$Match)
+    if (-not $Snapshot) { return 'n/a' }
+    if ([string]$Snapshot['status'] -ne 'ok') { return 'unknown' }
+    if ($Match -eq 'exact' -or $Match -eq 'suffix') { return 'pass' }
+    if ($Match -eq 'none') { return 'fail' }
+    return 'unknown'
+}
+
+function Get-PermissionSection {
+    param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
+          [string]$ManifestState, [string]$InputHash = '', $BlindManifest,
+          [string]$BlindHash = '', [string]$AssertionText = '', $Snapshot, [string]$Match,
+          [string]$CheckedAt = '')
+    if (-not $CheckedAt) { $CheckedAt = (Get-Date).ToUniversalTime().ToString('o') }
+    $mut = [bool]($BeforeSha -and $AfterSha -and ($BeforeSha -ne $AfterSha))
+    return [ordered]@{
+        product = [ordered]@{ before = $BeforeSha; after = $AfterSha; mutated = $mut }
+        guard = [ordered]@{
+            'PERM-1' = (Test-Perm1Product $BeforeSha $AfterSha)
+            'PERM-2' = (Test-Perm2Capability $Capability)
+            'PERM-3' = (Test-Perm3Input -Manifest $Manifest -ManifestState $ManifestState -InputHash $InputHash `
+                -BlindManifest $BlindManifest -BlindHash $BlindHash -AssertionText $AssertionText)
+            'PERM-4' = (Test-Perm4Loaded $Snapshot $Match)
+        }
+        checked_at = $CheckedAt
+    }
+}
