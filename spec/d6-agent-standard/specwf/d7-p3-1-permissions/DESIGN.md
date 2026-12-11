@@ -3,15 +3,15 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.0
-status: draft
+version: 1.1
+status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
 upstream: null
 ---
 
 > **Feature**: O-190 · D7-P3-1 权限模型
-> **Spec 步骤**: Step 3–4（设计 + Review；本文件为 Step 3 产物，Step 4 独立审查待做）
+> **Spec 步骤**: Step 3–4（设计 + 独立审查已完成，见 [Step 4 报告](../_review/2026-12-11_step4.md)）
 > **规范**: [SPEC-WORKFLOW-POINTER.md](../../SPEC-WORKFLOW-POINTER.md)（`F:\Spec_Workflow` 指针）
 > **输入**: [RESEARCH.md](./RESEARCH.md) v1.3（Step 1–2，PASS-WITH-ISSUES）
 > **射程**: 只做**判据 + 凭据 + 事实落点**；物理隔离（容器/只读挂载）**不在本批**（见 §3.7）。
@@ -54,6 +54,16 @@ upstream: null
 
 ⇒ 「已加载」是**运行时事实**，只能按次采集；静态登记的形态已在本仓被拒（路线总表 L874-886）。
 
+### 2.3 四要素 → 判据映射（Step 4 F-S4-5 回写）
+
+| 要素 | 判据 | 本批形态 |
+|---|---|---|
+| 只标记永不改写 | **PERM-1** + 既有 `l1.record_sha256` | 新增产物前后摘要；记录面不改写 |
+| 不得自审 | **PERM-0** = 既有 `self_review_guard` 的只读引用（**不新增判据**） | 已落地（L6298-6338/L6615-6652） |
+| 盲写 | **PERM-3** | 新增 `input_manifest` / `input_hash` |
+| 能力裁剪 | **PERM-2** | 新增 `capability` 记录 + CLI trim |
+| （真值面，非四要素） | **PERM-4** | 新增 `loaded_snapshot` |
+
 ## 3. 设计决策
 
 ### 3.1 D1 角色由执行路径推导（拒绝卡面 `role`）
@@ -68,6 +78,7 @@ upstream: null
 - 新增运行时凭据：`Invoke-Judge` 前后各算一次产物 SHA-256，落 `review.json.permission.product {before, after, mutated}`。
 - 判据 **PERM-1（产物未改写）**：`before == after` ⇒ pass；不等 ⇒ fail（灰度期**只报数**，不阻断）。
 - 既有 `l1.record_sha256` 保留，作为"L1 记录未改写"的独立凭据；两者合起来覆盖"判官不改产物 / 不改 L1 记录"。
+- **范围裁剪**（Step 4 F-S4-6）：本批 PERM-1 **只机判产物**；runDir 其他件（card/run.json 等）的目录级写面清单后置，登记 **U-7**。
 
 ### 3.3 D3 能力裁剪（按传输档声明 + CLI 型判官裁剪）
 
@@ -81,9 +92,10 @@ upstream: null
 
 - **Trim 机制**：CLI 型判官调用时，① 统一在**临时目录**内运行（`egress` 已有 `mktemp -d`；`local` 需补 `Push-Location`）；② 把 `OPENCODE_CONFIG` 指向**临时只读配置**（`permission: edit deny · bash deny · webfetch deny · external_directory deny`）；③ 调用结束清理临时目录。
   - 证据：opencode agent 的 `permission: edit: deny` 形态见仓内调研 [Agent生态升级与多智能体协作架构调研.md](../../../../docs/Agent生态升级与多智能体协作架构调研.md) A.3（L889-895）；`OPENCODE_CONFIG` 为受支持的环境入口见 [Agent跨项目调用标准与迁移复用调研.md](../../../../docs/Agent跨项目调用标准与迁移复用调研.md) L225。
-  - ⚠ **未实测**（E5→E1 待实施批验证）：permission 键名、`OPENCODE_CONFIG` 与项目的优先级、`external_directory` 的取值域。实施批须先跑 probe；probe 不过 ⇒ **不静默降级**，记 `trimmed=false` 并进 PERM-2 的 not-pass。
+  - ⚠ **未实测**（E5→E1 待实施批验证）：permission 键名、`OPENCODE_CONFIG` 与项目的优先级、`external_directory` 的取值域。实施批须先跑 probe；probe 不过 ⇒ **不静默降级**，记 `trimmed=false` 并进 PERM-2 的 fail/unknown。
+- **冻结枚举**（Step 4 F-S4-4）：`transport ∈ {http, http-local, local, egress}`、`tools ∈ {none, cli}`、`trimmed ∈ {true, false, na}`；`profile_sha256 = "sha256:" + sha256(注入的 permission 配置的 canonical JSON)`，`tools=none` 时为 `null`。
 - **记录**：`review.json.metadata.capability = {transport, tools, trimmed, profile_sha256}`。
-- 判据 **PERM-2（能力裁剪）**：`tools=none` ⇒ pass；`tools=cli ∧ trimmed=true` ⇒ pass；`tools=cli ∧ trimmed=false` ⇒ not-pass（灰度只报数）。
+- 判据 **PERM-2（能力裁剪）**：`tools=none ∧ trimmed=na` ⇒ pass；`tools=cli ∧ trimmed=true ∧ profile_sha256 非空` ⇒ pass；`tools=cli ∧ trimmed=false` ⇒ fail；其余组合（含 `tools=none ∧ trimmed≠na`）⇒ unknown（灰度只报数）。
 - **被拒方案**：直接禁 CLI 判官。代价 = 切断出网跨档判官（`JUDGE_TABLE` 的 `egress` 档正是跨传输档优先的来源，L6347-6348），与 P3-2 的异构目标冲突。
 
 ### 3.4 D4 盲写 = 输入面清单 + 可复算哈希
@@ -92,15 +104,15 @@ upstream: null
 
 ```json
 [
-  {"role":"card","name":"<card basename>","sha256":"sha256:...","bytes":1234,"chars":1100,"projection":"task+body+accept+golden","truncated":false},
-  {"role":"product","name":"agent-output.txt","sha256":"sha256:...","bytes":4567,"chars":4100,"projection":"head+tail:20000","truncated":true}
+  {"role":"card","name":"<card basename>","sha256":"sha256:...","bytes":1234,"original_chars":1100,"judge_chars":1100,"projection":"task+body+accept+golden","truncated":false},
+  {"role":"product","name":"agent-output.txt","sha256":"sha256:...","bytes":4567,"original_chars":41000,"judge_chars":40000,"projection":"head+tail:20000","truncated":true}
 ]
 ```
 
-- **口径**：manifest 记**来源工件**（文件级哈希），`projection` 记判官实际收到的**文本投影**（card = `task+body+accept+golden`，不含其他 front-matter；product = `head+tail:20000` 或 `full`）。
-- `input_hash = sha256( join("\n", "<role>:<name>:<sha256>:<bytes>:<chars>:<projection>:<truncated>") )`，**顺序固定**（card 在前、product 在后），空 manifest ⇒ 空串（不伪造）。
-- 落点：`review.json.metadata.input_manifest` + `metadata.input_hash`；盲判路径（`review-blind=true`）另落 `review.json.blind.input_manifest`（不含 product 全文时 `role=card` + `assertions` 摘要）。
-- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`；出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ `truncated=true` 时 `chars` 必须大于 40000（与 L6732-6737 的**字符数**阈值一致；`bytes` 仅作体积记录，不参与该判定）；④ `projection` 必须在封闭枚举内（`full` / `head+tail:20000` / `task+body+accept+golden`）。
+- **口径**（Step 4 F-S4-1 回写）：`original_chars` = 来源文件字符数；`judge_chars` = 判官实际收到的投影字符数；`truncated = original_chars > 40000`；`projection=full` 时 `judge_chars = original_chars`，`head+tail:20000` 时 `judge_chars = 40000`。manifest 记**来源工件哈希**，`projection` 记**文本投影**（card = `task+body+accept+golden`，不含其他 front-matter）。
+- **`input_hash` 规范**（Step 4 F-S4-2 回写）：逐条 `json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`，按 manifest 顺序用 `"\n"` 连接后取 `"sha256:" + sha256(UTF-8 bytes)`；**不做冒号拼接**。空 manifest ⇒ **不写 `input_hash`**，改写 `metadata.manifest_state="empty"`（不伪造哈希）。
+- 落点：`review.json.metadata.input_manifest` + `metadata.input_hash`；盲判路径（`review-blind=true`）另落 `review.json.blind.input_manifest`（`role=assertions`，`projection=assertions-digest`）。
+- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`，出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ 截断自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars==40000`，`truncated=false ⇒ judge_chars==original_chars`（阈值引用 L6732-6737 的**字符数**；`bytes` 仅作体积记录）；④ `projection` 在封闭枚举 `{full, head+tail:20000, task+body+accept+golden, assertions-digest}` 内，且 `role=assertions ⇒ projection=assertions-digest`；⑤ `manifest_state=empty` 时不得出现 `input_hash`。
 - **与 J-2 的关系**：J-2（`cross_input_verdict`，`rpc_docs.py` L267）继续用两侧 prompt 摘要，**本批不替换**（存量审计口径不断裂）；新增 `J-2b`（artifact 级）作为补充判据，灰度报数。理由：`prompt_hash` 混入模板/runId ⇒ 两侧不同只能当下界；`input_hash` 才是"看到的工件集合"。
 - **被拒方案**：用 `input_hash` 直接替换 `prompt_sha256` / `prompt_hash`。代价 = 存量 `agent_pair_audit` 读数断裂，且 prompt 摘要仍能证明"载荷不同"（下界有效）。
 
@@ -121,8 +133,18 @@ upstream: null
 }
 ```
 
-- 落点：`task` 路径 ⇒ `run.json.loaded_snapshot`；`review` 路径 ⇒ `review.json.metadata.judge_loaded_snapshot`。**仅本地引擎**；egress 判官/模型不适用 ⇒ 不写（不是空值伪装）。
-- 判据 **PERM-4（已加载真值）**：本地判官 ⇒ `status=ok ∧ judge.id ∈ models[loaded=true]` ⇒ pass；`status=unknown` ⇒ not-pass（灰度只报数）；egress ⇒ `n/a`。
+- **写不写快照**（Step 4 F-S4-3 回写）：
+
+| `transport` | 快照 | 理由 |
+|---|---|---|
+| `http` | 不写（`n/a`） | 远端端点，站上引擎不代表判官模型 |
+| `http-local` | 写 | 同机本地引擎 |
+| `local` | 声明了本地端点才写；无端点 ⇒ `n/a` | CLI 判官可能不指向站上引擎 |
+| `egress` | 不写（`n/a`） | 出网模型，站上 `/v1/models` 与之无关 |
+
+- **id 归一匹配**（记 `match ∈ {exact, suffix, none}`）：`normalize(x) = 小写(x)` 取最后一个 `/` 与 `:` **之后**的子串；先 exact，再做**双向后缀包含**（一方以另一方结尾）；都不中 ⇒ `none`（不猜）。
+- 落点：`task` 路径 ⇒ `run.json.loaded_snapshot`；`review` 路径 ⇒ `review.json.metadata.judge_loaded_snapshot`。
+- 判据 **PERM-4（已加载真值）**：快照不存在 ⇒ `n/a`（不红、不计入通过率）；`status=unknown` ⇒ `unknown`；`status=ok ∧ match∈{exact,suffix}` ⇒ pass；`status=ok ∧ match=none` ⇒ fail。
 - **不造静态表**：`models.yaml` 的 `stations`/`conf` 语义不动；`model-families.yaml` 的 `linked_state.status=runtime-not-truth-table` 不动（L87-89）。
 - **被拒方案**：把"已加载"写进 `models.yaml`。代价 = 立刻过期且看起来像真值（路线总表 L874-886 已拒绝的形态）。
 
@@ -141,7 +163,7 @@ upstream: null
 ### 3.8 D8 兼容、灰度与回退
 
 - 所有新增字段 **additive**；缺字段 ⇒ legacy（不判、不报红）。
-- 新判据三态（0 pass / 1 fail / 2 unknown）写 `review.json.permission.guard`，**跑过才加**（同 `d7_guard` 的"顺序承重"纪律，L6849-6853）。
+- 新判据四态（`pass` / `fail` / `unknown` / `n/a`）写 `review.json.permission.guard`，**跑过才加**（同 `d7_guard` 的"顺序承重"纪律，L6849-6853）；`n/a` 只表示不适用，**不计入通过率、不判红**。
 - 灰度期：只打印 `PERM_*` 行 + 落盘报数，**不阻断**；转硬拒须**另一次用户裁决**（同 O-136 口径）。
 - 回退：删除新段落读取即可回到现网行为；不迁移、不重算存量产物。
 
@@ -174,18 +196,21 @@ upstream: null
 3. **A3**：`PERM-1..4` 各有一条能打红的反例（先验红）。
 4. **A4**：存量卡零行为变化（`rpc_check --quick` 全绿；review 输出与现网逐字一致，除非走新字段）。
 5. **A5**：物理隔离未做 ⇒ 在文档中显式登记（不得读成"已具备"）。
-6. **A6**：egress 判官/模型的 `loaded_snapshot` **不写**（避免空值伪装）。
+6. **A6**：`http` / `egress` 判官的 `loaded_snapshot` **不写**；`local` 无本地端点时也不写（避免空值伪装）。
+7. **A7**：四要素→判据映射完整（PERM-0 为既有 `self_review_guard` 只读引用，不新增字段）。
 
 ## 7. 风险与未决项
 
 | # | 风险 / 未决 | 处置 |
 |---|---|---|
 | U-1 | 物理隔离边界（承 RESEARCH U-1） | 本批不做；触发条件见 §3.7 |
-| U-2 | `input_hash` 定义（本设计 §3.4 给出） | Step 4 独立复核；实施前冻结 |
-| U-3 | opencode permission 键名 / `OPENCODE_CONFIG` 优先级未实测 | B3 probe；不过 ⇒ `trimmed=false` 并 not-pass（不静默降级） |
+| U-2 | `input_hash` 定义（本设计 §3.4 给出） | 已由 Step 4 F-S4-1/2 回写；实施前冻结 |
+| U-3 | opencode permission 键名 / `OPENCODE_CONFIG` 优先级未实测 | B3 probe；不过 ⇒ `trimmed=false` ⇒ PERM-2 fail/unknown（不静默降级） |
 | U-4 | J-1/J-2 评审前阻断缺失 | 登记，不在本批；先报数后定档 |
-| U-5 | `/v1/models` 在 llama-server 形态可能不存在（仅 studio 有 `loaded`） | `status=unknown` + PERM-4 not-pass；不猜 |
-| U-6 | 截断阈值（40000）变更会使 `truncated/bytes` 判据漂移 | 阈值引用唯一常量；改阈值须同步夹具 |
+| U-5 | `/v1/models` 在 llama-server 形态可能不存在（仅 studio 有 `loaded`） | `status=unknown` ⇒ PERM-4 unknown；不猜 |
+| U-6 | 截断阈值（40000）变更会使 `truncated/judge_chars` 判据漂移 | 阈值引用唯一常量；改阈值须同步夹具 |
+| U-7 | runDir 其他件（card/run.json）的目录级写面未纳入 PERM-1 | 本批只判产物；目录级清单后置（F-S4-6） |
+| U-8 | 别名归一可能误配（`judge.id` vs `/v1/models[].id`） | 只做 exact/双向后缀，`none` 即 fail；不做模糊匹配（F-S4-3） |
 
 ## 8. 与既有批次的边界
 
@@ -226,6 +251,21 @@ upstream: null
 - 「四要素」中**不得自审已落地**（不重造）、其余三项补**事实+判据**；物理隔离**明确后置**。
 - 站点边界如实：J-1/J-2 仍事后审计；`/v1/models` 仅 studio 形态可判 `loaded`。
 
+### 9.3 Step 4 独立审查回写（F-S4-1..6）
+
+审查者：`halogen-qwen3.8-flash-next`（C 站，1M ctx，独立基座）；结论 **PASS-WITH-ISSUES**；报告 [2026-12-11_step4.md](../_review/2026-12-11_step4.md)。
+
+| # | 严重度 | 回写 |
+|---|---|---|
+| F-S4-1 | P2 | §3.4 拆 `original_chars` / `judge_chars`，`truncated` 以原始长度判定，示例同步 |
+| F-S4-2 | P2 | §3.4 改 canonical JSON 哈希（去冒号拼接）；补 `assertions-digest` 枚举；空 manifest 不写 hash |
+| F-S4-3 | P2 | §3.5 补 transport→快照矩阵 + id 归一匹配（exact/后缀/none），PERM-4 四态 |
+| F-S4-4 | P2 | §3.3 冻结 `transport/tools/trimmed` 枚举与 `profile_sha256` 哈希对象 |
+| F-S4-5 | P3 | 新增 §2.3 四要素→判据映射（PERM-0 = 既有自审门只读引用） |
+| F-S4-6 | P3 | §3.2 明确本批只机判产物，目录级写面后置（U-7） |
+
+设计版本升至 **v1.1**，`status: verified`；结论方向未变。
+
 ## 10. 参考文献
 
 **仓内**
@@ -235,7 +275,7 @@ upstream: null
 - [D7 协议契约](../../D7-PROTOCOL-CONTRACT.md) §1.3/§1.4（红线 2、角色定义）
 - [D7 结论契约](../../D7-PROTOCOL-CONCLUSION-CONTRACT.md) §5（权限隔离边界）
 - [路线总表 §4.3](../../../../docs/2026-09-23_D6-D7分阶段执行方案.md)（D7-P3-1 退出判据；L874-886 拒绝静态真值表）
-- [RESEARCH.md](./RESEARCH.md) v1.3；[Step 2 审查](../_review/2026-12-11_step2.md)
+- [RESEARCH.md](./RESEARCH.md) v1.3；[Step 2 审查](../_review/2026-12-11_step2.md)；[Step 4 审查](../_review/2026-12-11_step4.md)
 
 **外部（转述，读取日 2026-12-11）**
 - OWASP DevSecOps Guideline — AI Agent and MCP Security（isolation is the boundary）

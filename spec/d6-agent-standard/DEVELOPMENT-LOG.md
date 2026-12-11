@@ -2122,7 +2122,8 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   [CROSS-PROJECT-WORK-STANDARD.md](CROSS-PROJECT-WORK-STANDARD.md) §4（升 v1.1）。
   ③ **订正**：BS-1 RESEARCH v1.4 修正对 O-10/O-11「均未闭环」的误述（以台账 L53-54 与本文 L1943 为准）。
   门禁：`doc-index` 重生成 273 篇 PASS；`doclinks`/`doc-frontmatter`/`md-tables`/`doc-status` 4 绿；
-  **Step 4 独立审查待做**（不得读成设计已定稿）。
+  **Step 4 独立审查完成**（Qwen3.8 Flash 1M / C 站 halogen，PASS-WITH-ISSUES，6 findings 全回写 ⇒ DESIGN v1.1
+  `verified`，报告 `specwf/_review/2026-12-11_step4.md`）；下一步 = Step 5 IMPLEMENTATION（不得读成已实施）。
 
 ***
 
