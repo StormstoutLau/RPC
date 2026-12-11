@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.2
+version: 1.5
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -104,15 +104,15 @@ upstream: null
 
 ```json
 [
-  {"role":"card","name":"<card basename>","sha256":"sha256:...","bytes":1234,"original_chars":1100,"judge_chars":1100,"projection":"task+body+accept+golden","truncated":false},
+  {"role":"card","name":"<card basename>","sha256":"sha256:...","bytes":1500,"original_chars":1500,"judge_chars":1100,"projection":"task+body+accept+golden","truncated":false},
   {"role":"product","name":"agent-output.txt","sha256":"sha256:...","bytes":4567,"original_chars":41000,"judge_chars":40000,"projection":"head+tail:20000","truncated":true}
 ]
 ```
 
-- **口径**（Step 4 F-S4-1 回写）：`original_chars` = 来源文件字符数；`judge_chars` = 判官实际收到的投影字符数；`truncated = original_chars > 40000`；`projection=full` 时 `judge_chars = original_chars`，`head+tail:20000` 时 `judge_chars = 40000`。manifest 记**来源工件哈希**，`projection` 记**文本投影**（card = `task+body+accept+golden`，不含其他 front-matter）。
+- **口径**（Step 4 F-S4-1 / Step 6 F1 / 复审 N1 回写）：`original_chars` = 来源文件字符数；`judge_chars` = 判官实际收到的投影字符数（**实测**，含截断标记串）；**product 路** `truncated = original_chars > 40000`，**card / assertions 路恒 `false`**；`projection=full` 时 `judge_chars = original_chars`，`head+tail:20000` 时 `judge_chars ≥ 40000`（= 40000 + 标记串长度）。manifest 记**来源工件哈希**，`projection` 记**文本投影**（card = `task+body+accept+golden`，不含其他 front-matter）。
 - **`input_hash` 规范**（Step 4 F-S4-2 回写）：逐条 `json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`，按 manifest 顺序用 `"\n"` 连接后取 `"sha256:" + sha256(UTF-8 bytes)`；**不做冒号拼接**。空 manifest ⇒ **不写 `input_hash`**，改写 `metadata.manifest_state="empty"`（不伪造哈希）。
 - 落点：`review.json.metadata.input_manifest` + `metadata.input_hash`；盲判路径（`review-blind=true`）另落 `review.json.blind.input_manifest`（`role=assertions`，`projection=assertions-digest`）。
-- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`，出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ 截断自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars==40000`，`truncated=false ⇒ judge_chars==original_chars`（阈值引用 L6732-6737 的**字符数**；`bytes` 仅作体积记录）；④ `projection` 在封闭枚举 `{full, head+tail:20000, task+body+accept+golden, assertions-digest}` 内，且 `role=assertions ⇒ projection=assertions-digest`；⑤ `manifest_state=empty` 时不得出现 `input_hash`。
+- 判据 **PERM-3（输入面受控）**：① `input_hash` 可按 manifest 复算；② `role` 集合 ⊆ `{card, product, assertions}`，出现 `producer_prompt` / `run_log` / `workspace_file` ⇒ fail；③ 截断/投影自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000`；`projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars`；`projection=task+body+accept+golden ⇒ judge_chars≤original_chars`（卡文件含 front-matter，投影是其子集）；`bytes` 仅作体积记录；④ `projection` 在封闭枚举 `{full, head+tail:20000, task+body+accept+golden, assertions-digest}` 内，且 `role=assertions ⇒ projection=assertions-digest`；⑤ `manifest_state=empty` 时不得出现 `input_hash`。
 - **与 J-2 的关系**：J-2（`cross_input_verdict`，`rpc_docs.py` L267）继续用两侧 prompt 摘要，**本批不替换**（存量审计口径不断裂）；新增 `J-2b`（artifact 级）作为补充判据，灰度报数。理由：`prompt_hash` 混入模板/runId ⇒ 两侧不同只能当下界；`input_hash` 才是"看到的工件集合"。
 - **被拒方案**：用 `input_hash` 直接替换 `prompt_sha256` / `prompt_hash`。代价 = 存量 `agent_pair_audit` 读数断裂，且 prompt 摘要仍能证明"载荷不同"（下界有效）。
 
@@ -267,6 +267,12 @@ upstream: null
 设计版本升至 **v1.1**，`status: verified`；结论方向未变。
 
 **v1.2（Step 5 期间）**：槽位面端点按 `_slot_gate.sh` L18 澄清为「studio = `/api/inference/active-generations`，llama-server 回退 `/slots`」——**事实澄清，非结论变更**；Step 4 的 6 条 findings 处置不受影响。
+
+**v1.3（Step 6 期间）**：`head+tail:20000` 的 `judge_chars` 由 `==40000` 修正为 `≥40000`（实际投影含截断标记串）——**判据口径修正**，来源 = Step 6 F1（`IMPLEMENTATION` 审查）。
+
+**v1.4（Step 6 复审期间）**：card 投影的 `judge_chars` 改为**子集关系**（`≤ original_chars`），示例改 1500/1100；来源 = Step 6 复审 N1（卡文件含 front-matter，原 `==` 会使 PERM-3 对每条真实评审恒 fail）。
+
+**v1.5（Step 6 第三轮复审期间）**：`truncated` 明确为 **product 路独有**（`>40000`），card/assertions 恒 `false`；来源 = 第三轮 P3-e（通用式与 §4.2 未对齐）。
 
 ## 10. 参考文献
 

@@ -2127,6 +2127,11 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   B1-B4 + 纯函数签名 + 先验红夹具 + ARCHITECTURE 字段回写；DESIGN 同步升 v1.2 澄清槽位端点）。
   下一步 = Step 6 实施计划独立审查（不得读成已实施）。
 
+- **2026-12-12 — O-190 Step 6 实施计划独立审查**：Qwen4 35B A3B（C 站 1M ctx）**三轮**——
+  首轮 FAIL（F1-F11，2×P1：`judge_chars` 口径互斥 / trim 事实无回传）、二轮 FAIL（N1 P1：card 路恒红）、
+  三轮 **PASS-WITH-ISSUES**（0×P1；M1-M3 为入参/取数位置级）。IMPLEMENTATION 升 **v1.3 `verified`**、
+  DESIGN 升 **v1.5 `verified`**；报告 `specwf/_review/2026-12-12_step6.md`；下一步 Step 7 CHECKLIST。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

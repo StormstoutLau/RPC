@@ -3,18 +3,18 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.0
-status: draft
-date: 2026-12-11
+version: 1.3
+status: verified
+date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
 upstream: null
 ---
 
 > **Feature**: O-190 · D7-P3-1 权限模型
-> **Spec 步骤**: Step 5（实施计划；Step 6 独立审查待做）
-> **设计基线**: [DESIGN.md](./DESIGN.md) v1.2 `verified`（Step 4 PASS-WITH-ISSUES 全回写；v1.2 为槽位端点事实澄清）
-> **实施基线**: `agent-cli.ps1` + `agent-cli-lib/30-d7.ps1` 现行工作树（2026-12-11）
-> **⚠ 行号口径**: 文内行号 = 2026-12-11 基线，**实施时以函数名为锚**；行号漂移不算偏离。
+> **Spec 步骤**: Step 5 产物；Step 6 三轮审查通过（F1-F11 / N1-N7 / M1-M3，见 §13.3-§13.5），Step 7 待做
+> **设计基线**: [DESIGN.md](./DESIGN.md) v1.5 `verified`
+> **实施基线**: `agent-cli.ps1` + `agent-cli-lib/30-d7.ps1` 现行工作树（2026-12-12）
+> **⚠ 行号口径**: 文内行号 = 2026-12-12 基线，**实施时以函数名为锚**；行号漂移不算偏离。
 
 ## 1. 范围与前置
 
@@ -29,13 +29,13 @@ upstream: null
 | 5 | 四要素映射（PERM-0 引用既有自审门） | `permission.guard` 段说明 + 测试断言 |
 | 6 | 灰度报数（只打印 + 落盘，不改退出码） | `PERM_*` stdout + `review.json.permission.guard` |
 
-### 1.2 明确不做
+### 1.2 明确不做 / 例外登记
 
 - 物理隔离（容器/只读挂载/namespace）—— DESIGN D7 后置，触发条件未出现。
 - 卡面 `role` 字段 —— DESIGN D1 已拒；角色由执行路径结构推导。
 - J-1/J-2 评审前硬阻断 —— 仍由 `agent_pair_audit.py` 事后判；本批只补事实。
 - 修改 `Verdict` / `l2_marks` / `d7_guard` 语义；不新增退出码。
-- 新增 Python 判据 / 新门禁；PERM 判据本体在 PowerShell 纯函数内，离线夹具覆盖。
+- **例外登记（Step 6 F8）**：`30-d7.ps1` 头注明「判据本体一律在 `ops/rpc_check.py`，外壳不重写判据」。本批 PERM-1..4 **无 Python 消费面**，且要求离线真跑 ⇒ 判据落在该文件的 PS 纯函数；这是**已登记例外**，不是第二份真值（无 Python 副本）。
 
 ## 2. 版本、依赖与环境
 
@@ -43,7 +43,7 @@ upstream: null
 |---|---|---|
 | PowerShell | 5.1（最低）+ 7.x | 沿用现仓；**不得**用 PS7-only 语法（`??`、三元） |
 | .NET API | `System.Security.Cryptography.SHA256` / `Get-FileHash` | 与既有 L1376/L1395 同族，不引新依赖 |
-| JSON | `ConvertTo-Json -Compress -Depth 3` | PS5.1 保序；canonical = 键名升序（见 §4.2） |
+| JSON | **手工 canonical 序列化**（固定键序 + 固定转义表） | 不用 `ConvertTo-Json` 做哈希输入（F4：5.1 会 `\uXXXX`、7.x 不会，跨版本不一致） |
 | 远端 | bash 4 + curl + python3 | 复用 `_slot_gate.sh` 的形态（ASCII-only、`set -uo pipefail`） |
 | Python | 无新增依赖 | 仅跑既有 `tests/test_agent_cli_libs.py` 与 `ops/rpc_check.py` |
 | 文件编码 | `agent-cli-lib/*.ps1` 必须 UTF-8 **BOM** | 门禁 `ps1-bom` + `test_agent_cli_libs.py` ③ |
@@ -53,33 +53,36 @@ upstream: null
 
 | 文件 | 区段 / 函数 | 改动 | 批次 |
 |---|---|---|---|
-| `ops/station-bin/agent-cli-lib/30-d7.ps1` | 末尾追加纯函数组（§4） | 新增 | B1/B2 |
-| `ops/station-bin/agent-cli.ps1` | `Invoke-Judge` L6034-6116 | `egress`/`local` 注入只读 trim；无签名变更 | B3 |
+| `ops/station-bin/agent-cli-lib/30-d7.ps1` | 末尾追加纯函数组（§4） | 新增 | B1/B2/B3 |
+| `ops/station-bin/agent-cli.ps1` | `Invoke-Judge` L6034-6116 | **签名加 `[hashtable]$TrimProfile`（入）+ `[hashtable]$Facts`（出）**；`egress`/`local` 注入只读 trim | B3 |
 | 同上 | `Invoke-Review` L6509-6965 | 采集 manifest/hash/能力/快照；注入 `permission`；打印 `PERM_*` | B4 |
 | 同上 | `Invoke-Task` opencode 路 L2533-2548 / L3609-3646 | 本地引擎派发后采快照，写 `run.loaded_snapshot` | B1 |
 | 同上 | claude 路 L4934-4952 | **不写** `loaded_snapshot`（非引擎派发） | B1 |
+| 同上 | 新函数 `Get-LoadedSnapshot`（复用 `Invoke-SlotGate` 的 SSH 探测形态，**不复跑** slot gate） | 站上探测，返回快照 | B1 |
+| 同上 | 新函数 `Get-ReviewLoadedSnapshot`（靠 `Invoke-Judge` 的 judge 档） | review 侧快照选择 | B4 |
+| 同上 | `Build-JudgePrompt` L5749-5773 | **签名加 `[hashtable]$Facts`**（回传 `card_projection` 实际串） | B4 |
 | 同上 | 盲判段（`Build-BlindPrompt` 调用点） | 追加 `blind.input_manifest` | B4 |
-| `ops/station-bin/_models_snapshot.sh` | 新建 | SSH 侧 `/v1/models` + `/slots` 探测 | B1 |
-| `ops/station-bin/_fm_golden_test.ps1` | 提取清单 + 用例区 | 追加函数名 + ≥24 断言 | B1/B2 |
-| `spec/d6-agent-standard/ARCHITECTURE.md` | 运行记录字段表 | 追加 `loaded_snapshot` 一行 | B4 |
+| `ops/station-bin/_models_snapshot.sh` | 新建 | 站上 `/v1/models` + 槽位面探测 | B1 |
+| `ops/station-bin/_fm_golden_test.ps1` | 提取清单 + 用例区 | 追加新函数名 + **`Get-Sha256Text`**（L1376）+ ≥30 断言 | B1/B2 |
+| `spec/d6-agent-standard/ARCHITECTURE.md` | 运行记录字段表 | 追加 `run.json.loaded_snapshot` **与 review.json 全部新段** | B4 |
 | `tests/test_agent_cli_libs.py` | 不改 | 跑一遍确认函数数守恒 | B4 |
 
-## 4. 新增纯函数（`30-d7.ps1`，全部可离线提取）
+## 4. 新增函数（纯函数进 `30-d7.ps1`；有副作用的留在 `agent-cli.ps1`）
 
-### 4.1 函数签名与职责
+### 4.1 签名与职责
 
 ```powershell
+# —— 30-d7.ps1（纯函数；可被夹具 AST 提取）——
 function ConvertTo-CanonicalJson {
-    # 扁平对象：键名升序 → ConvertTo-Json -Compress；UTF-8 无 BOM 由调用方保证
-    param($Obj)
+    # 固定 8 键升序 + 固定转义表（§4.2），输出单行字符串
+    param($Entry)
 }
 
 function New-ManifestEntry {
-    # 纯函数：给定已算好的哈希/体积/原始字符数，产出 manifest 条目
+    # 纯函数：给定已算好的哈希/体积/原始与投影字符数，产出 manifest 条目
     param([string]$Role, [string]$Name, [string]$Sha256, [long]$Bytes,
-          [int]$OriginalChars, [string]$Projection)
-    # judge_chars: full ⇒ OriginalChars；head+tail:20000 ⇒ [Math]::Min(OriginalChars,40000)
-    # truncated  : OriginalChars -gt 40000
+          [int]$OriginalChars, [int]$JudgeChars, [string]$Projection)
+    # 4 种 projection 的 judge_chars 口径见 §4.2；本函数只做**记录**，不做判据
 }
 
 function Get-InputHash {
@@ -89,54 +92,80 @@ function Get-InputHash {
 
 function Get-JudgeCapability {
     # 纯函数：按 judge['type'] 映射 transport/tools/trimmed/profile_sha256
-    param($Judge, [bool]$Trimmed = $false, [string]$ProfileSha = '')
+    # trimmed 缺失：tools=none ⇒ 'na'；tools=cli ⇒ 'unknown'（不静默当 false，P3-c）
+    param($Judge, [string]$Trimmed = '', [string]$ProfileSha = '')
 }
 
-function Test-Perm1Product {
-    param([string]$BeforeSha, [string]$AfterSha)          # pass|fail|unknown
+function Get-NormalizedModelId {
+    # 纯函数：小写 + 取最后一个 '/' 与 ':' 之后的子串
+    param([string]$Id)
 }
-function Test-Perm2Capability {
-    param($Capability)                                    # pass|fail|unknown
+
+function Get-JudgeTrimProfile {
+    # 纯函数：返回 @{ text = <config JSON>; sha256 = 'sha256:...' }；不落盘
+    param([string]$Transport)
 }
+
+function Test-Perm1Product { param([string]$BeforeSha, [string]$AfterSha) }   # pass|fail|unknown
+function Test-Perm2Capability { param($Capability) }                          # pass|fail|unknown
 function Test-Perm3Input {
-    param($Manifest, [string]$ManifestState, $BlindManifest)   # pass|fail|unknown
+    param($Manifest, [string]$ManifestState, [string]$InputHash,           # 记录值（M1）
+          $BlindManifest, [string]$BlindHash, [string]$AssertionText)       # 盲判文本（M1）
 }
-function Test-Perm4Loaded {
-    param($Snapshot, [string]$Match)                      # pass|fail|unknown|n/a
+function Test-Perm4Loaded { param($Snapshot, [string]$Match) }                # pass|fail|unknown|n/a
+function Get-PermissionSection {
+    param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
+          [string]$ManifestState, [string]$InputHash, $BlindManifest,
+          [string]$BlindHash, [string]$AssertionText, $Snapshot, [string]$Match)
 }
 
-function Get-PermissionSection {
-    # 聚合：@ { product = @{before;after;mutated}; guard = [ordered]@{ 'PERM-1'='pass'; ... } }
-    param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
-          [string]$ManifestState, $BlindManifest, $Snapshot, [string]$Match)
+# —— agent-cli.ps1（有副作用；不进离线夹具，用真跑/桩验）——
+function Invoke-Judge {
+    param($judge, [string]$prompt, [int]$timeoutS,
+          [hashtable]$TrimProfile, [hashtable]$Facts)   # Facts 出参：transport/trimmed/profile_sha256/trim_error
 }
+function Build-JudgePrompt {
+    param($fm, [string]$product, [string]$runId, [string]$cardPath, [string]$productName,
+          [hashtable]$Facts)                            # Facts 出参：card_projection 实际串（M3）
+}
+function Get-LoadedSnapshot { param([string]$Station, [string]$HostName, [int]$Port) }
+function Get-ReviewLoadedSnapshot { param($Judge) }
 ```
 
-### 4.2 canonical JSON 规则（冻结）
+### 4.2 口径冻结（Step 6 F1/F4/F6/F7 回写）
 
-- 条目键固定 8 个：`role, name, sha256, bytes, original_chars, judge_chars, projection, truncated`。
-- `ConvertTo-CanonicalJson`：按键名 **升序** 构造 `[ordered]@{}` → `ConvertTo-Json -Compress -Depth 3`。
-- `Get-InputHash`：每条一行，按 manifest 顺序用 `` `n `` 连接，UTF-8 字节 → `"sha256:" + (Get-Sha256Text …)`。
-- 空 manifest ⇒ `state='empty'`、`hash=''`；调用方**不得**写 `input_hash`。
-- 断言（夹具）：同一 manifest 两次同值；改 1 字节变红；中文内容按 UTF-8 计。
+| projection | `truncated` | `judge_chars` | 适用 |
+|---|---|---|---|
+| `full` | `false` | `== original_chars`（实测） | 未截断的 product |
+| `head+tail:20000` | `original_chars > 40000` | **实测投影长度**（≈ 40040，含标记串） | 截断后的 product |
+| `task+body+accept+golden` | `false` | 投影实测字符数（**≤ original_chars**；卡文件含 front-matter） | card |
+| `assertions-digest` | `false` | `== original_chars`（断言块文本） | 盲判 |
+
+- **card 投影冻结式（N6/M3）**：`$taskLine + "\n" + $body + "\n" + $acceptMeta + "\n" + $goldenMeta`，**空段丢弃**（仅非空段用 `\n` 连接，P3-a）；`$taskLine`/`$body` 取 front-matter **值**（不含键名/`---`，P3-b），`acceptMeta` 无 accept ⇒ `none`，`goldenMeta` 无 golden ⇒ `none`。实现上由 `Build-JudgePrompt -Facts` 回传**实际拼接串** `card_projection`（不是平行重建，M3）；`JudgeChars` = 该串 `.Length`；`OriginalChars` = 卡文件全文 `.Length`。
+
+- **canonical 行**：固定键序 `bytes, judge_chars, name, original_chars, projection, role, sha256, truncated`；手工拼 JSON：数字裸写、布尔 `true/false`、字符串仅转义 `\` `"` 与 `<0x20`（`\u00XX`），**非 ASCII 原样输出**。
+- `input_hash = "sha256:" + Get-Sha256Text(join("\n", canonical_lines))`；空 manifest ⇒ `state='empty'`、`hash=''`。
+- **文件工件**（product/card）的 `sha256` 一律 `Get-FileHash` **原始字节**口径（F7）；**断言行**用 `Get-Sha256Text(断言块文本)`。
+- 夹具钉一条**含中文 `name` 的期望哈希字面量** ⇒ PS5.1/7.x 必须同值。
 
 ### 4.3 四要素 → 判据（实现层）
 
 | 判据 | 输入 | pass 条件 | fail 条件 | unknown/n/a |
 |---|---|---|---|---|
 | PERM-1 | 产物文件哈希 before/after | 相等 | 不等 | 任一为空 ⇒ unknown |
-| PERM-2 | `capability` | `tools=none∧trimmed=na` 或 `tools=cli∧trimmed=true∧profile_sha256` | `tools=cli∧trimmed=false` | 其余组合 |
-| PERM-3 | manifest + state + blind | 5 条全满足（§4.4） | 任一违反 | 读不到 ⇒ unknown |
+| PERM-2 | `capability` | `tools=none∧trimmed=na` 或 `tools=cli∧trimmed=true∧profile_sha256` | `tools=cli∧trimmed=false` | 其余组合（含 `tools` 不在 `{none,cli}`）|
+| PERM-3 | manifest + state + blind | 6 条全满足（§4.4） | 任一违反 | 读不到 ⇒ unknown |
 | PERM-4 | snapshot + match | `ok ∧ exact/suffix` | `ok ∧ none` | `unknown`；未写快照 ⇒ `n/a` |
 | PERM-0 | 既有 `self_review_guard` | 仅**引用**，不新增判定 | — | — |
 
-### 4.4 PERM-3 五条（与 DESIGN §3.4 逐条对应）
+### 4.4 PERM-3 六条
 
-1. `hash` 可复算（`Get-InputHash(manifest).hash == 记录值`）。
+1. `hash` 可复算：`Get-InputHash($Manifest).hash == $InputHash`（记录值入参，M1）。
 2. `role` 集合 ⊆ `{card, product, assertions}`；出现 `producer_prompt/run_log/workspace_file` ⇒ fail。
-3. 截断自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars==40000`；`false ⇒ judge_chars==original_chars`。
+3. 截断/投影自洽：`truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000`；`projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars`；`projection=task+body+accept+golden ⇒ judge_chars≤original_chars`（N1）；`head+tail:20000` 必须 `truncated=true`，`full` 必须 `false`。
 4. `projection` ∈ `{full, head+tail:20000, task+body+accept+golden, assertions-digest}`；`role=assertions ⇒ assertions-digest`。
-5. `state=empty` ⇒ 不得有 `hash`；`state=ok` ⇒ 必须有 `hash` 且 manifest 非空。
+5. `state=empty ⇒ $InputHash==''`；`state=ok ⇒ $InputHash 非空 ∧ manifest 非空`。
+6. **盲判行**：若 `$BlindManifest` 非空 ⇒ 恰好 1 条 `role=assertions`、`projection=assertions-digest`，且 `$BlindHash == Get-Sha256Text($AssertionText)`；为空 ⇒ 跳过（不判 fail）。
 
 ## 5. 数据结构契约（写盘形状）
 
@@ -144,7 +173,7 @@ function Get-PermissionSection {
 
 ```json
 "loaded_snapshot": {
-  "captured_at": "2026-12-11T08:00:00Z",
+  "captured_at": "2026-12-12T00:00:00Z",
   "station": "B",
   "endpoint": "http://127.0.0.1:8080",
   "status": "ok",
@@ -154,21 +183,23 @@ function Get-PermissionSection {
 }
 ```
 
-- 槽位面：studio 用 `/api/inference/active-generations`（`_slot_gate.sh` L18，`parallel_slots/count`）；llama-server 回退 `/slots`，`source` 记实际端点。
-
+- 槽位面：studio 用 `/api/inference/active-generations`（`_slot_gate.sh` L18）；llama-server 回退 `/slots`，`source` 记实际端点。
 - 探测失败 ⇒ `status=unknown`、`models=[]`、`source` 带错误 token（不省略字段）。
 - claude 路 / egress 不写该键（DESIGN A6）。
+- ⚠ 新 run 的 `.agent-run.json` 摘要会因此变化（新事实入链）；`§12` 的「无链重建」只对存量成立。
 
 ### 5.2 `review.json.metadata` 增量
 
 ```json
 "input_manifest": [ { "...": "见 §4.2" } ],
 "input_hash": "sha256:...",
+"manifest_state": "ok",
 "capability": {"transport":"http-local","tools":"none","trimmed":"na","profile_sha256":null},
 "judge_loaded_snapshot": { "...": "同 5.1 形状" }
 ```
 
-`input_hash` 仅在 `state=ok` 时出现；`judge_loaded_snapshot` 仅对 `http-local`、以及声明了本地端点的 `local` 出现。
+- `manifest_state ∈ {ok, empty}`；`empty` 时**不得**有 `input_hash`。
+- `judge_loaded_snapshot` 仅对 `http-local ∧ 未设 $env:REVIEW_HTTP_BASE`（站上直发路由）出现；`REVIEW_HTTP_BASE` 优先（主控侧隧道）⇒ 不写（n/a，N5）；`local`/`http`/`egress` ⇒ 不写（n/a）。
 
 ### 5.3 `review.json.permission`
 
@@ -176,41 +207,44 @@ function Get-PermissionSection {
 "permission": {
   "product": {"before":"sha256:...","after":"sha256:...","mutated":false},
   "guard": {"PERM-1":"pass","PERM-2":"pass","PERM-3":"pass","PERM-4":"n/a"},
-  "checked_at": "2026-12-11T08:00:00Z"
+  "checked_at": "2026-12-12T00:00:00Z"
 }
 ```
 
-- `guard` **跑过才加键**；`permission` 段在两条写盘路（判官失败路 / 正常路）都要出现。
-- 失败路：`PERM-1..3` 可判（产物与输入仍存在），`PERM-4` 视快照；判官失败**不**使 PERM-1 fail。
+- `guard` **跑过才加键**；失败路 / 正常路两条写盘路都出现。
+- **拒收路不写**（L6847/L6956 的 `return 3` 在写盘前，保持现状）。
+- 失败路：`PERM-1..3` 可判；判官失败**不**使 PERM-1 fail。
 
 ## 6. 批次拆分（TDD：先红后绿）
+
+> **RED 可观测性（F11）**：每条先验红必须能在**函数尚未实现**时被夹具记为 FAIL（而非抛终止错误中断）。所有纯函数用例前置 `Get-Command <name> -ErrorAction SilentlyContinue`，缺失 ⇒ `Assert-True "<name> 存在" $false` 后 `continue`；反例用**手造 hashtable** 喂 `Test-Perm*`，不依赖实现内部派生。用例统一包在 `foreach ($case in $cases) { … }` 循环内（`continue` 才能跳到下一条，N7）。
 
 ### B1 事实落点（零判据）
 
 | 任务 | 文件 | 先验红（RED） | 绿灯 |
 |---|---|---|---|
-| B1-1 纯函数骨架 + 夹具 | `30-d7.ps1` / `_fm_golden_test.ps1` | `New-ManifestEntry` 不存在 ⇒ 夹具报 fail | 8 条 manifest 断言绿 |
-| B1-2 `input_hash` | 同上 | 同 manifest 两次不同 / 空 manifest 有 hash | 5 条哈希断言绿 |
-| B1-3 快照脚本 + 采集 | `_models_snapshot.sh` / `agent-cli.ps1` | 脚本不存在 ⇒ 调用回落 unknown | 站上真跑 1 次 `status=ok` |
+| B1-1 纯函数骨架 + 夹具 | `30-d7.ps1` / `_fm_golden_test.ps1` | `Get-Command New-ManifestEntry` 为空 ⇒ 记 FAIL，不中断 | 4 种 projection 共 10 条断言绿 |
+| B1-2 `input_hash` | 同上 | `Get-Command Get-InputHash` 为空 ⇒ FAIL | 同 manifest 同值 / 改 1 字节不同 / 中文钉值 |
+| B1-3 快照脚本 + 采集 | `_models_snapshot.sh` / `agent-cli.ps1` / `Get-LoadedSnapshot` | 脚本/函数不存在 ⇒ 采集返回 `status=unknown` | 站上真跑 1 次 `status=ok` |
 | B1-4 写 `run.json` | `agent-cli.ps1` L2533-2548/L3609-3646 | run.json 无 `loaded_snapshot` | 真跑 opencode 本地路，键存在且可复算 |
 
 **B1 不写判据、不改 review 结论。**
 
 ### B2 判据本体（纯函数）
 
-| 任务 | 先验红 | 绿灯 |
+| 任务 | 先验红（手造反例） | 绿灯 |
 |---|---|---|
-| B2-1 PERM-1 | 同哈希判 fail / 异哈希判 pass | 4 条断言（含空值 unknown） |
-| B2-2 PERM-2 | `cli/false` 判 pass | 5 条枚举断言 |
-| B2-3 PERM-3 | 非法 projection / 截断不自洽判 pass | 7 条断言 |
-| B2-4 PERM-4 | `match=none` 判 pass / 无快照判 fail | 5 条断言 |
+| B2-1 PERM-1 | `before!=after` 判 pass | 4 条（含空值 unknown） |
+| B2-2 PERM-2 | `tools=cli,trimmed=false` 判 pass | 6 条枚举断言 |
+| B2-3 PERM-3 | 非法 projection / 截断不自洽 / 盲判双条 / **卡 `judge_chars>original_chars`** 判 pass；卡 1500/1100 应判 pass（N1 反例） | 11 条断言 |
+| B2-4 PERM-4 | `ok+none` 判 pass / 无快照判 fail | 5 条断言 |
 
 ### B3 能力裁剪（probe 门先行）
 
 | 任务 | 内容 | 门 |
 |---|---|---|
-| B3-1 probe | 在 C 站用临时 `OPENCODE_CONFIG` 验证 `permission: edit/bash/webfetch deny` 键名与优先级 | 探针输出存档；**不过 ⇒ B3-2 不做** |
-| B3-2 注入 | `Invoke-Judge` 的 `egress`/`local` 分支：统一临时 cwd + `OPENCODE_CONFIG` + 结束后清理 | `profile_sha256` 可复算；失败 ⇒ `trimmed=false` + `trim_error` |
+| B3-1 probe | 在 C 站用临时 `OPENCODE_CONFIG` 验证 `permission: edit/bash/webfetch deny` 键名与优先级 | 探针输出存档；不过 ⇒ 仍保留注入分支，但记 `trimmed=false` + `trim_error=probe-failed`（N4） |
+| B3-2 注入 | `Invoke-Judge` 的 `egress`/`local` 分支：统一临时 cwd + `OPENCODE_CONFIG` + 结束后清理；**`Get-JudgeTrimProfile` 每次评审只算一次**，`$Facts` 回传 | `profile_sha256` 可复算；失败 ⇒ `trimmed=false` + `trim_error` |
 | B3-3 记录 | `capability` 段（传输/工具/trimmed/hash） | 4 条断言 + 1 次真跑读数 |
 
 **B3 不改变 `http*` 判官路径**（`tools=none/trimmed=na`）。
@@ -219,17 +253,17 @@ function Get-PermissionSection {
 
 | 任务 | 内容 |
 |---|---|
-| B4-1 review 接线 | 采 manifest（product+card）/before-after 哈希/能力/快照；两条写盘路注入 `permission`；打印 `PERM_*` |
-| B4-2 盲判 | `review-blind=true` 时追加 `blind.input_manifest`（`role=assertions`） |
-| B4-3 文档 | `ARCHITECTURE.md` 运行记录字段表追加 `loaded_snapshot` |
+| B4-1 review 接线 | 采 manifest（product+card）/before-after 哈希/能力/快照；两条写盘路注入 `metadata.*` 与 `permission`；打印 `PERM_*` |
+| B4-2 盲判 | `review-blind=true` 时追加 `blind.input_manifest`（`role=assertions`，口径见 §4.2） |
+| B4-3 文档 | `ARCHITECTURE.md` 同时登记 `run.json.loaded_snapshot` **与 review.json 新段**（`input_manifest/input_hash/manifest_state/capability/judge_loaded_snapshot/permission/blind.input_manifest`） |
 | B4-4 全量门禁 | `_fm_golden_test.ps1`、`test_agent_cli_libs.py`、`rpc_check --quick` 三绿 |
 
 ## 7. 接线细节（精确位置）
 
 ### 7.1 `Invoke-Task`（opencode 本地引擎）
 
-- L2533-2548 已有 `$sg = Invoke-SlotGate -HostName $hostName -Port $port`。
-- 紧随其后：`$loadedSnapshot = Get-LoadedSnapshot -Station $st -HostName $hostName -Port $port`（仅 `$id -like 'local/*'`）。
+- L2533-2548 已有 `$sg = Invoke-SlotGate -HostName $hostName -Port $port`；同作用域已有站字母 `$station`（L2497 反查后）。
+- 紧随其后：`$loadedSnapshot = Get-LoadedSnapshot -Station $station -HostName $hostName -Port $port`（仅 `$id -like 'local/*'` 且 `$port -gt 0`）。
 - L3609-3646 的 `$run` 里追加：`if ($loadedSnapshot) { $run['loaded_snapshot'] = $loadedSnapshot }`。
 - claude 路（L4934）**不加**；`slot=$null` 的语义不变。
 
@@ -237,80 +271,92 @@ function Get-PermissionSection {
 
 | 位置 | 动作 |
 |---|---|
-| L6668 `$pr = Resolve-ReviewProduct …` 之后 | `$productBefore = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()` |
-| L6731 读 `$productText` 之后 | `$productChars = $productText.Length`（截断前）；`$cardChars`（读卡原文一次） |
-| L6731-6737 截断后 | `$judgeChars = $productText.Length`；`New-ManifestEntry -Projection 'head+tail:20000'`（未截断则 `full`） |
-| L6759-6781 判官调用前后 | 调用前 `$before`；循环结束再算 `$after`（重试只影响 after，不影响 before） |
-| L6784 之后 | `$capability = Get-JudgeCapability -Judge $judge -Trimmed $trimmedFact -ProfileSha $profileSha`；`$snap = Get-ReviewLoadedSnapshot -Judge $judge` |
-| L6807-6830（失败路）与 L6900-6960（正常路） | 写盘前注入 `$review['metadata']['input_manifest']` 等与 `$review['permission']` |
+| L6668 `$pr = Resolve-ReviewProduct …` 之后 | `$productBefore = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()`；卡同法算 `$cardSha` |
+| L6731 读 `$productText` 之后 | `$productOriginalChars = $productText.Length`（截断前） |
+| L6731-6737 截断后 | `$productJudgeChars = $productText.Length`（**实测**，含标记）；`New-ManifestEntry -OriginalChars $productOriginalChars -JudgeChars $productJudgeChars -Projection ('full' 或 'head+tail:20000')` |
+| L6738 `Build-JudgePrompt` | `$promptFacts = @{}`；`Build-JudgePrompt … -Facts $promptFacts`；卡条目的 `JudgeChars = $promptFacts['card_projection'].Length`（M3） |
+| 判官调用前 | `$judgeFacts = @{}`；`$trimProfile = Get-JudgeTrimProfile -Transport <按 judge.type>`（**只算一次**，含 config 文本与 hash） |
+| L6759-6781 调用/重试 | `Invoke-Judge … -TrimProfile $trimProfile -Facts $judgeFacts`；**不**在每次重试内重算 profile/hash |
+| 循环结束后 | `$capability = Get-JudgeCapability -Judge $judge -Trimmed $judgeFacts['trimmed'] -ProfileSha $judgeFacts['profile_sha256']`；`$snap = Get-ReviewLoadedSnapshot -Judge $judge` |
+| **每条写盘路 `Set-Content` 之前（硬拒之后）** | 重算 `$productAfter = Get-FileHash …`（**M2**：此刻已含盲判，覆盖盲判对产物的改写）；再注入 `metadata.input_manifest/input_hash/manifest_state/capability/judge_loaded_snapshot` 与 `permission` |
+| 注入 `permission` | `Get-PermissionSection -InputHash $inputHash -BlindManifest $blindManifest -BlindHash $blindHash -AssertionText $assertionText …`（M1 入参齐） |
+| L6807-6830（失败路）与 L6914-6960（正常路） | 写盘前注入 `metadata.input_manifest/input_hash/manifest_state/capability/judge_loaded_snapshot` 与 `permission` |
+| 盲判调用（L6891） | 用**独立** `$blindFacts = @{}`，不覆盖主调 `$judgeFacts` |
 | 写盘前 | `PERM_1..4` 行打印（`pass/fail/unknown/n/a`） |
 
-- `Get-ReviewLoadedSnapshot`：`http-local` ⇒ 站上探测；`local` ∧ `REVIEW_HTTP_BASE` 为回环 ⇒ 主控 GET；其余 ⇒ `$null`。
-- 快照匹配用 `Get-NormalizedModelId` + 双向后缀（纯函数），`match` 入 `guard`。
+- `Get-ReviewLoadedSnapshot`：`http-local ∧ 未设 $env:REVIEW_HTTP_BASE` ⇒ 站上探测（`$judge['station']` 为空 ⇒ 不猜，记 `unknown`）；`REVIEW_HTTP_BASE` 优先（主控侧隧道）⇒ `$null`（n/a，N5）；`local`/`http`/`egress` ⇒ `$null`（n/a）。
+- 快照匹配用 `Get-NormalizedModelId` + 双向后缀，`match` 入 `guard`。
+- 卡条目（N6/M3）：`OriginalChars` = 卡文件全文 `.Length`；`JudgeChars` = `$promptFacts['card_projection'].Length`（**Build-JudgePrompt 实际拼接串**，非平行重建），满足 `≤ OriginalChars`。
 
 ### 7.3 能力裁剪注入（`Invoke-Judge`）
 
-- `egress`：在远端脚本里 `export OPENCODE_CONFIG="$D/opencode.json"`，先写配置再 `cd "$D"` 执行；配置内容由 `Get-JudgeTrimProfile` 生成。
-- `local`：`Push-Location` 到临时目录（`New-Item` 临时目录），`$env:OPENCODE_CONFIG` 指向临时配置，`finally` 恢复 env/cwd 并删除临时目录。
-- 失败（写配置/切目录异常）：`$trimmedFact = $false`，`Write-Host "PERM_TRIM_FAIL: <token>"`，**继续**判官调用（灰度）。
-- `profile_sha256` = 配置文本 UTF-8 的 `sha256:`（与 `Get-Sha256Text` 同口径）。
+- `egress`：远端脚本 `export OPENCODE_CONFIG="$D/opencode.json"`，先写配置再 `cd "$D"` 执行；配置文本取 `$TrimProfile.text`（**不重算**）。
+- `local`：`Push-Location` 临时目录，`$env:OPENCODE_CONFIG` 指向 `$TrimProfile.text` 落盘文件，`finally` 恢复 env/cwd 并删除临时目录。
+- 失败（写配置/切目录异常）：`$Facts['trimmed']='false'`、`$Facts['trim_error']=<token>`、`Write-Host "PERM_TRIM_FAIL: <token>"`，**继续**判官调用（灰度）。
+- 成功：`$Facts['trimmed']='true'`、`$Facts['profile_sha256']=$profile.sha256`。
+- 非 CLI 档：`$Facts['trimmed']='na'`、`$Facts['profile_sha256']=$null`。
 
 ## 8. 兼容与失败模式
 
 | 场景 | 行为 | 退出码 |
 |---|---|---|
 | 存量 run.json 无 `loaded_snapshot` | 消费者忽略；PERM-4 不判 | 不变 |
+| 新 run 带 `loaded_snapshot` | `.agent-run.json` 摘要变化（新事实入链）；不是链重建 | 不变 |
 | 产物缺失 | 既有 exit 3 | 3 |
 | 产物哈希读失败 | `permission.product` 记 `unknown`，PERM-1 unknown | 不变 |
 | 快照探测超时 / 无 `/v1/models` | `status=unknown`，PERM-4 unknown | 不变 |
 | CLI trim 配置不支持 | `trimmed=false` + `trim_error`，PERM-2 fail | 不变 |
 | 判官调用失败 | 失败路也写 `permission`（PERM-1/3 可判） | 5/6/7 既有 |
+| 硬拒（Verdict 信封） | **不写** `review.json`（含 permission） | 3 |
 | 跨租户评审 | 仍写内核区；产物只读；`permission` 同形 | 不变 |
 | `--overwrite` | `permission` 整段覆盖（非追加） | 不变 |
-| 盲判未跑 | 无 `blind.input_manifest`；PERM-3 只看主 manifest | 不变 |
+| 盲判未跑 | 无 `blind.input_manifest`；PERM-3 规则 6 跳过 | 不变 |
 
 ## 9. 性能约束
 
 | 操作 | 频次 | 成本上限 |
 |---|---|---|
 | 产物 SHA-256 before/after | 2 次/评审 | 40 KB 级文件 < 2 ms |
-| 卡 SHA-256 | 1 次/评审 | < 1 ms（复用一次读取的字符数） |
-| 站上快照 | ≤1 次 SSH/评审（仅 http-local / local-回环） | 8 s 超时，失败不重试 |
+| 卡 SHA-256 | 1 次/评审 | < 1 ms（原始字节口径） |
+| trim profile 生成/哈希 | **1 次/评审**（重试与盲判复用，F2/性能） | < 1 ms |
+| 站上快照 | ≤1 次 SSH/评审（仅 http-local） | 8 s 超时，失败不重试 |
 | `input_hash` | 1 次/评审 | 与 manifest 条数线性（≤3） |
 | 判官调用 | **0 新增** | 不重复发请求 |
 
-禁止：为了取字符数二次读产物；为快照重跑 slot gate；在重试循环内重复算 before。
+禁止：为取字符数二次读产物；为快照重跑 slot gate；在重试循环内重算 before/profile。
 
 ## 10. 验收映射（Step 7 CHECKLIST 的输入）
 
 | 验收 | 实施项 | 机判方式 |
 |---|---|---|
 | A1 快照可复算 | B1-3/B1-4 | 真跑 1 次，`status=ok` 且 `models[].loaded` 与即时探测一致 |
-| A2 `input_hash` 稳定 | B1-2/B4-1 | 同产物两次评审同值；改 1 字节变红 |
-| A3 判据可打红 | B2-1..4 | 每条 1 个反例夹具 |
+| A2 `input_hash` 稳定 | B1-2/B4-1 | 同产物两次评审同值；改 1 字节 ⇒ `input_hash` **变化**（不是 PERM-3 报红，P3-d）；中文钉值跨 PS 版本一致 |
+| A3 判据可打红 | B2-1..4 | 每条用手造反例打红（不依赖实现派生） |
 | A4 存量零行为变化 | B1/B4 | `rpc_check --quick` + 现有 golden 677 断言全绿 |
 | A5 物理隔离未做 | — | 文档显式登记（DESIGN §3.7） |
 | A6 不写无关快照 | B1-4/7.1 | egress/claude 路无 `loaded_snapshot` |
 | A7 四要素映射完整 | B2/B4 | `guard` 键含 PERM-1..4；PERM-0 引用 `self_review_guard` |
 
-## 11. 未实测 / 待裁决（进入实施前必须保留）
+## 11. 未实测 / 待裁决
 
 | # | 项 | 门 / 处置 |
 |---|---|---|
-| U-3 | opencode permission 键名与 `OPENCODE_CONFIG` 优先级 | B3-1 probe；不过 ⇒ 不注入，`trimmed=false`（不静默降级） |
+| U-3 | opencode permission 键名与 `OPENCODE_CONFIG` 优先级 | B3-1 probe；不过 ⇒ 保留注入分支但记 `trimmed=false` + `trim_error=probe-failed`（PERM-2 fail，不静默降级；N4） |
 | U-5 | llama-server 形态无 `/v1/models.loaded` | `status=unknown`；PERM-4 unknown（不猜） |
 | U-7 | runDir 其他件目录级写面 | 本批不判；登记后续 |
 | U-8 | 别名归一误配 | 只做 exact/双向后缀；`none` ⇒ fail |
 | U-9 | claude 路是否需快照 | 本批判定 n/a（非引擎派发）；若后续要求，另立 |
+| U-10 | `local` 档无站上端点事实 | 本批 `n/a`；若后续接入本地端点，另立 |
 
 ## 12. 回滚
 
-- 删除新函数组 + `_models_snapshot.sh` + 三个写入点 ⇒ 回到 v1.1 行为；**无需迁移**。
+- 删除新函数组 + `_models_snapshot.sh` + 三个写入点 ⇒ 回到 v1.3 行为；**存量无需迁移**。
 - 已产出的 `permission`/`loaded_snapshot` 为 additive，旧消费者忽略。
+- **新 run** 的 `.agent-run.json` 因 `loaded_snapshot` 改变摘要面——不是链重建；存量 run 不受影响。
 - trim 可通过不再写 `OPENCODE_CONFIG` 立即停用（`profile_sha256` 保留为证据）。
 - 不改证据链 recipe、不改 `Verdict`、不新增退出码 ⇒ 无链重建。
 
-## 13. 幻觉抑制（Step 5 自检）
+## 13. 幻觉抑制
 
 ### 13.1 E1 事实核对（函数名锚定）
 
@@ -318,18 +364,66 @@ function Get-PermissionSection {
 |---|---|
 | `Invoke-Judge` 四档分流（http/http-local/local/egress） | `agent-cli.ps1` L6034-6116 |
 | `egress` 在 `mktemp -d` 内跑、`local` 无目录隔离 | L6038-6076 |
-| 产物读取/截断 40000（head+tail 20000） | L6731-6737 |
+| 产物读取/截断 40000（head+tail 20000，标记串另计） | L6731-6737 |
 | `prompt_hash` = 提示词哈希 | L6803/L6817 |
-| review 两条写盘路（失败路/正常路） | L6854 / L6960 |
+| review 两条写盘路（失败路/正常路）+ 硬拒在写盘前 | L6854 / L6960；L6847/L6956 |
 | `self_review_guard` 已接线 | L6615-6664 / L6826 |
 | run 记录字段与 `inputs_digest=card.sha256` | L1598-1604；L3609-3646 |
-| slot gate 复用点 | L2533-2548；`_slot_gate.sh` L14-20 |
+| slot gate 复用点与站字母 `$station` | L2533-2548；L2497 |
 | 文件哈希既有口径 | `Get-FileHash` L1395 |
+| 夹具断言器只判条件 | `_fm_golden_test.ps1` L158-161 |
 
-### 13.2 自检结论
+### 13.2 Step 5 自检结论
 
-- 全部改动 additive；PERM 判据为**纯函数**，可在 `_fm_golden_test.ps1` 离线真跑。
-- 未把「无法验证的 opencode 键名」写成已支持（U-3 保留 probe 门）。
+- 全部改动 additive；PERM 判据为纯函数，可离线真跑。
+- 未把「无法验证的 opencode 键名」写成已支持（U-3 probe 门）。
 - 未把「物理隔离」写成已具备（§1.2 / DESIGN §3.7）。
 - 未改 `Verdict`/`l2_marks`/`d7_guard`/退出码（§8）。
 - 行号漂移风险已在文首声明，实施以函数名为锚。
+
+### 13.3 Step 6 审查回写（F1-F11）
+
+审查者：`halogen-qwen4-35b-a3b`（C 站 1M ctx，独立基座）；首轮 **FAIL**（2×P1 + 5×P2 + 4×P3）；报告 [2026-12-12_step6.md](../_review/2026-12-12_step6.md)。
+
+| # | 严重度 | 回写 |
+|---|---|---|
+| F1 | P1 | §4.1 加 `$JudgeChars` 入参 + 4 种 projection 口径；§7.2 用**实测**投影长度；§4.4 规则 3 改 `judge_chars≥40000` 并可用手造反例打红；DESIGN 升 v1.3 |
+| F2 | P1 | `Invoke-Judge` 加 `[hashtable]$Facts` 回传；§3 撤回「无签名变更」；盲判用独立 `$blindFacts` |
+| F3 | P2 | §5.2 增 `manifest_state ∈ {ok, empty}`，B4-1 两条写盘路注入 |
+| F4 | P2 | §4.2 弃用 `ConvertTo-Json`，改手工固定键序 + 固定转义；中文钉值夹具 |
+| F5 | P2 | §3/§4 补 `Get-LoadedSnapshot`/`Get-ReviewLoadedSnapshot`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile` 归属与签名；B1-3/B3-2 补任务 |
+| F6 | P2 | §4.2 定义 assertions 条目口径；§4.4 增规则 6；盲判 manifest 参与判定 |
+| F7 | P3 | §4.2/§9 统一文件工件为 `Get-FileHash` 原始字节；断言行用文本哈希并注明差异 |
+| F8 | P3 | §1.2 登记「PERM 判据落 PS 纯函数」例外及理由 |
+| F9 | P3 | §5.2/§7.2 `local` 改 `n/a`（`REVIEW_HTTP_BASE` 与 `local` 分支无关） |
+| F10 | P3 | B4-3 扩为 review.json 全部新段 + run.json 新键 |
+| F11 | P3 | §6 统一 RED 可观测性：`Get-Command` 存在性前置 + 手造反例；夹具补 `Get-Sha256Text` 提取 |
+
+### 13.4 Step 6 复审回写（N1-N7）
+
+复审者：同一独立基座；结论 **FAIL**（1×P1 + 4×P2 + 2×P3）；报告同 [2026-12-12_step6.md](../_review/2026-12-12_step6.md) §4。
+
+| # | 严重度 | 回写（v1.2） |
+|---|---|---|
+| N1 | P1 | §4.4 规则 3 增 card 例外（`judge_chars≤original_chars`）；§4.2 冻结 card 投影式；B2-3 补 1500/1100 真卡反例；DESIGN 升 v1.4 |
+| N2 | P2 | §5.2 示例 `tools:"none"`；§4.3 非法 `tools` ⇒ unknown |
+| N3 | P2 | `Invoke-Judge` 增 `[hashtable]$TrimProfile` 入参；§3/§4.1/§7.2/§7.3 同步冻结 |
+| N4 | P2 | probe 失败仍保留注入分支，记 `trimmed=false`+`trim_error=probe-failed`；U-3 同步 |
+| N5 | P2 | `REVIEW_HTTP_BASE` 优先时 `judge_loaded_snapshot` 不写（n/a）；站为空 ⇒ unknown（不猜） |
+| N6 | P3 | §4.2/§7.2 冻结 card 投影拼接式与分隔符 |
+| N7 | P3 | §6 夹具统一 `foreach` 循环；§3 改述「复用 SSH 探测形态，不复跑 slot gate」 |
+
+### 13.5 Step 6 第三轮复审回写（M1-M3 + P3）
+
+复审者：同一独立基座；结论 **PASS-WITH-ISSUES**（0×P1 + 3×P2）；无 P1 ⇒ Step 6 收口，可进 Step 7。
+
+| # | 严重度 | 回写（v1.3） |
+|---|---|---|
+| M1 | P2 | `Test-Perm3Input` / `Get-PermissionSection` 增 `$InputHash` / `$BlindHash` / `$AssertionText`；§4.4 规则 1/5/6 改为可复算；§7.2 注入传参 |
+| M2 | P2 | `$productAfter` 移到**每条写盘路 `Set-Content` 之前**（硬拒之后）⇒ 盲判对产物的改写纳入 PERM-1 |
+| M3 | P2 | `Build-JudgePrompt` 加 `-Facts` 回传 `card_projection` 实际串；卡 `JudgeChars` 取其长度（不再平行重建） |
+| P3-a | P3 | card 投影**空段丢弃**（仅非空段 `\n` 连接） |
+| P3-b | P3 | `$taskLine`/`$body` 取 front-matter **值**（不含键名/`---`） |
+| P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
+| P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
+| P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |
