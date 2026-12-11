@@ -1,0 +1,154 @@
+# 审查验收 Checklist：O-190 D7-P3-1 权限模型
+
+---
+id: d7-p3-1-permissions-CHECKLIST
+type: design
+version: 1.0
+status: pending
+date: 2026-12-12
+depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
+upstream: null
+---
+
+> **Feature**: D7-P3-1 权限模型（PERM-1..4 + 判官输入面 + 站↔已加载真值）
+> **创建日期**: 2026-12-12
+> **状态**: 待验收（Step 9 实施后逐项取证；Step 10 ADD 审计签署）
+> **Spec 步骤**: Step 7-8、10
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.3 `verified`
+> **基于设计**: [DESIGN.md](./DESIGN.md) v1.5 `verified`
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)
+> **代码基线**: `9fc33f09`（本 checklist 落盘时；实施提交另记）
+> **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
+
+---
+
+## 0. 验收门总览
+
+| 门 | 内容 | 章节 | 项数 | 级别 | 结论 |
+|---|---|---|---|---|---|
+| M1 | 文档一致性（Step 8 预登记） | §1 | 8 | P0 | 待验 |
+| M2 | 交付物 | §2 | 13 | **P0** | 待验 |
+| M3 | 先验红 → 后验绿 | §3 | 12 | **P0** | 待验 |
+| M4 | 契约与边界 | §4 | 15 | **P0** | 待验 |
+| M5 | 门禁与回归 | §5 | 9 | **P0** | 待验 |
+| M6 | 能力裁剪 probe | §6 | 6 | **P1** | 待验 |
+| M7 | 残留、回滚与边界 | §7 | 7 | P1/P3 | 待验 |
+
+**明确不在本批验收范围**：物理隔离（容器/只读挂载/namespace）、卡面 `role` 字段、J-1/J-2 评审前硬阻断、多判官编排（P3-2）、记忆门（P3-3）、Python 侧 PERM 判据。
+
+---
+
+## 1. M1 文档一致性（Step 8 回填）
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-01 | RESEARCH 缺口 → DESIGN 决策可追溯 | 人工比对 §2 缺口表与 DESIGN D1-D8 | 每个缺口有决策号或「不做」理由 | ☐ | |
+| C-02 | DESIGN 判据 → IMPLEMENTATION 函数一一对应 | 比对 §4.3 与 IMPL §4.1/§4.4 | PERM-0..4 + 真值面均有落点 | ☐ | |
+| C-03 | IMPLEMENTATION → 本 CHECKLIST 全覆盖 | 比对 IMPL §6/§10 与本文件 §2-§7 | A1-A7、C1-C6、B1-B4 均有条目 | ☐ | |
+| C-04 | 字段名/枚举三处一致 | `rg` 比对 DESIGN/IMPL/CHECKLIST | `manifest_state`、`trimmed`、`n/a` 等逐字一致 | ☐ | |
+| C-05 | Step 4/6 findings 处置可核 | 对照报告 §9.3/§13.3-§13.5 | F/N/M 每条有回写位置 | ☐ | |
+| C-06 | 术语一致性（权限模型/能力裁剪/盲写/只标记） | 三文档词表比对 | 同词同义，无第二套叫法 | ☐ | |
+| C-07 | 未实测项登记完整 | 比对 DESIGN §7 与 IMPL §11 | U-3/U-5/U-7/U-8/U-9/U-10 均在册 | ☐ | |
+| C-08 | 无「已实现」措辞早于实施 | 全文搜「已落/已实现」 | 仅指文档/既有机制，不指本批代码 | ☐ | |
+
+## 2. M2 交付物
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-09 | `30-d7.ps1` 新增纯函数齐 | `rg '^function '` | `ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection` 全部存在 | ☐ | |
+| C-10 | `Invoke-Judge` 双通道 | 读函数签名 | 含 `[hashtable]$TrimProfile` 入、`[hashtable]$Facts` 出 | ☐ | |
+| C-11 | `Build-JudgePrompt` 回传 card 投影 | 读函数签名 + 调用点 | `-Facts` 回传 `card_projection` 实际串 | ☐ | |
+| C-12 | review 两条写盘路注入 | `rg "permission"` 在 `Invoke-Review` | 失败路/正常路均在 `Set-Content` 前注入 | ☐ | |
+| C-13 | task 路写快照 | 读 `$run` 构造 | 仅 `local/*` 且 `$port>0` 写 `loaded_snapshot` | ☐ | |
+| C-14 | claude 路不写快照 | 读 claude `$run` | 无 `loaded_snapshot` 键 | ☐ | |
+| C-15 | `_models_snapshot.sh` 落地 | 文件存在 + `bash -n` | ASCII-only、`set -uo pipefail`、`SLOT`/`MODELS` 标记 | ☐ | |
+| C-16 | 夹具提取清单覆盖 | 读 `_fm_golden_test.ps1` | 新函数 + `Get-Sha256Text` 均在 `$libNames`/提取清单 | ☐ | |
+| C-17 | `ARCHITECTURE.md` 字段登记 | 搜 `loaded_snapshot`/`input_manifest` | run.json + review.json 新段全部入表 | ☐ | |
+| C-18 | lib 清单未变 | `rg AGENT_CLI_LIBS` | 仍 3 个 lib，无新增 dot-source | ☐ | |
+| C-19 | 无新依赖 | `git diff` + `requirements` | 无新 Python/PS 模块依赖 | ☐ | |
+| C-20 | 无新退出码 | 全文搜 `return [0-9]` 变更 | 仅复用 3/4/5/8/9 | ☐ | |
+| C-21 | 文档回写 | 提交 diff | IMPL/ARCHITECTURE/台账/日志同步 | ☐ | |
+
+## 3. M3 先验红 → 后验绿
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-22 | RED 可观测（B1-1） | 未实现时跑夹具 | `Get-Command` 前置记 FAIL，**不中断** 677 条 | ☐ | |
+| C-23 | manifest 4 projection 绿 | `_fm_golden_test.ps1` | full/head+tail/card/assertions 共 10+ 断言 | ☐ | |
+| C-24 | hash 稳定性绿 | 同上 | 同 manifest 同值；改 1 字节变化；中文钉值 | ☐ | |
+| C-25 | PERM-1 反例红 | 手造 `before!=after` | 判据返回 `pass`（未实现时红）→ 实现后 `fail` | ☐ | |
+| C-26 | PERM-2 反例红 | `cli/false`、非法 tools | 非法组合不判 pass | ☐ | |
+| C-27 | PERM-3 反例红 | 非法 projection / 截断 / 盲判双条 / card 超长 | 全部判 fail | ☐ | |
+| C-28 | PERM-3 card 正例绿 | 1500/1100 真卡 | 判 pass（N1 回归钉） | ☐ | |
+| C-29 | PERM-4 反例红 | `ok+none`、无快照 | 分别 fail / n/a | ☐ | |
+| C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☐ | |
+| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☐ | |
+| C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☐ | |
+| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☐ | |
+
+## 4. M4 契约与边界
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-34 | `run.json.loaded_snapshot` 形状 | 真跑读 JSON | 6 键齐；失败 `status=unknown` 不省略 | ☐ | |
+| C-35 | `metadata.input_manifest` 形状 | 真跑读 review.json | 8 键条目；card 在前 product 在后 | ☐ | |
+| C-36 | `input_hash` 仅在 ok 时出现 | 空 manifest 夹具 | `manifest_state=empty` 且无 `input_hash` | ☐ | |
+| C-37 | `capability` 枚举 | 真跑/夹具 | `tools∈{none,cli}`、`trimmed∈{true,false,na}` | ☐ | |
+| C-38 | `permission.guard` 四态 | 真跑/夹具 | `pass/fail/unknown/n/a` 均为字符串 | ☐ | |
+| C-39 | PERM-1 覆盖盲判 | 构造盲判写产物 | 写盘前 after 哈希变化 ⇒ fail | ☐ | |
+| C-40 | 硬拒不写 review | 构造 VERDICT 拒 | 无 review.json / permission | ☐ | |
+| C-41 | `--overwrite` 整段覆盖 | 同 run 两评 | permission 不累积、不重复 | ☐ | |
+| C-42 | 跨租户路径不写 runDir | 模拟 `AGENT_ADJUDICATOR_TENANT` | 裁决件落内核区，permission 同形 | ☐ | |
+| C-43 | 盲判 manifest | `review-blind=true` | `role=assertions`、`assertions-digest`、hash 可复算 | ☐ | |
+| C-44 | 快照路由不猜站 | `REVIEW_HTTP_BASE` 设/不设 | env 优先 ⇒ n/a；站空 ⇒ unknown | ☐ | |
+| C-45 | legacy 容忍 | 老 run.json / 老 review.json | 缺键不报错、不判红 | ☐ | |
+| C-46 | 新 run 摘要变化已声明 | 对比 `.agent-run.json` | 变化被文档承认为新事实，不称链重建 | ☐ | |
+| C-47 | 判官失败路仍写 permission | 断网/坏回复 | PERM-1/3 可判，无异常抛出 | ☐ | |
+| C-48 | 无产物二次读 | 代码审阅 | 字符数复用一次读取，不重复 `ReadAllText` | ☐ | |
+
+## 5. M5 门禁与回归
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☐ | |
+| C-50 | lib 清单/函数数守恒 | `py tests/test_agent_cli_libs.py` | 三处清单一致、无重名 | ☐ | |
+| C-51 | 语法/BOM | `py ops/rpc_check.py --only syntax,ps1-bom` | 0 失败 | ☐ | |
+| C-52 | 快速门禁 | `py ops/rpc_check.py --quick` | 红灯 0（黄灯如实登记） | ☐ | |
+| C-53 | 文档门禁 | `--only doc-index,doclinks,doc-frontmatter,md-tables` | 全绿 | ☐ | |
+| C-54 | 真实 review 读数（A1/A2） | 真跑 1 次 review | 快照 `ok`；同产物两次 `input_hash` 同值 | ☐ | |
+| C-55 | 真实 task 读数（A1/A6） | 真跑 1 次 `local/*` task | `run.json` 有快照；egress 路无 | ☐ | |
+| C-56 | 存量零行为变化（A4） | 老卡复评 | 除新增段外逐字一致 | ☐ | |
+| C-57 | 性能上限 | 计时/日志 | 哈希 <2ms、快照 ≤8s、无重复判官调用 | ☐ | |
+
+## 6. M6 能力裁剪 probe
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-58 | probe 已执行并留档（U-3） | C 站临时 `OPENCODE_CONFIG` | 键名/优先级/`external_directory` 有结论 | ☐ | |
+| C-59 | probe 失败不静默 | 构造不支持环境 | `trimmed=false` + `trim_error=probe-failed` | ☐ | |
+| C-60 | CLI 判官临时 cwd | 真跑 `local`/`egress` | cwd=临时目录，结束清理 | ☐ | |
+| C-61 | `profile_sha256` 可复算 | 读 config 文本重算 | 与记录值一致 | ☐ | |
+| C-62 | 重试不重算 profile | 代码审阅 + 日志 | 每次评审只算 1 次 | ☐ | |
+| C-63 | `http*` 路径不受影响 | 真跑 http-local | `tools=none/trimmed=na` | ☐ | |
+
+## 7. M7 残留、回滚与边界
+
+| ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| C-64 | 物理隔离未做已登记（A5） | 读 DESIGN §3.7 / 本文件 §0 | 明确「未做」及触发条件 | ☐ | |
+| C-65 | U-5/U-9/U-10 未实测登记 | 比对 IMPL §11 | 三项均有处置 | ☐ | |
+| C-66 | U-7 目录级写面 | 读台账/文档 | 明确后置，不冒充已覆盖 | ☐ | |
+| C-67 | U-8 别名归一 | 读纯函数 + 夹具 | exact/后缀/none，无模糊匹配 | ☐ | |
+| C-68 | 回滚可执行 | 按 IMPL §12 演练 | 删除新函数/脚本/注入点即回退 | ☐ | |
+| C-69 | 存量无链重建 | 读提交说明/文档 | 只对新 run 摘要变化负责 | ☐ | |
+| C-70 | Step 10 审计材料齐 | 本文件 + 测试日志 | 每项有证据路径，可复算 | ☐ | |
+
+---
+
+## 8. 状态回填规则（Step 9-10）
+
+1. 每项状态只允许 `☐`（未验）/ `☑`（通过）/ `✗`（失败）/ `—`（不适用，须写理由）。
+2. `☑` 必须填**证据**：命令 + 读数或文件路径；纯人工判断须写「审阅位置」。
+3. 任一 P0 项 `✗` ⇒ 整批不得进 Step 10；修复后重跑对应门。
+4. 未实施前不得把 `☐` 改成 `☑`；Step 8 只做一致性核对，不改验收结论。
+5. 本 checklist 的项级 ID（C-01..C-70）为审计与提交引用的唯一编号。

@@ -2132,6 +2132,11 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   三轮 **PASS-WITH-ISSUES**（0×P1；M1-M3 为入参/取数位置级）。IMPLEMENTATION 升 **v1.3 `verified`**、
   DESIGN 升 **v1.5 `verified`**；报告 `specwf/_review/2026-12-12_step6.md`；下一步 Step 7 CHECKLIST。
 
+- **2026-12-12 — O-190 Step 7 CHECKLIST**：落 [CHECKLIST.md](specwf/d7-p3-1-permissions/CHECKLIST.md) v1.0
+  `pending`——7 门 / **70 项**（M1 一致性 8 · M2 交付物 13 · M3 先验红 12 · M4 契约 15 · M5 门禁 9 ·
+  M6 trim probe 6 · M7 残留/回滚 7）；每项含方法、通过条件、状态、证据位；**未实施前不预勾选**。
+  下一步 = Step 8 跨文档一致性审查。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）
