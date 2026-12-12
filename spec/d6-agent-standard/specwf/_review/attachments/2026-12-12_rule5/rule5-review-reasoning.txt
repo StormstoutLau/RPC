@@ -1,0 +1,1004 @@
+We need answer user's request. Need perform independent review of materials. Need output strict format: §A positive list at least 8 with own evidence; §B count assertions revalidation table; §C findings; §D conclusion. Need only mark, no rewrite. Need honest, no guessing. Need inspect provided materials. Need likely identify issues. Need count assertions, checklist, ADD, canonical keys, projections, judge_chars constraints, dual write paths, hard reject before write. Need verify code. Need be careful: we only have materials, cannot run code. But can inspect text. Need mark unable to verify where cannot execute. Need count perm assertions in 42-golden-test.patch. Need count checklist statuses. Need count ADD P levels. Need verify canonical 8 keys ascending and no ConvertTo-Json in hash input. Need verify 4 projections mapping. Need judge_chars constraints. Need PERM functions vs design. Need wiring: review two write paths inject metadata and permission; hard reject return 3 before write? Need inspect patch. Need task snapshot wiring. Need _models_snapshot.sh 7 keys vs Get-LoadedSnapshot parse shape. Need TDD assertions count: claimed 54 perm assertions. Need count actual Assert-True lines in perm section? Need include Get-Command existence? Need count total perm-related assertions. Need confirm each assertion has Get-Command existence precondition and positive/negative injection? Need count. Need CHECKLIST counts: 71 total, 68 ☑, 3 —, 0 ✗. Need count statuses. Need ADD counts: 0 P1, 0 P2, 3 P3. Need reference closure versions. Need PS 5.1 compatibility: no ConvertTo-Json in hash input; Remove-Item | Out-Null; continue only in foreach; serialization cross-version. Need inspect code for Remove-Item, continue. Need identify findings.
+
+Let's parse materials thoroughly.
+
+We need produce final in Chinese likely. Need strict four sections.
+
+Let's analyze each required item.
+
+M-A: canonical manifest: 8 keys exactly bytes, judge_chars, name, original_chars, projection, role, sha256, truncated and ascending concatenation; escaping manual (non-ASCII raw, only escape \ " and control); no ConvertTo-Json in hash input.
+
+Code 40: ConvertTo-CanonicalJson:
+$order = @('bytes', 'judge_chars', 'name', 'original_chars', 'projection', 'role', 'sha256', 'truncated')
+parts: for each k: if truncated -> true/false; elseif bytes/judge_chars/original_chars -> [string]([int64]$v); else quoted escaped.
+Return '{' + parts -join ',' + '}'.
+Keys order exactly as listed. Ascending? Alphabetical? bytes, judge_chars, name, original_chars, projection, role, sha256, truncated. Is that ascending lexicographically? Let's check: bytes (b), judge_chars (j), name (n), original_chars (o), projection (p), role (r), sha256 (s), truncated (t). Yes ascending ASCII. Good.
+Escaping: ConvertTo-JsonEscapedString: foreach char; if 0x22 -> \", 0x5C -> \\, code <0x20 -> \u00XX, else append raw. Non-ASCII raw. Good.
+No ConvertTo-Json in hash input: Get-InputHash uses ConvertTo-CanonicalJson and Get-Sha256Text. No ConvertTo-Json. But in blind assertion text in agent-cli patch: $assertionText = (@($ab['assertions']) | ConvertTo-Json -Compress -Depth 6). This is not input_hash canonical? It is assertion text used for blind hash. DESIGN says assertions-digest hash = sha256(断言块文本). It uses ConvertTo-Json to create assertion text. Is that a problem? M-A says canonical manifest no ConvertTo-Json participating in hash input. For blind hash, hash input is assertionText, which is produced by ConvertTo-Json. DESIGN says assertions-digest hash = sha256(断言块文本), not necessarily canonical JSON. But cross-version ConvertTo-Json could affect blind hash. Need evaluate. The claim "哈希输入无 ConvertTo-Json" in M-G: 40/41/43. In 41, blind assertionText uses ConvertTo-Json -Compress. That is a hash input for blind hash (PERM-3 rule 6). Could be cross-version serialization uncertainty. But maybe assertion text is not part of input_hash canonical manifest; still hash input. The task says M-G: 哈希输入无 ConvertTo-Json. Need mark finding if blind hash uses ConvertTo-Json. But maybe ConvertTo-Json -Compress in PS 5.1 vs 7 may differ? It serializes array of assertions. Could be non-deterministic? Need mark P2/P3? Need be honest. The design says assertions-digest hash = sha256(断言块文本). It doesn't forbid ConvertTo-Json for assertion text, but M-G says hash input no ConvertTo-Json. The implementation uses ConvertTo-Json for assertionText. Is that a violation? It is a hash input (blind hash). Could be P2 if cross-version. But maybe ConvertTo-Json -Compress is deterministic enough? PS 5.1 vs 7 differences: ConvertTo-Json may escape non-ASCII? In PS 5.1, ConvertTo-Json escapes non-ASCII? I think PS 5.1 escapes non-ASCII as \uXXXX? Actually ConvertTo-Json in PS 5.1 escapes non-ASCII? It may escape unicode? PS 7 changed? The design specifically avoided ConvertTo-Json for canonical manifest due to cross-version. For blind assertion text, if assertions contain non-ASCII, hash may differ. But maybe assertions are ASCII? Not guaranteed. Need flag as P2? Let's inspect: $assertionText = (@($ab['assertions']) | ConvertTo-Json -Compress -Depth 6). Then blindEntry sha256 = Get-Sha256Text $assertionText. Test-Perm3Input compares BlindHash to Get-Sha256Text AssertionText. So yes. Could be P2: cross-version serialization uncertainty in blind hash input. But task M-G asks "是否还有跨 PS 版本不确定的序列化行为". This is one. Need mark.
+
+4 projections: DESIGN §3.4: full, head+tail:20000, task+body+accept+golden, assertions-digest. Code New-ManifestEntry sets truncated true only if projection head+tail:20000. Test-Perm3Input enforces projection enum and constraints. Mapping: product full/head+tail; card task+body+accept+golden; assertions assertions-digest. Good. But New-ManifestEntry truncated logic: if projection head+tail:20000 => true, else false. DESIGN says product truncated = original_chars > 40000; card/assertions false. If caller passes head+tail with original_chars <=40000, New-ManifestEntry sets truncated true, but Test-Perm3Input will fail because truncated true requires original_chars>40000. In wiring productProjection = if original >40000 head+tail else full. Good. But pure function doesn't enforce original>40000; it's record only. Fine.
+
+judge_chars constraints: card path subset judge_chars <= original_chars; product path truncated judge_chars >=40000. Code Test-Perm3Input: if truncated true: if oc <=40000 or jc <40000 fail. Else: if projection full/assertions-digest and jc != oc fail; if card and jc > oc fail. Also head+tail must truncated true, full must false. Good. Could be tautology? Need check possible always true/red? For card: if truncated false and projection card, only fail if jc > oc. So subset. For product full: jc == oc. For product head+tail: truncated true and oc>40000 and jc>=40000. Good. Not tautological. But note DESIGN says product path truncated = original_chars > 40000, judge_chars >=40000. Code requires truncated true => oc>40000 and jc>=40000. But if product original >40000 and projection full? Test-Perm3Input: projection full and truncated false => jc==oc. But wiring sets head+tail if >40000. If someone sets full with >40000, it passes if jc==oc, but DESIGN says product truncated = original>40000. However PERM-3 rule 3 in DESIGN: truncated=true => ...; projection full ∧ truncated=false => judge_chars==original_chars; projection card => <=. It doesn't explicitly require original>40000 => truncated true except IMPLEMENTATION §4.4 says head+tail must truncated true, full must false. But does it require product original>40000 must be head+tail? DESIGN §3.4: product路 truncated = original_chars > 40000. So if original>40000 and projection full/truncated false, violates design but code PERM-3 may pass if jc==oc. Is that a gap? Need inspect code: Test-Perm3Input doesn't know role product except role enum. It doesn't enforce product original>40000 => truncated true. It only enforces projection head+tail => truncated true, full => false. So a manifest with role=product, original_chars=50000, judge_chars=50000, projection=full, truncated=false would pass PERM-3, but DESIGN says product truncated should be true. Is this a P2? The task asks judge_chars constraints: product path is truncation (judge_chars ≥40000). Two paths semantics consistent? Could be possible to bypass by using full for large product. But wiring always uses head+tail if >40000. PERM-3 is a judge on manifest; if manifest is generated by implementation, okay. But as a criterion, it may not enforce product truncation rule. DESIGN PERM-3 ③: "截断/投影自洽：truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000；projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars；projection=task+body+accept+golden ⇒ judge_chars≤original_chars". It doesn't say original>40000 ⇒ truncated=true. But earlier §3.4 says product路 truncated = original_chars > 40000. IMPLEMENTATION §4.4: "head+tail:20000 必须 truncated=true，full 必须 false". It doesn't say product original>40000 must head+tail. So code matches implementation. But design semantic maybe incomplete. Need maybe P3/P2? The task specifically: "judge_chars 约束：card 路是「子集关系」... product 路是「截断」（judge_chars ≥ 40000）。两路语义是否与 DESIGN §3.4 一致、是否可能恒真/恒红。" Product path is truncation: if product >40000, judge_chars >=40000. Code enforces only if truncated true. If product >40000 but full, not enforced. But wiring ensures. Could mark P3: PERM-3 does not independently enforce product original>40000 ⇒ truncated/head+tail, relies on caller. But maybe not required by PERM-3 table. Need decide.
+
+PERM-1: before/after SHA-256 and mutated. Code Test-Perm1Product: empty unknown, equal pass, else fail. Get-PermissionSection mutated = bool(BeforeSha and AfterSha and Before != After). If before/after empty mutated false. DESIGN: before==after pass; not equal fail. Good.
+
+PERM-2: transport/tools/trimmed enum and profile_sha256. Code Get-JudgeCapability: if type not in enum => transport unknown tools unknown trimmed unknown profile null. If http/http-local => none/na/null. Else cli; trimmed if not in true/false/na => unknown; profile_sha256 = ProfileSha if trimmed true else null. Test-Perm2Capability: none+na pass; cli+true+prof pass; cli+false fail; else unknown. Matches DESIGN. But note if tools=cli trimmed=unknown profile null => unknown. Good.
+
+PERM-3: input_manifest six rules. Code implements: state empty: if items>0 or InputHash fail; state not ok unknown; state ok: if no hash or items empty fail; recompute hash compare. Then each entry role/projection constraints. Blind: if BlindManifest non-empty: count 1, role/projection, AssertionText non-empty, BlindHash == sha256(AssertionText). Matches. But note rule 1: hash can be recomputed. It uses Get-InputHash. Good. Rule 5: state=empty => InputHash==''; state=ok => InputHash non-empty and manifest non-empty. Code: empty state if items>0 or InputHash fail; ok if not hash or items empty fail. Good.
+
+PERM-4: pass/fail/unknown/n/a. Code Test-Perm4Loaded: no snapshot n/a; status not ok unknown; match exact/suffix pass; none fail; else unknown. Matches.
+
+M-B wiring:
+- review.json two write paths (failure + normal) both inject metadata (input_manifest/input_hash/manifest_state/capability/judge_loaded_snapshot) and permission. Need inspect patch.
+Failure path: after d7_guard, before Set-Content: productAfter, permSection, metadata input_manifest, manifest_state, if ok input_hash, capability, if judgeSnapshot judge_loaded_snapshot, permission. Yes.
+Normal path: after d7_guard, before Set-Content: same. Yes.
+But note input_hash only written if state ok. DESIGN says empty => no input_hash. Good.
+- hard reject return 3 before write (拒收路不写盘). Need inspect patch? The patch doesn't show hard reject code. It shows failure path and normal path. Need know from context? IMPLEMENTATION says L6847/L6956 return 3 before write. Patch doesn't include those lines. We cannot verify from patch? Need maybe infer from existing code? Materials include patch only. We need independent verification. We can only see patch; hard reject not in diff. Could mark unable to verify from provided patch? But maybe patch context includes? It doesn't show return 3. Need check: In failure path, after injection, Set-Content, then if callCode >=5 return callCode. Hard reject likely earlier. Not visible. Task says must check. If cannot locate in patch, mark unable to verify. But maybe we can reason: The patch doesn't alter hard reject; existing code has return 3 before write. But we cannot see. Need honest: cannot verify from provided patch alone; but no evidence of injection before return 3. Could mark unable to verify or positive if patch shows no injection before return? Need maybe search in patch for "return 3". It doesn't appear. So cannot verify. But maybe the patch context includes lines around failure path? It shows failure path after d7_guard; no return 3. Hard reject likely before this. Since injection is after d7_guard, if hard reject returns before d7_guard, then no write. But not visible. Need mark unable to verify. However task says "硬拒 return 3 是否发生在写盘之前（拒收路不写盘）". We can inspect patch: injection occurs immediately before Set-Content; no return 3 after injection. But hard reject not in diff. Could say无法核验 from patch; no evidence of new injection on reject path. But maybe we can verify by absence: if hard reject existed before, injection not added before it. But cannot know. Need maybe mark P3? But if cannot verify, not finding? Could mark unable in B.
+
+- blind segment uses independent manifest (blind.input_manifest) and input面口径与主判一致. Patch: blindManifest = @($blindEntry); blindHash = blindEntry.sha256; $blindSection['input_manifest'] = @($blindEntry). Uses New-ManifestEntry role assertions projection assertions-digest. It uses ConvertTo-Json for assertionText. Main manifest uses canonical. "输入面口径与主判一致" maybe means manifest entry shape same. It is same New-ManifestEntry. But blind hash uses ConvertTo-Json text. Need note.
+- task path: before dispatch collect loaded_snapshot, write run.json. Patch: in Invoke-Task after slot gate: if local/* and port>0 $loadedSnapshot = Get-LoadedSnapshot...; later if ($loadedSnapshot) { $run['loaded_snapshot'] = $loadedSnapshot }. Yes.
+- _models_snapshot.sh: 7 keys JSON consistent with Get-LoadedSnapshot parse shape (models empty protection). Script outputs out with keys captured_at, station, endpoint, status, models, slots, source = 7. Get-LoadedSnapshot returns ordered with captured_at, station, endpoint, status, models = @($obj.models | Where-Object { $_ }), slots, source. It parses $obj.slots as object. Script slots object total/busy/queue. Good. models empty protection: Where-Object { $_ } filters null. But if $obj.models is null, @($null | Where-Object { $_ })? In PS, $null | Where-Object { $_ } yields nothing? @() likely. Good. Step10 P3-1 says fixed. Code has Where-Object. Good.
+
+M-C TDD assertions: Need count perm assertions total. Need count Assert-True lines in added perm section. Let's count carefully.
+
+Patch 42 added block:
+```
+$permFns = @(...)
+foreach ($nm in $permFns) {
+    Assert-True "perm⑨: $nm 存在" ([bool](Get-Command $nm -ErrorAction SilentlyContinue))
+}
+```
+permFns list: 'ConvertTo-CanonicalJson','ConvertTo-JsonEscapedString','New-ManifestEntry','Get-InputHash','Get-JudgeCapability','Get-NormalizedModelId','Get-JudgeTrimProfile','Test-Perm1Product','Test-Perm2Capability','Test-Perm3Input','Test-Perm4Loaded','Get-PermissionSection' => 12 assertions.
+
+Then if New-ManifestEntry:
+- full => truncated=false ∧ judge=orig (1)
+- head+tail => truncated=true ∧ judge≥40000 (2)
+- card => truncated=false ∧ judge=投影长 (3)
+- assertions => judge=orig (4)
+else Assert-True manifest missing (1) (only if missing). In green, 4.
+
+if Get-InputHash:
+- hash stable (1)
+- change 1 byte (2)
+- empty (3)
+else 1.
+
+if Test-Perm1Product:
+4 assertions.
+
+if Test-Perm2Capability:
+6 assertions.
+
+if Test-Perm3Input:
+Let's count:
+1 legal manifest pass
+2 record hash mismatch fail
+3 illegal role fail
+4 illegal projection fail
+5 truncation inconsistent fail
+6 card 1500/1100 pass
+7 card judge>orig fail
+8 empty+hash fail
+9 empty no hash pass
+10 blind pass
+11 blind double fail
+12 blind hash mismatch fail
+=> 12 assertions.
+
+if Test-Perm4Loaded:
+5 assertions.
+
+if Get-NormalizedModelId:
+2 assertions.
+
+if Get-JudgeCapability:
+3 assertions.
+
+if Get-JudgeTrimProfile:
+1 assertion.
+
+if Get-PermissionSection:
+2 assertions.
+
+Total green if all functions exist: 12 + 4 + 3 + 4 + 6 + 12 + 5 + 2 + 3 + 1 + 2 = 54? Let's sum: 12+4=16; +3=19; +4=23; +6=29; +12=41; +5=46; +2=48; +3=51; +1=52; +2=54. Yes 54. If functions missing, each if block else adds 1 instead of multiple; RED count? They claim RED 22 fail: 12 function existence + 10 behavior groups? There are 10 if blocks? New-ManifestEntry, Get-InputHash, Test-Perm1, Test-Perm2, Test-Perm3, Test-Perm4, Get-NormalizedModelId, Get-JudgeCapability, Get-JudgeTrimProfile, Get-PermissionSection = 10. So RED 22. Good. Need confirm each assertion has Get-Command existence precondition and positive/negative injection? The existence assertions are separate. Behavior blocks are guarded by Get-Command. But not every individual assertion has Get-Command precondition; block-level. Task says "确认每条断言有 Get-Command 存在性前置与正反两注入（夹具不会因函数缺失而整体中断）". It might mean each group has precondition. We can verify block-level. Positive/negative injection: PERM-1 has pass/fail/unknown; PERM-2 pass/fail/unknown; PERM-3 pass/fail; PERM-4 pass/fail/n/a/unknown. Good. But some groups only positive? Get-NormalizedModelId only positive normalization; Get-JudgeTrimProfile positive; Get-PermissionSection positive. But task says each assertion? Maybe not. Need maybe note: existence precondition is block-level, not per assertion; positive/negative not universal (e.g. normalization only positive). But the claim "每条断言有 Get-Command 存在性前置与正反两注入" maybe too strong. Need evaluate. The added code: each behavior group guarded by Get-Command; not each Assert-True line. But if function missing, group else one assertion. So no interruption. Positive/negative: for judge functions yes; for helper functions not necessarily. Could mark P3? But claimed "声称新增 54 条 perm 断言" only. M-C asks confirm each assertion has Get-Command existence precondition and positive/negative injection. We can say 54 count属实; existence precondition is group-level not per assertion; positive/negative injection not for all helper assertions. Is that a finding? Maybe P3 wording. But task says "确认每条断言有 ...". If not, finding. Need decide severity. It's not semantic error, maybe P3. But maybe they mean each test case group has existence precondition and cases include positive/negative where applicable. Need not overflag.
+
+M-D CHECKLIST counts: Need count statuses. CHECKLIST has C-01..C-71? It says 71 items. Need count actual rows and statuses. Let's count.
+Section 1 M1: C-01..C-08 = 8, all ☑.
+Section 2 M2: C-09..C-21 = 13, all ☑? C-09 ☑, C-10 ☑, C-11 ☑, C-12 ☑, C-13 ☑, C-14 ☑, C-15 ☑, C-16 ☑, C-17 ☑, C-18 ☑, C-19 ☑, C-20 ☑, C-21 ☑. 13.
+Section 3 M3: C-22..C-33 = 12, all ☑.
+Section 4 M4: C-34..C-48 and C-71? Let's count: C-34 ☑, C-35 ☑, C-36 ☑, C-37 ☑, C-38 ☑, C-39 ☑, C-40 ☑, C-41 ☑, C-42 —, C-43 ☑, C-44 ☑, C-45 ☑, C-46 ☑, C-47 ☑, C-48 ☑, C-71 ☐. That's 16 rows? C-34-48 inclusive = 15 (34,35,36,37,38,39,40,41,42,43,44,45,46,47,48) plus C-71 = 16. Status: 14 ☑? Let's count: C-34-41 8 ☑; C-42 —; C-43-48 6 ☑ => 14 ☑; C-71 ☐. But claimed 0 ✗ and 3 — total. Here one — and one ☐. Wait CHECKLIST header says 68 ☑ / 3 — / 0 ✗. But C-71 status is ☐ in provided material! Need inspect: In M4 table: `| C-71 | PERM-0 只读引用既有自审门 | 代码/文档审阅 | 无新判据函数、无新字段；`self_review_guard` 原样 | ☐ | |` Yes ☐. That contradicts 68 ☑/3 —/0 ✗. Need count all statuses. Section 5 M5: C-49..C-57 = 9, all ☑? C-49 ☑, C-50 ☑, C-51 ☑, C-52 ☑, C-53 ☑, C-54 ☑, C-55 —, C-56 ☑, C-57 ☑ => 8 ☑, 1 —.
+Section 6 M6: C-58..C-63 = 6: C-58 ☑, C-59 ☑, C-60 —, C-61 ☑, C-62 ☑, C-63 ☑ => 5 ☑, 1 —.
+Section 7 M7: C-64..C-70 = 7, all ☑.
+Total rows: 8+13+12+16+9+6+7 = 71. Status counts: M1 8 ☑; M2 13 ☑ =>21; M3 12 =>33; M4 14 ☑ +1 — +1 ☐ =>47 ☑, 1 —, 1 ☐; M5 8 ☑ +1 — =>55 ☑,2 —; M6 5 ☑ +1 — =>60 ☑,3 —; M7 7 =>67 ☑,3 —,1 ☐. So actual: 67 ☑, 3 —, 1 ☐, 0 ✗. Claim 68 ☑ / 3 — / 0 ✗. Not属实. Need finding P2: CHECKLIST C-71 remains ☐, total ☑ 67 not 68. But maybe C-71 was added in Step 8 and not backfilled? Step 10 says 71 68/3/0. But material shows ☐. Need mark P2. Also M4 says 16 items but one ☐. Need finding.
+
+Need check three — have reasons and follow-up: C-42 reason "跨租户路径未改；d172 夹具覆盖路径选择，本批未真跑" no explicit后续? It says not true run. C-55 U-11 reason and后续 in step10. C-60 U-12. C-42 maybe no后续? It says cross-tenant path not changed; d172 fixture covers path selection, this batch not true run. Is that a boundary? It has reason but no后续 action? Task says three — each have reason and后续动作. C-42 maybe no后续. But Step10 boundaries list U-3/U-11/U-12, not C-42. CHECKLIST C-42 is — but not in U boundaries? It says cross-tenant path not changed; d172 fixture covers path selection, this batch not true run. Could be considered not applicable? But status — requires reason; has reason. Follow-up? Not explicit. Need maybe P3. But main count mismatch.
+
+M-E ADD audit counts: Step10 table: P3-1, P3-2, P3-3. It says 0×P1 / 0×P2 / 3×P3. Need verify body: Phase 4 table has three P3. P3-1 fixed; P3-2 record; P3-3 record. Three P3 have登记 and后续? P3-1 fixed; P3-2 record, not change; P3-3 record; U-11. Good. Count属实.
+
+M-F reference closure: versions: DESIGN v1.6 verified; IMPLEMENTATION v1.3 verified; CHECKLIST v1.0 accepted. Need check files: DESIGN frontmatter version 1.6 status verified. IMPLEMENTATION version 1.3 status verified. CHECKLIST version 1.0 status accepted. Step8 says DESIGN v1.5→v1.6, IMPL v1.3, CHECKLIST v1.0. Step9 says IMPLEMENTATION v1.3. Step10 says DESIGN v1.6, IMPL v1.3, CHECKLIST v1.0. Ledger says CHECKLIST v1.0 accepted, DESIGN? It says Step 3 DESIGN v1.0 draft, Step4 v1.1, Step5 v1.3, Step6 v1.5? It doesn't explicitly mention v1.6? It says Step 8-10 closed, CHECKLIST v1.0 accepted. Devlog says Step6 DESIGN v1.5, Step8 DESIGN v1.6. Good. ARCHITECTURE §3.1 fields vs DESIGN §5 and implementation write fields: Need compare.
+ARCHITECTURE table:
+run.json loaded_snapshot (status/models/slots/source/captured_at) missing endpoint? It says status/models/slots/source/captured_at, not endpoint. DESIGN §5.1 has captured_at, station, endpoint, status, models, slots, source (7). Implementation Get-LoadedSnapshot returns 7. ARCHITECTURE says 5 keys? It says `status/models/slots/source/captured_at` (omits station, endpoint). Is that a drift? It says field semantics, not full shape. But M-F asks field table and DESIGN §5, implementation write fields same key same name. It may be incomplete but not necessarily wrong? It says run.json loaded_snapshot semantics (status/models/slots/source/captured_at). It omits station/endpoint. Could be P3/P2? Need evaluate. It also lists review.json.metadata input_manifest/input_hash/manifest_state, capability, judge_loaded_snapshot, permission, blind.input_manifest. Matches. But run.json loaded_snapshot missing station/endpoint maybe documentation incomplete. Could mark P3.
+Ledger O-190 boundaries U-3/U-11/U-12 vs step9: Step9 boundaries U-3, U-11, U-12. Ledger says boundaries: U-11 task e2e / U-12 local CLI success / U-3 trim behavior. Consistent. Devlog same. Good.
+
+M-G PS 5.1 compatibility:
+- hash input no ConvertTo-Json: canonical no; blind assertionText uses ConvertTo-Json. Need flag.
+- Remove-Item all接 | Out-Null: In 41 local branch: Remove-Item $td -Recurse -Force -ErrorAction SilentlyContinue | Out-Null. Good. In old code removed? Patch removes old Remove-Item lines. Any other Remove-Item in provided code? 40 none. 43 none. Good.
+- continue only in foreach loops: In 41 Get-ReviewLoadedSnapshot? no continue. In Invoke-Review snapshot match: `foreach ($mm in @($judgeSnapshot['models'])) { ... if (-not $nid -or -not $normJudge) { continue } ... }` continue inside foreach. Good. In 40 no continue? Test-Perm3Input no continue. Good.
+- cross-version serialization: ConvertTo-Json for blind assertionText; also review.json uses ConvertTo-Json -Depth 8 for output, not hash input. That's okay. But blind hash input uses ConvertTo-Json. Also Get-PermissionSection uses Get-Date ToString('o') maybe culture? Invariant? 'o' is invariant. Good. Get-LoadedSnapshot uses DateTime.ToString('o') invariant. Script uses python json.dumps ensure_ascii=False; okay.
+
+Need also inspect code for potential bugs.
+
+Potential findings:
+1. CHECKLIST count mismatch: C-71 ☐, actual 67 ☑ not 68. P2.
+2. Blind assertion text uses ConvertTo-Json for hash input, violating PS 5.1 hash input discipline / cross-version uncertainty. P2? Need severity. It affects PERM-3 blind hash reproducibility across PS versions. Could be P2 (document-implementation drift / compatibility). But maybe not P1 because not main input_hash. Task M-G says hash input no ConvertTo-Json. I'd mark P2.
+3. PERM-3 does not enforce product original>40000 ⇒ truncated/head+tail; could allow manifest with large product full pass. But wiring correct. Is this a criterion semantic gap? DESIGN says product路 truncated = original_chars > 40000. PERM-3 should maybe check role=product and original_chars>40000 => truncated true? Code doesn't. Could be P2? Let's analyze design: PERM-3 ③: "截断/投影自洽：truncated=true ⇒ original_chars>40000 ∧ judge_chars≥40000；projection ∈ {full, assertions-digest} ∧ truncated=false ⇒ judge_chars==original_chars；projection=task+body+accept+golden ⇒ judge_chars≤original_chars". It doesn't require original>40000 => truncated. But §3.4 says product路 truncated = original_chars > 40000. The criterion table in IMPLEMENTATION §4.4: "head+tail:20000 必须 truncated=true，full 必须 false". Still not role product. If product >40000 and full, it violates §3.4 but PERM-3 passes. Is that a P2? It is a possible false pass if manifest crafted. But PERM-3 is supposed to validate manifest self-consistency, not necessarily enforce projection selection? It says "截断/投影自洽". Could be considered incomplete. Need maybe mark P3 or P2. Since task asks "是否可能恒真/恒红". It can be false pass. But implementation wiring always sets projection based on original_chars, so real review won't produce. But as a judge, it's incomplete. I'd mark P3? Severity definitions: P1=判据语义错误/接线缺失/口径互斥; P2=文档-实现漂移/计数不符; P3=措辞/提示级. This is a criterion semantic gap (could be P1?) But not causing current false red/green? It could false pass if manifest not generated by wiring. But PERM-3 is a criterion; missing rule may be semantic error. However DESIGN's PERM-3 six rules as implemented match code; the extra product truncation rule is in §3.4 but not in PERM-3 rule list. Step 8 consistency didn't catch. Could be P2 document-implementation drift? The code implements documented PERM-3 rules, but not all §3.4. Need maybe P3/P2. I'd mark P2? Need be conservative: P2 if document-implementation drift. But is it drift? DESIGN §3.4 says product truncated = original>40000; code's PERM-3 doesn't enforce. That's drift. But maybe not required by PERM-3. I'd mark P2 with direction: add product original>40000 ⇒ truncated/head+tail or document that PERM-3 only checks recorded truncated. But task says only mark, one sentence direction.
+
+4. `Get-ReviewLoadedSnapshot` returns $null when station empty, but DESIGN says station empty ⇒ unknown? IMPLEMENTATION §7.2: `$judge['station']` 为空 ⇒ 不猜，记 `unknown`; N5: 站为空 ⇒ unknown. Code: if (-not $st) { return $null }. Then $judgeSnapshot null => PERM-4 n/a, not unknown. Wait check: In patch:
+```
+function Get-ReviewLoadedSnapshot {
+    param($Judge)
+    if ([string]$Judge['type'] -ne 'http-local') { return $null }
+    if ($env:REVIEW_HTTP_BASE) { return $null }
+    $st = [string]$Judge['station']
+    if (-not $st) { return $null }
+    $hn = Get-TargetHost $st
+    if (-not $hn) { return $null }
+    return (Get-LoadedSnapshot -Station $st -HostName $hn -Port 8080)
+}
+```
+If station empty, returns null => no snapshot => PERM-4 n/a. But IMPLEMENTATION says station empty ⇒ unknown (not n/a). Step9 C-44 says env优先 n/a; 站空 ⇒ null code? It says "env 优先 ⇒ n/a 实测；站空 ⇒ null 代码". Hmm CHECKLIST C-44: "快照路由不猜站 | REVIEW_HTTP_BASE 设/不设 | env 优先 ⇒ n/a；站空 ⇒ unknown | ☑ | env 优先 ⇒ n/a 实测；站空 ⇒ null 代码". This is inconsistent: pass condition says station empty ⇒ unknown, evidence says null code. Code returns null. DESIGN §3.5: http-local write only station direct; REVIEW_HTTP_BASE priority => n/a. It doesn't explicitly say station empty => unknown? IMPLEMENTATION §7.2: `$judge['station']` 为空 ⇒ 不猜，记 `unknown`; N5: 站为空 ⇒ unknown. So code drift: station empty should produce unknown snapshot? But maybe "记 unknown" means match unknown? Let's inspect: If no station, cannot probe; should PERM-4 unknown? DESIGN PERM-4: snapshot not exist => n/a; status=unknown => unknown. If station empty, maybe should return snapshot with status=unknown? Code returns null => n/a. This is a P2/P1? It's a criterion semantic drift: station empty should unknown but code n/a. However maybe design says station empty not possible? But IMPLEMENTATION explicitly says unknown. Need mark P2. Also `Get-TargetHost` empty returns null => n/a, but maybe should unknown? It says station empty ⇒ unknown; host not found maybe unknown? Code null. Need finding.
+
+5. `Get-LoadedSnapshot` failure returns status=unknown with endpoint http://127.0.0.1:$Port, station, etc. Good. But if Test-RemoteReach false returns $na. Good.
+
+6. `Get-LoadedSnapshot` uses `$Script:TMP_ROOT`, `$Script:REPO_ROOT`, `Test-RemoteReach`, `Get-MarkerValue`, scp/ssh. Not in provided code? It's in agent-cli presumably. Cannot verify. But patch shows.
+
+7. `_models_snapshot.sh`: It writes /tmp files; no cleanup. Not critical. It uses `set -uo pipefail`, ASCII only. It has `printf '%s' "$MODELS" > /tmp/...` even if curl fails empty; python load returns None. status ok if models dict. If models endpoint returns non-dict (e.g. array) status unknown. Good. Slots: if active-generations dict, total=parallel_slots, busy=count, queue=0. If llama-server fallback /slots not implemented. DESIGN says llama-server fallback /slots. Script only active-generations, no /slots fallback. Step10 P3-2 notes studio no active-generations slots恒0. But DESIGN §3.5 says llama-server回退 /slots. Script doesn't fallback. Is that drift? IMPLEMENTATION §5.1 says studio active-generations; llama-server回退 /slots, source记实际端点. Script source always /v1/models+active-generations. No /slots. This is document-implementation drift. Need mark P2? It affects PERM-4 slots info only, not loaded. But design says fallback. Could be P2. Step10 P3-2 only says studio no active-generations slots恒0, not llama-server fallback. Need mark P2 or P3. Since M-B asks _models_snapshot.sh 7 keys vs parse; not specifically fallback. But M-F reference closure maybe. I'd mark P2: script lacks llama-server /slots fallback and source not actual endpoint, drift from DESIGN/IMPL. But maybe not critical. Need include.
+
+8. `Get-LoadedSnapshot` returns `models = @($obj.models | Where-Object { $_ })`. If $obj.models is an array of objects, okay. But if $obj.models is null, @($null | Where-Object { $_ })? In PowerShell, $null | Where-Object { $_ } returns nothing? Actually $null piped to Where-Object: it processes $null? The script block $_ is $null, condition false, so no output. @() empty. Good.
+
+9. `Get-PermissionSection`: `checked_at` default `(Get-Date).ToUniversalTime().ToString('o')`. DESIGN example uses Z format? 'o' includes offset +00:00, not Z. DESIGN §5.3 example `2026-12-12T00:00:00Z`. IMPLEMENTATION §5.3 example Z. Code uses 'o' => `2026-12-12T00:00:00.0000000+00:00`. Is that drift? Maybe P3. DESIGN says captured_at example Z; script uses Z. Get-LoadedSnapshot uses 'o' too. Not critical. Could mark P3? Maybe too minor. But M-F field same? Not exact format. Could be P3.
+
+10. `Build-JudgePrompt` card_projection: It uses `$segs = @($taskLine, $body, $acceptMeta, $goldenMeta) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne 'none' }`. Need know `$body`, `$acceptMeta`, `$goldenMeta` defined earlier in function not shown fully. Patch context shows taskLine, then later? It shows only part. Need verify card projection formula: DESIGN/IMPL: `$taskLine + "\n" + $body + "\n" + $acceptMeta + "\n" + $goldenMeta`, empty segments discarded, acceptMeta none if no accept, goldenMeta none if no golden. Code filters out 'none' as well. If acceptMeta is 'none', it is discarded. Good. But if body is 'none'? It would discard. Fine. Need ensure `$body` etc exist. Not visible but likely.
+
+11. `Invoke-Review` cardOriginalChars: reads card file with UTF8Encoding no BOM. If card has BOM? It uses `[Text.UTF8Encoding]::new($false)` to read without BOM? Actually ReadAllText with encoding false? It will not detect BOM? It may treat BOM as chars? Not sure. Not critical.
+
+12. `Invoke-Review` productBefore hash before reading product. productAfter before write. Good. But if product missing? Resolve-ReviewProduct likely handles. If Get-FileHash fails? Not caught. Could throw. DESIGN says product hash read fail => permission unknown. Code doesn't catch; if Get-FileHash fails, review may fail. But maybe product exists. Need check: `$productBefore = "sha256:" + (Get-FileHash ...).Hash.ToLower()` no try. If read fail, exception. IMPLEMENTATION §8 says product hash read fail => permission unknown. Code not implementing. Could be P2. But maybe Get-FileHash won't fail if product exists. But "读失败" could be permission denied. Not handled. Need mark? It's a failure mode drift. But not in provided patch? It is in patch. Could mark P3/P2. Need be careful: We can see no try/catch. But maybe outer try? Not shown. Could be P2.
+
+13. `Invoke-Judge` local branch: It sets `$Facts['trimmed']='true'` after successful run, but if TrimProfile is null? For local, trimProfile always computed in review. But if called elsewhere without TrimProfile, Facts trimmed not set. Get-JudgeCapability then trimmed missing => unknown. Fine. But if local judge call succeeds but TrimProfile text empty? It still sets trimmed true if $TrimProfile exists. If config write fails? It writes config before try? Actually:
+```
+$td = ...; New-Item ... | Out-Null
+$cfgPath = ...
+if ($TrimProfile -and $TrimProfile['text']) { [IO.File]::WriteAllText(...) }
+$oldCfg = $env:OPENCODE_CONFIG
+$pushed = $false
+try {
+    if (Test-Path -LiteralPath $cfgPath) { $env:OPENCODE_CONFIG = $cfgPath }
+    Push-Location $td; $pushed = $true
+    ...
+    if ($Facts -and $TrimProfile) { $Facts['trimmed']='true'; ... }
+    return ($raw.Trim())
+}
+catch { ... }
+finally { ... }
+```
+If New-Item or WriteAllText fails before try, exception propagates? It is not in try, so catch not handle, finally not run? Actually New-Item before try could throw, no cleanup. But likely okay. If WriteAllText fails, no cleanup of td. Could be P3.
+
+14. `Invoke-Judge` egress branch: It sets Facts trimmed true only if marker b exists. If judge call fails but capture returns no b, no Facts trimmed set. Then capability trimmed unknown. Good. But if remote script fails after writing config? unknown. Fine.
+
+15. `Invoke-Judge` local branch: It sets `$Facts['trimmed']='true'` even if `$TrimProfile` exists but config file not written? It checks Test-Path cfgPath to set env; if cfgPath missing, still sets trimmed true after run. If TrimProfile text empty, cfgPath not written, but $TrimProfile exists (hashtable with text maybe empty). It sets trimmed true. But Get-JudgeTrimProfile always returns text. Fine.
+
+16. `Invoke-Review` failure path: It injects permission before Set-Content. But if judge call failed, `$capability` computed after retries. Good. `$judgeSnapshot` computed after call. For http-local, it probes station even if judge failed. Fine.
+
+17. `Invoke-Review` normal path: It computes `$productAfter` before write, after blind. Good. But note `$blindManifest` and `$assertionText` are set inside blind block. If blind skipped, remain null/empty. Good.
+
+18. `blindSection['input_manifest'] = @($blindEntry)` only if `$blindSection` exists. In code: after blind call, `if ($blindSection) { $blindSection['input_manifest'] = @($blindEntry) }`. But if blind skipped due to `$ab['reason']`, `$blindSection` set to [ordered]@{ status='SKIPPED'; reason=... } in else? Let's inspect patch:
+```
+if (...) {
+    $blindSection = [ordered]@{ status = 'SKIPPED'; reason = [string]$ab['reason'] }
+}
+else {
+    # D7... assertionText...
+    $blindManifest = @($blindEntry); $blindHash = $blindEntry.sha256
+    ...
+    if ($blindSection) { $blindSection['input_manifest'] = @($blindEntry) }
+}
+```
+In skipped branch, no input_manifest. Good. In else, `$blindSection` likely set earlier? Not shown but likely. Good.
+
+19. `blind.input_manifest` uses `@($blindEntry)` but `$blindEntry` is [ordered] hashtable. Good.
+
+20. `Get-InputHash`: `$items = @($Manifest)`. If Manifest is $null, @($null) gives array with one null? In PS, @($null) => array count 1 containing null. Then if items.Count -eq 0 false. It will call ConvertTo-CanonicalJson on null, likely error. In wiring, inputManifest always array of two. In tests, Get-InputHash @() works. But if called with $null, not empty. Could be P3. Test-Perm3Input also `$items = @($Manifest)`. If Manifest null, count 1. But state empty? If state empty and items.Count>0 fail. Could false fail. Not critical.
+
+21. `ConvertTo-CanonicalJson`: `$v = $Entry[$k]`. If Entry is [ordered] hashtable, okay. If missing key, $null. For numeric keys, [int64]$null => 0. Could hide missing. Not critical.
+
+22. `Test-Perm3Input`: For blind manifest, if `$BlindManifest` is empty array, `if ($BlindManifest)` in PS: empty array is false? Yes. If $null false. Good. If one entry, true. It then `$b = @($BlindManifest)`. Good.
+
+23. `Test-Perm3Input`: For state ok, it recomputes hash. If manifest contains entries with non-canonical types? okay.
+
+24. `Get-JudgeCapability`: If judge type unknown, returns transport unknown, tools unknown, trimmed unknown. Test-Perm2 unknown. Good.
+
+25. `Get-JudgeTrimProfile`: It ignores Transport parameter; always same config. DESIGN says profile_sha256 = sha256(注入的 permission 配置文本). It doesn't vary by transport. Fine. But parameter unused maybe P3.
+
+26. `_models_snapshot.sh`: It uses key file `$HOME/.config/rpc/unsloth.key`; if not present no auth. It writes temp files in /tmp, no cleanup. Could be P3.
+
+27. `Get-LoadedSnapshot`: It copies script to `$Script:TMP_ROOT` local then scp to /tmp. It doesn't clean remote /tmp/_models_snapshot.sh. Not critical.
+
+28. `Get-LoadedSnapshot`: It uses `ssh ... "bash /tmp/_models_snapshot.sh $Port" 2>&1`. If ssh writes stderr, $out includes stderr; Get-MarkerValue may still find markers. Good.
+
+29. `Get-LoadedSnapshot`: If `$LASTEXITCODE` after scp not 0 returns na. Good.
+
+30. `Get-LoadedSnapshot`: It doesn't check ssh exit code. If ssh fails but output contains markers? unlikely. Could be P3.
+
+31. `Invoke-Task`: It writes loaded_snapshot only if `$loadedSnapshot` truthy. Get-LoadedSnapshot always returns hashtable (even unknown), so truthy. Good. If not local, null. Good.
+
+32. `Invoke-Task`: It calls Get-LoadedSnapshot before profile; uses `$station`, `$hostName`, `$port`. Need ensure variables exist. Patch context shows after slot gate. Likely.
+
+33. `Invoke-Review`: It computes cardOriginalChars by reading card file; then Build-JudgePrompt also reads card? It may read card again? Build-JudgePrompt uses $fm and cardPath? It may not read card. But cardOriginalChars read once. Product read once. Good.
+
+34. `Invoke-Review`: It computes `$cardBytes` after Build-JudgePrompt; uses Get-Item. Good.
+
+35. `Invoke-Review`: It prints PERM_MANIFEST before judge call. Good.
+
+36. `Invoke-Review`: It computes `$trimProfile = Get-JudgeTrimProfile -Transport ([string]$judge['type'])` for all judge types, including http. For http, trim profile computed but not used. Performance negligible. But DESIGN says trim profile only CLI? It says CLI trim profile; computing for http not harmful. Could be P3.
+
+37. `Invoke-Review`: `$judgeFacts` initialized @{}. In catch of Invoke-Judge, sets `$judgeFacts['trimmed'] = 'unknown'`. But if exception occurs before Facts transport set? Invoke-Judge sets transport at start. If exception in switch before? okay.
+
+38. `Invoke-Review`: In retry loop, if first attempt succeeds, break. If unparseable, retry once. It passes same TrimProfile and Facts. Good.
+
+39. `Invoke-Review`: For local failure, catch sets trimmed unknown. But if local judge fails due to opencode not installed, exception caught, Facts trimmed unknown. Capability tools=cli trimmed=unknown => PERM-2 unknown. Step9 says local failure capability local,cli,unknown. Good.
+
+40. `Invoke-Review`: For egress failure, if no marker, Facts trimmed not set; capability trimmed unknown. Good.
+
+41. `Invoke-Review`: For http-local, Facts trimmed not set; Get-JudgeCapability returns trimmed na regardless of Facts. Good.
+
+42. `Invoke-Review`: `$judgeSnapshot = Get-ReviewLoadedSnapshot -Judge $judge`. For http-local with REVIEW_HTTP_BASE set, returns null => n/a. Step9 real review http-local tunnel => n/a. Good.
+
+43. `Invoke-Review`: `$loadedMatch = 'none'` default. If snapshot exists but no models, remains none => PERM-4 fail if status ok. If status unknown, PERM-4 unknown. Good.
+
+44. `Invoke-Review`: It uses `$mm.id` property. If models entries are hashtables from ConvertFrom-Json, property id. Good.
+
+45. `Get-NormalizedModelId`: takes last '/' and ':' after. For 'h:8080/M', last ':' index 1, last '/' index 6? Max 6 => substring after / => 'm'. Good. For 'vendor/model:tag', last ':' after '/', returns tag? DESIGN says take last '/' and ':' after? It says normalize = lowercase take last '/' and ':' after substring. Ambiguous: take substring after last occurrence of either '/' or ':'? Code uses max of last indices, so if ':' after '/', returns after colon (tag). Example 'h:8080/M' returns M. For 'vendor/model:tag', returns tag, not model. Is that intended? DESIGN: "取最后一个 `/` 与 `:` **之后**的子串" could mean after the last of either delimiter. So tag. But model id matching maybe judge id 'vendor/model' vs snapshot 'vendor/model:tag' would suffix? normalize judge 'model', snapshot 'tag' maybe none. Hmm. But not enough.
+
+46. `Test-Perm3Input`: For blind manifest, it doesn't check blind entry's sha256 equals BlindHash? It checks BlindHash == sha256(AssertionText). It doesn't check blindEntry.sha256 == BlindHash. In wiring blindHash = blindEntry.sha256. But a crafted manifest could have blindEntry.sha256 different from BlindHash and still pass if BlindHash matches AssertionText. DESIGN rule 6: "恰好 1 条 role=assertions、projection=assertions-digest，且 hash == sha256(断言块文本)". Which hash? likely entry hash? It says `hash == sha256(断言块文本)`. Code checks BlindHash, not entry.sha256. But BlindHash is passed separately. In wiring same. Could be P3.
+
+47. `Get-PermissionSection`: It passes `$BlindManifest` to Test-Perm3Input but not blind entry hash? It passes BlindHash. Good.
+
+48. `Get-PermissionSection`: `mutated = [bool]($BeforeSha -and $AfterSha -and ($BeforeSha -ne $AfterSha))`. If before/after empty, mutated false. Good.
+
+49. `Get-PermissionSection`: guard PERM-4 uses Test-Perm4Loaded $Snapshot $Match. If snapshot null => n/a. Good.
+
+50. `Get-PermissionSection`: It always includes guard keys, even if some unknown. DESIGN says guard跑过才加键. In review, permission section only added on write paths after checks. Good.
+
+51. `Invoke-Review`: It injects `metadata.input_manifest` even if manifest empty? In wiring always two entries. If card missing? It still creates cardEntry with empty sha? If card missing, cardSha='', cardOriginalChars=0, cardBytes=0, cardProjectionChars maybe 0. New-ManifestEntry role card projection task... Test-Perm3Input: role card, projection valid, truncated false, jc=0, oc=0 => pass. But DESIGN card file missing? Review likely requires card. Not issue.
+
+52. `Invoke-Review`: If product missing, Get-FileHash throws. Not handled.
+
+53. `Invoke-Review`: It uses `$review['metadata']['input_manifest'] = $inputManifest`. If `$review['metadata']` not initialized? Existing code likely has metadata. Good.
+
+54. `Invoke-Review`: It writes `input_hash` only if state ok. If state empty, no input_hash. Good.
+
+55. `Invoke-Review`: It writes `judge_loaded_snapshot` only if snapshot. Good.
+
+56. `Invoke-Review`: It writes permission on failure path before `if ($callCode -ge 5) { return $callCode }`. Good.
+
+57. `Invoke-Review`: Normal path writes permission before final return? It doesn't show return but likely.
+
+58. `Invoke-Review`: Hard reject? Not visible.
+
+59. `Invoke-Review`: It computes `$productAfter` twice? Once in failure path and once normal path. Only one path executed. Good.
+
+60. `Invoke-Review`: It computes `$capability` after judge calls. For failure path, if judge call exception, capability computed. Good.
+
+61. `Invoke-Review`: It computes `$judgeSnapshot` after judge calls. If http-local station direct, probes after judge. Good.
+
+62. `Invoke-Review`: It prints PERM_CAPABILITY and PERM_LOADED before judgeObj? Actually after capability/snapshot before ConvertFrom-JudgeOutput? Patch shows after capability/snapshot, then `$judgeObj = ConvertFrom-JudgeOutput -raw $raw`. Good.
+
+63. `Invoke-Review`: It prints PERM_GUARD on both paths. Good.
+
+64. `Invoke-Review`: It uses `$permSection.guard['PERM-1']` etc. Good.
+
+65. `Invoke-Review`: It uses `$review['permission'] = $permSection`. Good.
+
+66. `Invoke-Review`: It uses `$review | ConvertTo-Json -Depth 8 | Set-Content`. This is output serialization, not hash. Cross-version output may differ but not hash. Fine.
+
+67. `Invoke-Review`: It uses `[Text.UTF8Encoding]::new($false)` in card read; PS 5.1 supports? Yes.
+
+68. `Invoke-Review`: It uses `[IO.File]::WriteAllText` in local judge; PS 5.1 supports.
+
+69. `Invoke-Review`: It uses `[guid]::NewGuid().ToString('N')`; okay.
+
+70. `Invoke-Review`: It uses `Push-Location`/`Pop-Location`; okay.
+
+71. `Invoke-Review`: It uses `Remove-Item ... | Out-Null`; okay.
+
+72. `Invoke-Review`: It uses `continue` inside foreach; okay.
+
+73. `Invoke-Review`: It uses `$env:REVIEW_HTTP_BASE` check; okay.
+
+74. `Invoke-Review`: It uses `$judge['station']`; if judge hashtable missing, empty.
+
+75. `Invoke-Review`: It uses `Get-TargetHost`; not shown.
+
+76. `Invoke-Review`: It uses `Get-Sha256Text`; not shown but existing.
+
+77. `Invoke-Review`: It uses `Get-FileHash`; okay.
+
+78. `Invoke-Review`: It uses `Get-Item`; okay.
+
+79. `Invoke-Review`: It uses `Split-Path`; okay.
+
+80. `Invoke-Review`: It uses `New-ManifestEntry` from lib; dot-sourced.
+
+81. `Invoke-Review`: It uses `Get-InputHash`; okay.
+
+82. `Invoke-Review`: It uses `Get-JudgeCapability`; okay.
+
+83. `Invoke-Review`: It uses `Get-ReviewLoadedSnapshot`; defined in same file.
+
+84. `Invoke-Review`: It uses `Get-NormalizedModelId`; lib.
+
+85. `Invoke-Review`: It uses `Get-PermissionSection`; lib.
+
+86. `Invoke-Review`: It uses `$ab['assertions']` and ConvertTo-Json. If assertions is string? @() wraps.
+
+87. `Invoke-Review`: It sets `$blindHash = $blindEntry.sha256`. Since $blindEntry is [ordered] hashtable, property access works.
+
+88. `Invoke-Review`: It sets `$blindSection['input_manifest'] = @($blindEntry)` after blind call. If blind call throws? It catches and sets $braw, continues. Good.
+
+89. `Invoke-Review`: If blind prompt reject, it returns? It shows:
+```
+if ($brp['action'] -eq 'reject') {
+    ...
+}
+else { ... }
+```
+Not show return. If reject, maybe sets blindSection? Not relevant.
+
+90. `Invoke-Review`: It uses `$assertionText` in permission section. If blind skipped, empty. Test-Perm3Input blind skipped. Good.
+
+91. `Invoke-Review`: It uses `$blindManifest` in permission section. If blind skipped null. Good.
+
+92. `Invoke-Review`: It uses `$blindHash` empty. Good.
+
+93. `Invoke-Review`: It uses `$inputHash.state` and hash. Good.
+
+94. `Invoke-Review`: It uses `$inputManifest` array. Good.
+
+95. `Invoke-Review`: It uses `$productBefore` in manifest product sha256. DESIGN says manifest records source artifact hash. product sha256 before. Good.
+
+96. `Invoke-Review`: It uses `$cardSha` in card entry. Good.
+
+97. `Invoke-Review`: It uses `$productBytes` from Get-Item before reading. Good.
+
+98. `Invoke-Review`: It uses `$cardBytes` after. Good.
+
+99. `Invoke-Review`: It uses `$cardOriginalChars` from file text length. Good.
+
+100. `Invoke-Review`: It uses `$productOriginalChars` from text length before truncation. Good.
+
+101. `Invoke-Review`: It uses `$productJudgeChars` after truncation. Good.
+
+102. `Invoke-Review`: It uses `$productProjection` based on original >40000. Good.
+
+103. `Invoke-Review`: It uses `$cardProjectionChars` from promptFacts. If Build-JudgePrompt doesn't set due to Facts null? It passes hashtable. Good.
+
+104. `Invoke-Review`: It prints card_chars original/projection. Good.
+
+105. `Invoke-Review`: It uses `$inputHash.hash` in PERM_MANIFEST. Good.
+
+106. `Invoke-Review`: It uses `$trimProfile` for all judge types. Good.
+
+107. `Invoke-Review`: It uses `$judgeFacts` in catch. Good.
+
+108. `Invoke-Review`: It uses `$judgeFacts['trimmed']` string. Good.
+
+109. `Invoke-Review`: It uses `$judgeFacts['profile_sha256']`. Good.
+
+110. `Invoke-Review`: It uses `$capability.transport` etc. Good.
+
+111. `Invoke-Review`: It uses `$judgeSnapshot['status']`. Good.
+
+112. `Invoke-Review`: It uses `$permSection.guard['PERM-1']`. Good.
+
+113. `Invoke-Review`: It uses `$review['metadata']['manifest_state']`. Good.
+
+114. `Invoke-Review`: It uses `$review['metadata']['input_hash']` only if ok. Good.
+
+115. `Invoke-Review`: It uses `$review['metadata']['capability']`. Good.
+
+116. `Invoke-Review`: It uses `$review['metadata']['judge_loaded_snapshot']` if snapshot. Good.
+
+117. `Invoke-Review`: It uses `$review['permission']`. Good.
+
+118. `Invoke-Review`: It uses `$review | ConvertTo-Json -Depth 8`. Good.
+
+119. `Invoke-Review`: It uses `Set-Content -Encoding utf8`. PS 5.1 utf8 with BOM? Existing. Not hash.
+
+120. `Invoke-Review`: It uses `Write-Host` for PERM lines. Good.
+
+Need count positive list at least 8. Need provide evidence file:line or count. We can cite file names and line numbers? We don't have line numbers in materials except patch hunk line numbers. We can cite "40-code-30-d7.ps1: ConvertTo-CanonicalJson $order" etc. Need own evidence. Could use approximate line references from provided code? We can say `40-code-30-d7.ps1` `ConvertTo-CanonicalJson` order array. For patch, cite hunk `@@ -6851,6 +7001,20` etc. Need enough.
+
+Need §B table with required assertions:
+- perm assertions 54: claimed 54, reverify 54, verdict属实.
+- CHECKLIST 71/68/3/0: claimed 71/68/3/0, reverify 71/67/3/0 plus 1 ☐, verdict不属实.
+- ADD 0×P1/0×P2/3×P3: claimed, reverify 0/0/3, verdict属实.
+- canonical 8 keys ascending: claimed? Need table: claimed 8 keys ascending, reverify 8 keys ascending, verdict属实.
+- 4 projection: claimed 4, reverify 4, verdict属实.
+- judge_chars two-path constraints: claimed card subset/product truncation, reverify code enforces card <= and truncated product >=40000 but doesn't enforce product original>40000 => truncated; verdict部分属实? Need verdict maybe "部分属实". The table verdict allowed 属实/不属实/无法核验. Could use 部分属实? Task says verdict（属实/不属实/无法核验）. Maybe use 属实/不属实/无法核验 only. For nuanced, maybe "属实（有缺口）"? But strict? It says verdict（属实/不属实/无法核验）. Use one of three. For judge_chars, if we consider code matches documented PERM-3 rules, verdict属实; but with finding. Or if design §3.4 requires product truncation, verdict不属实? Need choose. The assertion in task: "judge_chars 约束：card 路是「子集关系」... product 路是「截断」（judge_chars ≥ 40000）。两路语义是否与 DESIGN §3.4 一致、是否可能恒真/恒红。" We can reverify: code enforces card subset and truncated product >=40000; not enforce product original>40000 must truncated. So "不属实"? But the specific claim "card subset, product truncation judge_chars>=40000" is true for truncated product. But "与 DESIGN §3.4 一致" maybe not fully. Could mark "部分属实" but not allowed. Maybe use "属实" and finding P3? Hmm.
+
+Need include hard reject in write before: claimed hard reject return 3 before write. We cannot verify from patch. Verdict无法核验. But maybe we can verify from patch that injection is before Set-Content and no return 3 after injection; but hard reject not shown. Use无法核验.
+
+Need include dual write paths injection: reverify both paths inject, verdict属实.
+
+Need include _models_snapshot 7 keys: reverify 7 keys, parse shape, verdict属实.
+
+Need include task snapshot wiring: reverify exists, verdict属实.
+
+Need include blind independent manifest: reverify exists, verdict属实 (with ConvertTo-Json finding).
+
+Need include no ConvertTo-Json in canonical hash: reverify canonical no, but blind hash uses ConvertTo-Json. For assertion "哈希输入无 ConvertTo-Json" overall not属实. But required table maybe canonical 8 keys no ConvertTo-Json? It says canonical manifest ... no ConvertTo-Json参与哈希输入. For canonical input_hash, true. For blind hash, false. Need separate row maybe "哈希输入无 ConvertTo-Json（全部）" reverify canonical true, blind false =>不属实. But required list includes canonical 8 keys ascending, not necessarily no ConvertTo-Json? M-A includes. We can include row.
+
+Need include PS 5.1 Remove-Item Out-Null: reverify all Remove-Item in patch have Out-Null, verdict属实.
+
+Need include continue only foreach: reverify one continue inside foreach, verdict属实.
+
+Need include versions consistency: reverify versions consistent, verdict属实.
+
+Need include ARCHITECTURE field table: reverify mostly consistent but run.json loaded_snapshot omits station/endpoint; verdict不属实? Could include row.
+
+Need include ledger boundaries: reverify consistent, verdict属实.
+
+Need include TDD Get-Command precondition: reverify group-level, not per assertion; verdict部分? Could mark不属实 if claim each assertion. But claimed only 54 assertions. M-C asks confirm each assertion has precondition. We can include row "每条 perm 断言有 Get-Command 前置与正反注入" claimed? Not explicitly claimed? Task says confirm. We can reverify: group-level precondition, not each; positive/negative not all. Verdict不属实. But maybe too strict. Need include in findings.
+
+Need count actual perm assertions: 54. Need maybe count existence assertions 12, behavior 42. Need provide evidence.
+
+Need count CHECKLIST statuses: Need show actual counts. Need maybe count C-71 ☐. Need note three —: C-42, C-55, C-60. C-42 has reason but no explicit后续? Need maybe finding.
+
+Need ADD P3: P3-1 fixed, P3-2 recorded, P3-3 recorded. Good.
+
+Need M-F: versions: DESIGN v1.6, IMPL v1.3, CHECKLIST v1.0 accepted. Need check CHECKLIST header says status accepted. Yes. Step8 says CHECKLIST v1.0. Ledger says accepted. Good.
+
+Need ARCHITECTURE §3.1 fields vs DESIGN §5 and implementation write fields:
+- run.json loaded_snapshot: ARCHITECTURE says status/models/slots/source/captured_at; implementation writes captured_at, station, endpoint, status, models, slots, source. Missing station/endpoint in table. Could be P3.
+- review metadata: matches.
+- permission: matches.
+- blind: matches.
+Need maybe finding P3.
+
+Need ledger boundaries vs step9: consistent.
+
+Need M-G: Remove-Item: In patch local branch only Remove-Item. It has | Out-Null. Good. But old code removed two Remove-Item lines; new one. Good.
+
+Need continue: In patch snapshot match foreach. Good.
+
+Need cross-version serialization: blind ConvertTo-Json. Also `ConvertTo-Json -Compress -Depth 6` for assertionText. Also `ConvertTo-Json -Depth 8` for review output not hash. Could mention.
+
+Need maybe identify `Get-ReviewLoadedSnapshot` station empty returns null vs unknown. This is important. Need classify P2. Let's examine design: DESIGN §3.5 table: http-local write (仅站上直发；REVIEW_HTTP_BASE 优先 ⇒ n/a). It doesn't say station empty. IMPLEMENTATION §7.2: `Get-ReviewLoadedSnapshot`: `http-local ∧ 未设 $env:REVIEW_HTTP_BASE` ⇒ 站上探测（`$judge['station']` 为空 ⇒ 不猜，记 `unknown`）；`REVIEW_HTTP_BASE` 优先 ⇒ `$null`（n/a，N5）；`local`/`http`/`egress` ⇒ `$null`（n/a）. So code returns null for station empty, not unknown. This is P2 (document-implementation drift). Could be P1? It affects PERM-4: should unknown but n/a. Not a hard semantic error? It's criterion drift. P2.
+
+Need maybe `Get-ReviewLoadedSnapshot` hardcodes port 8080. Step10 P3-3 records. It's consistent with contract but U-11. Not new finding maybe already P3. Could mention in positive? It's a known P3.
+
+Need `_models_snapshot.sh` lacks llama-server /slots fallback. This is document-implementation drift. P2. But Step10 P3-2 only notes active-generations missing slots. It doesn't mention llama-server fallback. Need mark.
+
+Need `Get-LoadedSnapshot` returns `source = 'probe-failed'` on failure, but DESIGN says failure status=unknown, source带错误 token. Good.
+
+Need `Get-LoadedSnapshot` uses `$Script:TMP_ROOT` and `$Script:REPO_ROOT`; not shown defined. Cannot verify. But likely.
+
+Need `Get-LoadedSnapshot` copies script to local temp then scp; if `$Script:TMP_ROOT` not exists, New-Item after copy? It does New-Item after Join-Path? Code:
+```
+$tmp = Join-Path $Script:TMP_ROOT '_models_snapshot.sh'
+New-Item -ItemType Directory -Path $Script:TMP_ROOT -Force | Out-Null
+Copy-Item ... $tmp -Force | Out-Null
+```
+Good.
+
+Need `Get-LoadedSnapshot` uses `Test-RemoteReach`; not shown. Cannot verify.
+
+Need `Invoke-Task` writes snapshot after run object constructed? Patch shows after `$run` fields? It shows in `$run` construction? It adds after `collect` line before evidence-manifest. Good.
+
+Need `Invoke-Task` only local/* and port>0. Good.
+
+Need `Invoke-Task` claude path not shown; cannot verify no snapshot. But patch doesn't add. Could mark无法核验? But C-14 claims code review. We can say patch only adds local path; no claude path changes visible. But cannot verify absence in full file. Maybe无法核验. But not required? M-B task path. Could include.
+
+Need `review.json` two write paths: We can verify from patch hunks: failure path hunk @@ -6851,6 +7001,20 and normal path @@ -6957,6 +7130,20. Both inject. Good.
+
+Need hard reject: not visible. Could maybe infer from patch: injection is before Set-Content; if hard reject return 3 existed before, it's before injection? But not visible. Need无法核验.
+
+Need blind independent manifest: patch hunk @@ -6880,6 +7044,13 and @@ -6908,6 +7080,7. It uses independent `$blindFacts` and `$blindManifest`. Good.
+
+Need input面口径与主判一致: blind uses New-ManifestEntry same shape; but assertionText via ConvertTo-Json. Could mark finding.
+
+Need TDD count: Need maybe count `Assert-True` lines in patch. Let's count exact lines:
+- foreach permFns: 1 line but executes 12.
+- New-ManifestEntry block: 4 Assert-True lines + else 1.
+- Get-InputHash: 3 + else.
+- Test-Perm1: 4 + else.
+- Test-Perm2: 6 + else.
+- Test-Perm3: 12 + else.
+- Test-Perm4: 5 + else.
+- Get-NormalizedModelId: 2 + else.
+- Get-JudgeCapability: 3 + else.
+- Get-JudgeTrimProfile: 1 + else.
+- Get-PermissionSection: 2 + else.
+Total Assert-True statements in source: 1 foreach + 4+3+4+6+12+5+2+3+1+2 + 10 else? But runtime green 54. Claim 54 perm assertions likely runtime. Need state "逐条计数（函数存在时）=54". Good.
+
+Need "每条断言有 Get-Command 存在性前置": The foreach existence assertions themselves don't have precondition; they are precondition. Behavior groups guarded. Not each. Could mark finding P3.
+
+Need "正反两注入": PERM-1 has pass/fail/unknown; PERM-2 pass/fail/unknown; PERM-3 pass/fail; PERM-4 pass/fail/n/a/unknown; manifest positive; hash positive/negative; capability positive; normalization positive; trim profile positive; section positive. Not all. But maybe "正反两注入" means for judge functions. Could not flag.
+
+Need CHECKLIST count: Need maybe count C-71 ☐. Also C-42 — reason and后续? It says cross-tenant path not changed; d172 fixture covers path selection, this batch not true run. No后续. But maybe not needed because not a boundary? It is —. Task says three — each have reason and后续动作. C-42 has reason but no后续. Could mark P3. But Step10 boundaries list only U-3/U-11/U-12; C-42 not listed. However C-42 is — but not in boundaries? It says cross-tenant path not changed; d172 fixture covers path selection, this batch not true run. Could be considered not applicable? But status — requires reason; has. Follow-up? Maybe "本批未真跑" no action. Could mark P3.
+
+Need ADD P3: P3-1 fixed; P3-2 record; P3-3 record. Good.
+
+Need reference closure: CHECKLIST version accepted but C-71 ☐ means accepted with unverified? P2.
+
+Need maybe `CHECKLIST` header says "71 项 → 68 ☑ / 3 — / 0 ✗" but table has C-71 ☐. Also M4 says 16 items, but one ☐. Need finding.
+
+Need maybe `CHECKLIST` §0 total M4 16, M5 9, M6 6, M7 7, M1 8, M2 13, M3 12 =71. Good.
+
+Need maybe `CHECKLIST` C-71 added in Step8 I-10, but not backfilled. Step10 says accepted. P2.
+
+Need maybe `Step9` says RED 677/22, GREEN 731/0. We cannot run, but can verify arithmetic: 677+54=731. Yes. Need positive: 677 existing + 54 new =731. Good.
+
+Need maybe `Step9` says 12 functions missing + 10 behavior groups =22. We counted 12 existence + 10 else groups =22. Good.
+
+Need maybe `Step9` says 11 new pure functions? It lists 11? Actually 30-d7 code has 12 new functions? Let's count: ConvertTo-JsonEscapedString, ConvertTo-CanonicalJson, New-ManifestEntry, Get-InputHash, Get-JudgeCapability, Get-NormalizedModelId, Get-JudgeTrimProfile, Test-Perm1Product, Test-Perm2Capability, Test-Perm3Input, Test-Perm4Loaded, Get-PermissionSection = 12. But Step9 says "新增 11 个纯函数" and lists 11? It lists `ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection`. Test-Perm1..4 counts 4, total: 1 ConvertTo-JsonEscapedString, 2 ConvertTo-CanonicalJson, 3 New-ManifestEntry, 4 Get-InputHash, 5 Get-JudgeCapability, 6 Get-NormalizedModelId, 7 Get-JudgeTrimProfile, 8 Test-Perm1, 9 Test-Perm2, 10 Test-Perm3, 11 Test-Perm4, 12 Get-PermissionSection. It says 11 but actually 12. Wait maybe they don't count ConvertTo-JsonEscapedString as pure function? But it is function. Step9 table says "新增 11 个纯函数：`ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/... `Test-Perm1..4`/`Get-PermissionSection`". Count maybe they count Test-Perm1..4 as one? No, "Test-Perm1..4" could be 4. Let's count if they intended 11: maybe they don't count ConvertTo-JsonEscapedString? But they list it. Or maybe `Test-Perm1..4` as 4, plus 7 others =11? Let's list: ConvertTo-JsonEscapedString (1), ConvertTo-CanonicalJson (2), New-ManifestEntry (3), Get-InputHash (4), Get-JudgeCapability (5), Get-NormalizedModelId (6), Get-JudgeTrimProfile (7), Test-Perm1..4 (8-11), Get-PermissionSection (12). So 12. But commit message says "新增 11 纯函数". CHECKLIST C-09 says "30-d7.ps1 新增 11 函数；lib test 133 函数无重名". But code has 12 new functions? Need verify if `ConvertTo-JsonEscapedString` maybe not counted? It is a function. Could be P2 count mismatch. Need count in 40-code: functions after D7-P3-1 comment: ConvertTo-JsonEscapedString, ConvertTo-CanonicalJson, New-ManifestEntry, Get-InputHash, Get-JudgeCapability, Get-NormalizedModelId, Get-JudgeTrimProfile, Test-Perm1Product, Test-Perm2Capability, Test-Perm3Input, Test-Perm4Loaded, Get-PermissionSection = 12. The golden test extraction list includes 12 names. Step9 says 11. This is a count discrepancy. Need mark P2. But maybe "11 个新纯函数" in task material? The README says 40-code: 11 个新纯函数 + 既有函数. It says 11. But actual 12. Need finding. Important. Need include in B? Not required but can. Need count: 12. Verdict不属实. Need maybe P2.
+
+Let's verify if `ConvertTo-JsonEscapedString` is considered helper not pure? It is pure. The golden test permFns includes 12. The extraction list in 42 adds 12 names. So claim 11 is false. Need finding P2.
+
+Need maybe `lib test 133 functions` cannot verify. But count new functions from code 12.
+
+Need maybe `Step9` says RED 22 = 12 function missing + 10 behavior groups. If 12 functions, yes. But claim 11 new functions contradicts RED 12 missing. Actually Step9 says RED 22 (12 个函数缺失 + 10 组行为用例). So it acknowledges 12 functions missing. But table says 11 new pure functions. Inconsistency. Need mark P2.
+
+Need maybe `CHECKLIST` C-09 says 11 functions but golden test has 12. P2.
+
+Need maybe `IMPLEMENTATION` §4.1 lists 11? It lists ConvertTo-CanonicalJson, New-ManifestEntry, Get-InputHash, Get-JudgeCapability, Get-NormalizedModelId, Get-JudgeTrimProfile, Test-Perm1..4, Get-PermissionSection = 11? It omits ConvertTo-JsonEscapedString. But implementation code adds it. Step9 lists it. So doc drift. Need finding.
+
+Need maybe `golden-test` extraction list includes `ConvertTo-JsonEscapedString` but IMPLEMENTATION §4.1 doesn't. P2.
+
+Need maybe `Get-JudgeTrimProfile` parameter Transport unused. P3.
+
+Need maybe `Get-LoadedSnapshot` station empty? Already.
+
+Need maybe `Get-ReviewLoadedSnapshot` port hardcoded 8080; Step10 P3-3. Could include as known P3, not new.
+
+Need maybe `_models_snapshot.sh` station field empty; Get-LoadedSnapshot overrides station. Good.
+
+Need maybe `_models_snapshot.sh` uses `printf '%s' "$MODELS" > /tmp/_models_snapshot_models.json`; if curl fails, empty file, load returns None. Good.
+
+Need maybe `_models_snapshot.sh` no `set -e`, only `set -uo pipefail`. If curl fails, continues. Good.
+
+Need maybe `_models_snapshot.sh` writes to /tmp without cleanup; P3.
+
+Need maybe `Get-LoadedSnapshot` uses `scp` and `ssh` without checking `Test-RemoteReach`? It does. Good.
+
+Need maybe `Get-LoadedSnapshot` uses `Copy-Item` with Windows path `ops\station-bin\_models_snapshot.sh`; on PS 5.1 okay.
+
+Need maybe `Get-LoadedSnapshot` uses `$Script:REPO_ROOT` not shown. Cannot verify.
+
+Need maybe `Invoke-Task` snapshot before dispatch? It is after slot gate before profile, likely before dispatch. Good.
+
+Need maybe `Invoke-Task` writes run.json after task completion; snapshot captured before dispatch. Good.
+
+Need maybe `Invoke-Review` main manifest includes card and product. DESIGN says input_manifest judge actual visible artifacts, not template/runId. It includes card and product. Good.
+
+Need maybe `Build-JudgePrompt` card_projection excludes front-matter? It uses fm values. Good.
+
+Need maybe `Build-JudgePrompt` `$body` etc not visible. Could be无法核验 exact projection. But patch shows Facts uses taskLine, body, acceptMeta, goldenMeta. Need assume defined. Could mark无法核验 for exact card projection? But we can see variables. Need maybe not.
+
+Need maybe `Build-JudgePrompt` filters 'none' but if acceptMeta is 'none' and goldenMeta 'none', they are discarded. Good.
+
+Need maybe `Build-JudgePrompt` uses `$segs = @($taskLine, $body, $acceptMeta, $goldenMeta) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne 'none' }`. If `$body` is `$null`, okay. If `$body` is 'none' literal from card body? It would discard, maybe wrong if body actually "none". But acceptMeta/goldenMeta use 'none' placeholder. If body is "none", it would be discarded. Could be P3. Not important.
+
+Need maybe `Invoke-Review` cardOriginalChars reads card file; if card has BOM, length includes BOM? It uses UTF8Encoding false, maybe no BOM detection. Not critical.
+
+Need maybe `Invoke-Review` productBefore hash before reading product; if product changes between hash and read? Race. Not relevant.
+
+Need maybe `Invoke-Review` productAfter hash before write; if product changes after hash before write? Race. Not relevant.
+
+Need maybe `Invoke-Review` failure path injects permission after d7_guard. If hard reject occurs after d7_guard? Not visible.
+
+Need maybe `Invoke-Review` normal path injects permission after d7_guard. Good.
+
+Need maybe `Invoke-Review` uses `$review['metadata']['input_manifest']` but if metadata is not hashtable? Existing.
+
+Need maybe `Invoke-Review` uses `$review['permission']` but if permission already exists? Overwrite. Good.
+
+Need maybe `Invoke-Review` uses `--overwrite`? Not visible.
+
+Need maybe `Invoke-Review` uses `$review | ConvertTo-Json -Depth 8`; manifest entries are [ordered] hashtables, okay.
+
+Need maybe `Invoke-Review` uses `Set-Content -Encoding utf8`; PS 5.1 BOM? Existing.
+
+Need maybe `Invoke-Review` uses `Write-Host` with Chinese; okay.
+
+Need maybe `Invoke-Review` uses `$permSection.guard['PERM-1']` but guard keys are strings with hyphen. Good.
+
+Need maybe `Get-PermissionSection` uses `checked_at` default with `Get-Date` local? ToUniversalTime. Good.
+
+Need maybe `Get-PermissionSection` uses `Get-Date` in pure function? It has side effect time, but pure enough? It uses current time. Not issue.
+
+Need maybe `Get-PermissionSection` includes `checked_at` even if no checks? It always. Good.
+
+Need maybe `Test-Perm3Input` uses `Get-InputHash` which uses `Get-Sha256Text`; pure? It depends on external function. In offline test, Get-Sha256Text extracted? Golden test extraction list includes Get-Sha256Text? Step9 says fixture extraction includes Get-Sha256Text. In patch extraction list? It shows added names but not Get-Sha256Text? The patch hunk at top adds names after 'New-Verdict'. It doesn't show existing list maybe includes Get-Sha256Text? CHECKLIST C-16 says includes Get-Sha256Text. Patch doesn't show adding Get-Sha256Text? It says in 42 diff: extraction list adds new functions, but not Get-Sha256Text? Let's inspect: The diff hunk:
+```
+-'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict')) {
++'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict',
++# D7-P3-1 ...
++'ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
++'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
++'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection')) {
+```
+It does not add Get-Sha256Text. But maybe Get-Sha256Text already in extraction list earlier? The hunk starts at line 101, previous list may include Get-Sha256Text? Need check: It says `foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge...` not full. Could already include. CHECKLIST claims. We cannot verify from patch? But code uses Get-Sha256Text in tests and lib. If not extracted, tests fail. But Step9 says green. We can trust? Need independent: cannot verify extraction of Get-Sha256Text from provided patch because not shown. But maybe existing. Mark无法核验? But not required.
+
+Need maybe `Get-Sha256Text` is in agent-cli.ps1 L1376, not in 30-d7. The golden test extracts functions from agent-cli.ps1? It says `$f = @($fns) | Where-Object { $_.Name -eq $nm }` from agent-cli.ps1? But new functions are in 30-d7.ps1, not agent-cli.ps1. Wait! Important. The golden test extraction code: It likely parses `agent-cli.ps1`? The patch hunk says `foreach ($nm in @(...)) { $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1; if (-not $f) { throw "$nm not found in agent-cli.ps1" } Invoke-Expression $f.Extent.Text }`. The comment says not found in agent-cli.ps1. But new pure functions are in `30-d7.ps1`, not `agent-cli.ps1`. How does fixture extract them? Maybe `$fns` includes both agent-cli.ps1 and libs? Need inspect? The patch only shows extraction list, not source. It may parse `agent-cli.ps1` after dot-sourcing libs? Or AST of all libs? Need know. IMPLEMENTATION says pure functions in 30-d7.ps1, fixture AST extraction. The golden test likely extracts from `agent-cli.ps1`? The error message says agent-cli.ps1 but maybe `$fns` from all libs. We cannot verify. But Step9 green. Need maybe not flag.
+
+But M-C requires confirm each assertion has Get-Command existence precondition. The extraction list throws if function not found, which would interrupt before perm assertions? Wait: The extraction loop at top throws if any name not found. If new functions missing, it would throw and abort entire test, not record FAIL. But Step9 claims RED 22 with Get-Command precondition not interrupt. How can that be if extraction list includes new functions and throws if missing? Let's inspect: The extraction loop is before perm assertions. It includes new function names. If functions missing, `if (-not $f) { throw "$nm not found in agent-cli.ps1" }` would terminate, not record 12 FAIL. But Step9 says RED 22 with Get-Command precondition. Contradiction? Need analyze. The patch adds new function names to extraction list. If the functions are not present in the AST source, the test would throw before reaching perm assertions. But maybe the extraction loop is tolerant? The diff shows `if (-not $f) { throw ... }` unchanged. If functions missing, throw. But maybe the functions are present in `30-d7.ps1` and `$fns` includes them; RED was run after adding function stubs? Wait TDD RED should be before implementation, but they may add empty functions? The claim "函数尚未实现时被夹具记为 FAIL（而非抛终止错误中断）" from IMPLEMENTATION §6. But the extraction list would throw if function not found. Unless they first add function stubs (empty) so Get-Command exists but behavior fails. Step9 RED says 12 function missing + 10 behavior groups. If function missing, extraction throw? Maybe the extraction loop is not used for perm functions? But they added to extraction list. Hmm.
+
+Let's inspect golden test patch: It adds names to extraction list. Then later permFns existence assertions. If a function is missing, extraction loop throws before permFns. So RED would not be 22; it would abort. Unless the extraction loop catches? It doesn't. Unless `$fns` includes functions from `30-d7.ps1` and they were present as stubs? But "函数缺失" in RED maybe means behavior functions missing? Wait Step9 RED: "pass=677 fail=22（12 个函数缺失 + 10 组行为用例）". If extraction loop throws, no pass=677. So maybe the extraction loop is not throwing because functions exist as stubs? But then "函数缺失" not. Or maybe the extraction loop is modified elsewhere to not throw? Not in patch. Need mark P1? This is critical: TDD RED observability claim may be false if extraction list throws. But maybe the extraction list is for functions in `agent-cli.ps1`, and new functions are in `30-d7.ps1`; if not found, throw. But they could have added stubs in 30-d7.ps1 before RED. The claim "函数缺失" could mean functions exist but not implemented? But Step9 says 12 function missing. Need investigate.
+
+The golden test extraction code likely extracts from `agent-cli.ps1` only? The new functions are in `30-d7.ps1`, but maybe `agent-cli.ps1` dot-sources libs, and AST includes all? The error message says agent-cli.ps1 but could be generic. If it parses all libs, functions present after implementation. For RED before implementation, if not present, throw. To avoid, they might have added empty function stubs. But then Get-Command exists, existence assertions pass, not fail. RED 12 function missing would not happen. Unless they didn't add to extraction list until after functions exist? But patch adds. Hmm.
+
+Maybe the extraction loop is not executed for new names because `$fns` is from `agent-cli.ps1` and new functions are in `30-d7.ps1`; but `30-d7.ps1` is dot-sourced at runtime, so `Get-Command` can find them, but AST extraction doesn't need them? Wait the extraction loop tries to extract and Invoke-Expression each function. If new functions are in 30-d7.ps1, and `$fns` only agent-cli.ps1, it would throw. But maybe `$fns` includes all `.ps1` in station-bin? Need not know.
+
+But the patch shows extraction list includes new functions; if they were missing, throw. The task M-C specifically asks "确认每条断言有 Get-Command 存在性前置与正反两注入（夹具不会因函数缺失而整体中断）". The added perm assertions have Get-Command guards, but the extraction list at top may still interrupt if function missing. However maybe the extraction list is not part of perm assertions? It is in same file; if function missing, whole test aborts. This contradicts "夹具不会因函数缺失而整体中断". Need mark P1? It's a TDD claim false? But Step9 claims RED 22. We cannot run. Need independent from code: The extraction loop has `throw` for missing names. Since new function names are added to that loop, if any new function is absent, the test aborts before perm existence assertions. Therefore the claim that missing functions are recorded as FAIL not interrupt is not supported by the provided patch. But maybe the functions are in a different file and extraction loop only extracts from agent-cli.ps1? It says throw "$nm not found in agent-cli.ps1". If new functions are in 30-d7.ps1, they are not in agent-cli.ps1, so it would throw even after implementation unless extraction includes libs. Need maybe the fixture extracts from `agent-cli.ps1` after dot-sourcing? AST of script text? Not sure.
+
+Let's inspect the golden test patch context: It starts:
+```
+@@ -101,7 +101,11 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
+ # B2 (2026-10-01): ...
+-'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict')) {
++'New-RunReport', 'Resolve-D7PhaseChain', 'New-Verdict',
++# D7-P3-1 ...
++'ConvertTo-JsonEscapedString', ...)) {
+     $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
+     if (-not $f) { throw "$nm not found in agent-cli.ps1" }
+     Invoke-Expression $f.Extent.Text
+```
+It likely parses `agent-cli.ps1` AST. But new functions are in `30-d7.ps1`, not agent-cli.ps1. Unless `agent-cli.ps1` includes them via dot-source, AST of agent-cli.ps1 won't include lib functions. But maybe `$fns` is from all libs? The error message may be outdated. Need not assume. But the fact it throws if missing is visible. If the functions are not in the AST source, RED would abort. But Step9 says RED 677/22, so maybe they are in AST source. Could be `$fns` includes `30-d7.ps1`. Then if missing, throw. To get RED 22, they must have stubs. But then existence assertions pass. Unless stubs are not functions? Hmm.
+
+Maybe the existence assertions are not for extraction loop; the extraction loop is run after functions are implemented? TDD RED could be run with stubs that exist but return wrong? But Step9 says 12 function missing. Could be they first added function names to extraction list but not functions, and the test threw; then they changed extraction loop? Not in patch. Need mark as finding? The task requires independent reverify; we can say无法核验 RED behavior because cannot run, but code shows extraction loop would throw if names missing, so claim "不会因函数缺失而整体中断" not supported. Could be P2. But maybe too deep.
+
+Need consider RULE-5: only mark, no rewrite. We can mark P2: golden test extraction list adds new function names with `throw` on missing, which can abort before perm Get-Command guards; RED 22 claim cannot be verified from patch and appears inconsistent. But if Step9 actual RED output exists, maybe they had stubs. We cannot verify. Mark无法核验? But we can identify potential issue. Need be honest: from provided patch, the extraction loop would throw if a listed function is absent; therefore the claim that missing functions are recorded as FAIL is not evidenced. But maybe the functions were present as stubs. Since we cannot run, verdict无法核验 for RED behavior. But finding can be P3? Hmm.
+
+Need maybe count new functions 12 vs claimed 11 is clear.
+
+Need maybe `Get-Command` existence assertions: They are after extraction loop. If extraction loop throws, no. But if functions exist, existence pass. The claim "每条断言有 Get-Command 存在性前置" not true for existence assertions themselves? They are the precondition. Fine.
+
+Need maybe `Test-Perm3Input` blind rule: It doesn't check blind entry sha256 equals BlindHash. Could be P3.
+
+Need maybe `Test-Perm3Input` state empty: If ManifestState empty and InputHash empty but Manifest null, `$items = @($null)` count 1 => fail. In wiring state never empty. Not issue.
+
+Need maybe `Get-InputHash` with null manifest returns state ok? Actually @($null) count 1, then ConvertTo-CanonicalJson null error. Not issue.
+
+Need maybe `ConvertTo-CanonicalJson` numeric conversion: `[int64]$v` for bytes. If bytes is [long], okay. If bytes is null, 0. Not issue.
+
+Need maybe `ConvertTo-CanonicalJson` boolean truncated: `if ($v) { 'true' } else { 'false' }`. If truncated is string 'false', truthy? In PS, non-empty string 'false' is true. New-ManifestEntry uses [bool]$truncated. But if manifest from JSON ConvertFrom-Json, truncated is boolean. If handcrafted hashtable with truncated='false', canonical would output true. Test-Perm3Input uses [bool]$e['truncated']; string 'false' => true. Could be P3. Not critical.
+
+Need maybe `Test-Perm3Input` uses `[bool]$e['truncated']`; same issue.
+
+Need maybe `Get-PermissionSection` `mutated` uses string comparison case-sensitive? SHA lowercase. Good.
+
+Need maybe `Get-LoadedSnapshot` returns `slots = $obj.slots`; if $obj.slots is null, returns null. Script always sets slots. Good.
+
+Need maybe `Get-LoadedSnapshot` returns `models = @($obj.models | Where-Object { $_ })`; if models is array of PSCustomObject, okay. If models is null, empty. Good.
+
+Need maybe `Get-LoadedSnapshot` uses `ConvertFrom-Json` on base64 JSON. If JSON has non-ASCII, okay.
+
+Need maybe `_models_snapshot.sh` uses `json.dumps(out, ensure_ascii=False)`; base64. Good.
+
+Need maybe `_models_snapshot.sh` status ok if models dict. If /v1/models returns dict but data empty, status ok models empty. PERM-4 match none => fail. Good.
+
+Need maybe `_models_snapshot.sh` slots busy=count; if active-generations count missing, 0. Good.
+
+Need maybe `_models_snapshot.sh` no fallback to /slots. Finding.
+
+Need maybe `Get-ReviewLoadedSnapshot` uses port 8080 hardcoded, not `$Judge['port']`. Step10 P3-3. Could mark P3 (already). But if station engine port not 8080, snapshot fails. U-11. Good.
+
+Need maybe `Invoke-Task` uses `$port` from slot gate, not hardcoded. Good.
+
+Need maybe `Invoke-Review` uses `Get-ReviewLoadedSnapshot` hardcoded 8080; if station engine port different, unknown. P3.
+
+Need maybe `Invoke-Review` uses `$env:REVIEW_HTTP_BASE` to decide n/a. Good.
+
+Need maybe `Invoke-Review` uses `$judge['station']` for http-local. If judge table lacks station, null => n/a not unknown. Finding.
+
+Need maybe `Get-ReviewLoadedSnapshot` returns null if `Get-TargetHost` fails; maybe should unknown. Finding.
+
+Need maybe `Get-LoadedSnapshot` if Test-RemoteReach false returns status unknown, not null. Good.
+
+Need maybe `Get-ReviewLoadedSnapshot` station empty should call Get-LoadedSnapshot with empty host? It returns null. Finding.
+
+Need maybe `Invoke-Review` `$loadedMatch = 'none'` default. If snapshot null, PERM-4 n/a. If snapshot status unknown, PERM-4 unknown regardless match. Good.
+
+Need maybe `Invoke-Review` if snapshot status ok but models empty, match none => fail. Good.
+
+Need maybe `Invoke-Review` if judge id empty, normJudge empty, foreach continues, match none => fail if snapshot ok. Good.
+
+Need maybe `Get-NormalizedModelId` returns empty for empty. Good.
+
+Need maybe `Get-NormalizedModelId` uses ToLowerInvariant. Good.
+
+Need maybe `Get-NormalizedModelId` for 'model:' returns empty? If i = last ':' at end, i < length-1 false, returns s (with colon). Maybe not. Not critical.
+
+Need maybe `Get-JudgeCapability` for type unknown returns transport unknown, tools unknown. Test-Perm2 unknown. Good.
+
+Need maybe `Get-JudgeCapability` for type local/egress and Trimmed 'na'? It allows trimmed na for cli? It sets tr = Trimmed if in true/false/na. If Trimmed na, tools cli trimmed na. Test-Perm2: cli+na not pass/fail => unknown. Good.
+
+Need maybe `Get-JudgeCapability` for http with Trimmed true? It ignores and returns na. Good.
+
+Need maybe `Get-JudgeTrimProfile` returns same config for all transports. Good.
+
+Need maybe `Get-JudgeTrimProfile` uses Get-Sha256Text; pure? depends.
+
+Need maybe `Test-Perm2Capability` if tools=cli trimmed=true profile_sha256 non-empty pass. If profile_sha256 whitespace? `[string]$prof` truthy for whitespace? In PS, whitespace string is true? Actually non-empty string true. Could pass with spaces. Not critical.
+
+Need maybe `Test-Perm1Product` if before/after whitespace? IsNullOrWhiteSpace handles.
+
+Need maybe `Test-Perm4Loaded` if snapshot is empty hashtable? `-not $Snapshot` false? Empty hashtable is $true? In PS, empty hashtable is true? I think yes. status not ok => unknown. Good.
+
+Need maybe `Get-PermissionSection` if Capability null? Test-Perm2Capability accesses $Capability['tools']; if null, error? In wiring capability always. In tests maybe. Not critical.
+
+Need maybe `Get-PermissionSection` if Manifest null? Test-Perm3Input may error. Wiring not.
+
+Need maybe `Invoke-Review` uses `$inputHash.state` but Get-InputHash returns hashtable with state. Good.
+
+Need maybe `Invoke-Review` uses `$inputHash.hash` in PERM_MANIFEST even if empty. Good.
+
+Need maybe `Invoke-Review` uses `$cardEntry` and `$productEntry` order card then product. DESIGN example card then product. Good.
+
+Need maybe `Invoke-Review` manifest product sha256 is before hash. Good.
+
+Need maybe `Invoke-Review` manifest card sha256 is card file hash. Good.
+
+Need maybe `Invoke-Review` manifest bytes: product bytes from file length; card bytes from file length. Good.
+
+Need maybe `Invoke-Review` manifest original_chars: card file text length; product text length. Good.
+
+Need maybe `Invoke-Review` manifest judge_chars: card projection length; product truncated text length. Good.
+
+Need maybe `Invoke-Review` manifest projection: card task+body+accept+golden; product full/head+tail. Good.
+
+Need maybe `Invoke-Review` manifest truncated: New-ManifestEntry sets head+tail true, else false. Good.
+
+Need maybe `Invoke-Review` if product original >40000, productText truncated with marker. judge_chars includes marker. Good.
+
+Need maybe `Invoke-Review` if product original exactly 40000, projection full, truncated false, judge_chars=40000. DESIGN truncated = >40000, so false. Good.
+
+Need maybe `Invoke-Review` if product original 40001, head+tail, judge_chars = 40000 + marker length. Good.
+
+Need maybe `Invoke-Review` if card projection length > card original? Could happen if Build-JudgePrompt adds placeholders? It filters none, uses values. Should be subset. If not, PERM-3 fail. Good.
+
+Need maybe `Build-JudgePrompt` card_projection uses `$body` maybe includes more than card body? Not visible.
+
+Need maybe `Build-JudgePrompt` `$acceptMeta` and `$goldenMeta` maybe include labels, could make projection longer than card original? But card original includes front-matter and body, so likely subset. If accept/golden are front-matter values, projection is subset. Good.
+
+Need maybe `Build-JudgePrompt` `$taskLine` if fm['task'] is array? It may be string. Not.
+
+Need maybe `Invoke-Review` cardOriginalChars reads card file; if card is symlink? okay.
+
+Need maybe `Invoke-Review` productBefore hash and productBytes before reading; if product is directory? no.
+
+Need maybe `Invoke-Review` productAfter hash in failure path after d7_guard; if d7_guard throws? no.
+
+Need maybe `Invoke-Review` normal path productAfter after blind; good.
+
+Need maybe `Invoke-Review` blind assertionText uses ConvertTo-Json -Compress -Depth 6. If assertions array contains non-ASCII, cross-version. Finding.
+
+Need maybe `Invoke-Review` blind assertionText bytes uses UTF8.GetByteCount. Good.
+
+Need maybe `Invoke-Review` blind original_chars = assertionText.Length, judge_chars same. Good.
+
+Need maybe `Invoke-Review` blind sha256 = Get-Sha256Text assertionText. Good.
+
+Need maybe `Invoke-Review` blindHash = blindEntry.sha256. Good.
+
+Need maybe `Invoke-Review` blindSection input_manifest added after blind call. If blind call fails, still added? It is after try/catch and processing, inside else. Yes. If blind judge fails, blindSection maybe still? It adds input_manifest regardless of blind result. Good.
+
+Need maybe `Invoke-Review` if blind prompt reject, it may not set blindSection? Not relevant.
+
+Need maybe `Invoke-Review` if blind skipped, no blind.input_manifest. Good.
+
+Need maybe `Invoke-Review` PERM-3 rule 6 if blindManifest exists but AssertionText empty? It fails. In wiring if blind skipped null. If blind ran, assertionText non-empty? If assertions empty, ConvertTo-Json of empty array => '[]' non-empty. Good.
+
+Need maybe `Invoke-Review` if blind assertions empty, assertionText '[]', hash. Good.
+
+Need maybe `Invoke-Review` if blind manifest exists but blindHash empty? It fails. Wiring sets.
+
+Need maybe `Invoke-Review` if blind manifest exists but blindEntry.sha256 not equal blindHash? Wiring same.
+
+Need maybe `Invoke-Review` if blind manifest count >1? Wiring one.
+
+Need maybe `Invoke-Review` if blind manifest role/projection wrong? Wiring correct.
+
+Need maybe `Invoke-Review` if main manifest includes role assertions? It doesn't. Good.
+
+Need maybe `Invoke-Review` if main manifest includes producer_prompt? no.
+
+Need maybe `Invoke-Review` if main manifest hash mismatch? It computes and passes. Good.
+
+Need maybe `Invoke-Review` if manifest_state empty? never.
+
+Need maybe `Invoke-Review` if input_hash state ok but hash empty? Get-InputHash returns hash. Good.
+
+Need maybe `Invoke-Review` if input_hash state empty but manifest non-empty? never.
+
+Need maybe `Invoke-Review` if capability tools unknown? PERM-2 unknown.
+
+Need maybe `Invoke-Review` if judge type unknown? Get-JudgeCapability unknown. But judge type likely known.
+
+Need maybe `Invoke-Review` if judge type http-local and REVIEW_HTTP_BASE not set but station empty: returns null => n/a. Finding.
+
+Need maybe `Invoke-Review` if judge type http-local and station set but Get-TargetHost fails: null => n/a. Finding.
+
+Need maybe `Invoke-Review` if Get-LoadedSnapshot fails: returns status unknown => PERM-4 unknown. Good.
+
+Need maybe `Invoke-Review` if snapshot status ok and match exact/suffix: pass. Good.
+
+Need maybe `Invoke-Review` if snapshot status ok and match none: fail. Good.
+
+Need maybe `Invoke-Review` if snapshot status unknown: unknown. Good.
+
+Need maybe `Invoke-Review` if snapshot null: n/a. Good.
+
+Need maybe `Invoke-Review` prints PERM_LOADED snapshot=n/a match=none when null. Good.
+
+Need maybe `Invoke-Review` prints PERM_CAPABILITY profile_sha256 empty for null. Good.
+
+Need maybe `Invoke-Review` prints PERM_GUARD with Chinese. Good.
+
+Need maybe `Invoke-Review` failure path returns callCode after write. Good.
+
+Need maybe `Invoke-Review` normal path returns? not shown.
+
+Need maybe `Invoke-Review` hard reject: not visible.
+
+Need maybe `Invoke-Review` exit codes unchanged: patch doesn't add return new codes. It uses existing return callCode. Good. Could mark positive: no new exit codes visible. But cannot verify full.
+
+Need maybe `Invoke-Judge` local branch returns string; if exception, returns JUDGE_LOCAL_FAIL. Good.
+
+Need maybe `Invoke-Judge` local branch finally removes temp dir. Good.
+
+Need maybe `Invoke-Judge` local branch sets `$env:OPENCODE_CONFIG = $oldCfg` even if oldCfg null; okay.
+
+Need maybe `Invoke-Judge` local branch if Push-Location fails, $pushed false, finally doesn't Pop. Good.
+
+Need maybe `Invoke-Judge` local branch if config write fails before try, temp dir not cleaned. P3.
+
+Need maybe `Invoke-Judge` egress branch writes config in remote temp dir; no cleanup? The remote script uses mktemp -d but doesn't remove D. Existing? It doesn't cleanup. Not new? It creates D and leaves. Could be P3. But existing egress maybe. Not required.
+
+Need maybe `Invoke-Judge` egress branch sets OPENCODE_CONFIG only if cfgB64 non-empty. Good.
+
+Need maybe `Invoke-Judge` egress branch if TrimProfile text empty, no config. Good.
+
+Need maybe `Invoke-Judge` egress branch sets Facts trimmed true only if marker b. If judge output empty but marker present? b maybe empty? Get-MarkerValue returns? If b empty, if ($b) false, no trimmed. Good.
+
+Need maybe `Invoke-Judge` egress branch if remote script fails but marker present? trimmed true. Could be false positive if judge failed but marker present? The script echoes markers after opencode run; if opencode fails, still echoes? It uses set -eu, so if opencode fails, script exits before echo. Good.
+
+Need maybe `Invoke-Judge` local branch sets trimmed true after successful command, even if command returns error text? It doesn't check exit code. `& $exe run` may throw if non-terminating? It catches. If opencode not found, throws. If opencode returns error text, no exception, trimmed true. Could be false positive. But trim config injection succeeded; judge call may fail. PERM-2 trimmed true maybe okay (trim succeeded), not judge success. Good.
+
+Need maybe `Invoke-Judge` local branch if config file not written but TrimProfile exists, still trimmed true. But Get-JudgeTrimProfile always text.
+
+Need maybe `Invoke-Judge` local branch if `$exe` not defined? Existing.
+
+Need maybe `Invoke-Judge` http branches not modified. Good.
+
+Need maybe `Invoke-Judge` signature changed with optional params; backward compatible. Good.
+
+Need maybe `Build-JudgePrompt` signature optional Facts; backward compatible. Good.
+
+Need maybe `Get-LoadedSnapshot` uses `$Script:TMP_ROOT` and `$Script:REPO_ROOT`; if not defined, error. Existing likely.
+
+Need maybe `Get-LoadedSnapshot` uses `Test-RemoteReach`; existing.
+
+Need maybe `Get-LoadedSnapshot` uses `Get-MarkerValue`; existing.
+
+Need maybe `Get-LoadedSnapshot` uses `scp`/`ssh`; existing.
+
+Need maybe `Get-LoadedSnapshot` uses `ConvertFrom-Json`; okay.
+
+Need maybe `Get-LoadedSnapshot` returns `station = $Station` even if script station empty. Good.
+
+Need maybe `Get-LoadedSnapshot` returns `endpoint = [string]$obj.endpoint`; script endpoint. Good.
+
+Need maybe `Get-LoadedSnapshot` returns `source = [string]$obj.source`; script source. Good.
+
+Need maybe `Get-LoadedSnapshot` failure `source='probe-failed'`; DESIGN says source带错误 token. Good.
+
+Need maybe `Get-LoadedSnapshot` failure `models=@()`; good.
+
+Need maybe `Get-LoadedSnapshot` failure `slots` zeros; good.
+
+Need maybe `Get-LoadedSnapshot` failure `captured_at` now; good.
+
+Need maybe `Get-LoadedSnapshot` if `$HostName` empty or Port <=0 returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if Test-RemoteReach false returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if scp fails returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if ssh throws returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if no marker returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if base64 decode/JSON parse fails returns na. Good.
+
+Need maybe `Get-LoadedSnapshot` if JSON valid but status unknown, returns parsed. Good.
+
+Need maybe `Get-LoadedSnapshot` if models null, Where-Object filters. Good.
+
+Need maybe `Get-LoadedSnapshot` if slots null, returns null. Script always. Good.
+
+Need maybe `Get-LoadedSnapshot` does not validate 7 keys? It returns 7. Good.
+
+Need maybe `_models_snapshot.sh` outputs station empty; Get-LoadedSnapshot overrides. Good.
+
+Need maybe `_models_snapshot.sh` uses `python3 - "$PORT" <<'PY'`; okay.
+
+Need maybe `_models_snapshot.sh` writes temp files; no cleanup. P3.
+
+Need maybe `_models_snapshot.sh` uses `curl -s -m5`; okay.
+
+Need maybe `_models_snapshot.sh` if key file exists, uses Bearer. Good.
+
+Need maybe `_models_snapshot.sh` if models JSON is array not dict, status unknown. Good.
+
+Need maybe `_models_snapshot.sh` if models dict but data missing, models empty. Good.
+
+Need maybe `_models_snapshot.sh` loaded default true if missing. DESIGN says /v1/models contains loaded; if missing, default true. Could be questionable. But not critical.
+
+Need maybe `_models_snapshot.sh` context_length missing null. Good.
+
+Need maybe `_models_snapshot.sh` slots total from parallel_slots, busy count. Good.
+
+Need maybe `_models_snapshot.sh` no /slots fallback. Finding.
+
+Need maybe `_models_snapshot.sh` source always /v1/models+active-generations even if active-generations fails. DESIGN says source actual endpoint. Finding.
+
+Need maybe `_models_snapshot.sh` status ok if models dict even if active-generations fails. Slots zeros. Step10 P3-2. Good.
+
+Need maybe `ARCHITECTURE` link path `specwf/d7-p3-1-permissions/DESIGN.md` maybe relative. Not verify.
+
+Need maybe `ARCHITECTURE` says run.json loaded_snapshot missing station/endpoint. Finding.
+
+Need maybe `ARCHITECTURE` says review.json.metadata judge_loaded_snapshot only http-local站上直发. Good.
+
+Need maybe `ARCHITECTURE` says permission guard PERM-1..4. Good.
+
+Need maybe `ARCHITECTURE` says blind.input_manifest only review-blind=true. Good.
+
+Need maybe `LEDGER` says Step 3 DESIGN v1.0 draft, Step4 v1.1, Step5 v1.3, Step6 v1.5, Step8 v1.6. It doesn't explicitly say DESIGN v1.6? It says Step 8-10 closed, CHECKLIST accepted. Devlog says v1.6. Good.
+
+Need maybe `LEDGER` says boundaries U-3/U-11/U-12; Step9 same. Good.
+
+Need maybe `DEVLOG` says Step7 CHECKLIST 70 items, Step8 added C-71 ->71. Good.
+
+Need maybe `DEVLOG` says Step6 DESIGN v1.5, Step8 v1.6. Good.
+
+Need maybe `CHECKLIST` code baseline `afafdde4` but commit is 354bd806. Step8 I-8 changed to afafdde4. The submitted commit is 354bd806. CHECKLIST says code baseline afafdde4 (Step7落盘时；实施提交另记). Not necessarily mismatch. Could be okay. But M-F? It says code baseline afafdde4, commit 354bd806. It says implementation commit另记. Not finding.
+
+Need maybe `CHECKLIST` header says based on Step8 report `2026-12-12_step8.md`; material 30-step8 id date. Good.
+
+Need maybe `CHECKLIST` C-09 evidence "30-d7.ps1 新增 11 函数" but actual 12. Finding.
+
+Need maybe `CHECKLIST` C-16 evidence "夹具提取清单含新函数 + Get-Sha256Text" but patch doesn't show Get-Sha256Text addition. Could be existing.无法核验.
+
+Need maybe `CHECKLIST` C-22 RED 22; we counted possible. But extraction throw issue.无法核验.
+
+Need maybe `CHECKLIST` C-23 manifest 10+ assertions; we counted manifest 4 + hash 3? It says manifest 10? Maybe manifest+hash? Not important.
+
+Need maybe `CHECKLIST` C-27 PERM-3反例 9条; we counted PERM-3 total 12, with pass/fail. It says反例 9? Let's count PERM-3 fail cases: hash mismatch, illegal role, illegal projection, truncation, card judge>orig, empty+hash, blind double, blind hash mismatch =8? Plus maybe? It says 9. But not required. Could be count mismatch? Let's count PERM-3 assertions: pass legal, fail hash, fail role, fail projection, fail truncation, pass card, fail card wide, fail empty+hash, pass empty, pass blind, fail blind double, fail blind hash. Fail count = 8? hash mismatch (1), role (2), projection (3), truncation (4), card wide (5), empty+hash (6), blind double (7), blind hash (8). It says golden PERM-3 反例 9条. Maybe includes PERM-3 empty+hash? yes counted. Maybe includes illegal projection? yes. Maybe includes blind hash? yes. 8. Could be discrepancy. But not in required counts. Could mark P3? Need be careful. The CHECKLIST evidence says "golden PERM-3 反例 9 条". Our count of fail assertions in PERM-3 block is 8. But maybe "反例" includes card 1500/1100? No that's positive. Or includes PERM-3 legal? no. Let's recount PERM-3 block from patch:
+1 legal pass
+2 record hash mismatch fail
+3 illegal role fail
+4 illegal projection fail
+5 truncation inconsistent fail
+6 card 1500/1100 pass
+7 card judge>orig fail
+8 empty+hash fail
+9 empty no hash pass
+10 blind pass
+11 blind double fail
+12 blind hash mismatch fail
+Fail = 2,3,4,5,7,8,11,12 = 8. So C-27 says 9反例. Could be P
+
+Considering the limited time by the user, I have to give the solution based on the thinking directly now.

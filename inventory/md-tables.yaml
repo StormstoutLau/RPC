@@ -19,8 +19,14 @@
 #   line_sha256  : 该违规原始行的 sha256 前 16 位
 #   why          : 冻结理由（**不许省略**）
 version: 1
-updated: 2026-09-29
+updated: 2026-12-12
 frozen:
+  # 2026-12-12（O-190 RULE-5 异构复审）：复审者（halogen-qwen3.8-flash-next）**原始输出**
+  #   原样保留为本站证据件（attachments，用户裁定本站留档）——表格内裸竖线属复审者笔迹，
+  #   **不删改原文**（marks-only 纪律的镜像义务），故冻结。
+  - {file: spec/d6-agent-standard/specwf/_review/attachments/2026-12-12_rule5/rule5-review.md, line_sha256: daaeaf8d89478fdc, why: "复审者原始 marks（L13）：row 行 4 格 ≠ 表头 2 格——原样保留不删改"}
+  - {file: spec/d6-agent-standard/specwf/_review/attachments/2026-12-12_rule5/rule5-review.md, line_sha256: becd0136c19f722a, why: "复审者原始 marks（L20）：row 行 4 格 ≠ 表头 2 格——原样保留不删改"}
+  - {file: spec/d6-agent-standard/specwf/_review/attachments/2026-12-12_rule5/rule5-review.md, line_sha256: b3bfc492d9887e85, why: "复审者原始 marks（L49）：row 行 5 格 ≠ 表头 4 格——原样保留不删改"}
   - {file: docs/2026-09-23_cluster.py模块化重构_调研与方案.md, line_sha256: 15090976c3197757, why: "存量：row 行 4 格 ≠ 表头 3 格"}
   - {file: docs/Agent跨项目调用标准与迁移复用调研.md, line_sha256: 76ca448dfa554339, why: "存量：row 行 5 格 ≠ 表头 4 格"}
   - {file: docs/Agent跨项目调用标准与迁移复用调研.md, line_sha256: 65e9cb00c7682a32, why: "存量：row 行 3 格 ≠ 表头 2 格"}

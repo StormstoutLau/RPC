@@ -1,0 +1,10 @@
+{
+  "prompt_tokens": 53289,
+  "completion_tokens": 32202,
+  "total_tokens": 85491,
+  "completion_tokens_details": {
+    "reasoning_tokens": 27878,
+    "reasoning_closed_at": 27853,
+    "reasoning_closed_by": "answer_room"
+  }
+}

@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC_DIRS = ("docs", "spec", "adr")
-SKIP_PARTS = {"dogfood-cards", "test-cards", "inputs", "archive"}
+SKIP_PARTS = {"dogfood-cards", "test-cards", "inputs", "archive", "attachments"}
 INDEX_PATH = ROOT / "docs" / "INDEX.md"
 
 FM_OPEN = re.compile(r"^---\s*$")
