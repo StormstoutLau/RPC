@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.4
+version: 1.5
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -146,7 +146,8 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 - **canonical 行**：固定键序 `bytes, judge_chars, name, original_chars, projection, role, sha256, truncated`；手工拼 JSON：数字裸写、布尔 `true/false`、字符串仅转义 `\` `"` 与 `<0x20`（`\u00XX`），**非 ASCII 原样输出**。
 - `input_hash = "sha256:" + Get-Sha256Text(join("\n", canonical_lines))`；空 manifest ⇒ `state='empty'`、`hash=''`。
 - **文件工件**（product/card）的 `sha256` 一律 `Get-FileHash` **原始字节**口径（F7）；**断言行**用 `Get-Sha256Text(断言块文本)`。
-- **断言块文本构造**（RULE-5 #2 冻结，2026-12-12）：`assertionText = '[' + 逐条 '"' + ConvertTo-JsonEscapedString(条目) + '"' 以 ',' 连接 + ']'`——**禁用 `ConvertTo-Json`**（它是 `blindHash` 的哈希输入，跨 PS 版本转义不同 ⇒ 不可复算，与 manifest 同纪律）。
+- **断言块文本构造**（★ RULE-5 **Round2** 冻结，2026-12-12；取代 Round1 的过渡口径）：`assertionText = ConvertTo-AssertionBlockText($ab['assertions'])`——新纯函数（30-d7.ps1）：每条断言取 **id/conclusion/op/sources 四键、固定顺序**，手工 JSON 数组（复用 `ConvertTo-JsonEscapedString`，非 ASCII 原样、仅转义 `\` `"` 控制符）；**刻意不含 chain**（盲判 prompt 不给原推理 ⇒ 哈希覆盖面 = 判官输入面，`Build-BlindPrompt` 同源）；sources 缺失 ⇒ `[]`。
+  - 为何取代：Round1 #2 的修复（逐条 `[string]$_` 强转拼 JSON 数组）是**错误修复**——`Get-AssertionBlock` 元素是 `ConvertFrom-Json` 的 **PSCustomObject**（非字符串），强转产出 PS 内部形态（`@{...}`、属性顺序不定）⇒ 哈希与断言内容脱钩、跨版本不可复算。夹具未红的原因：PERM-3 盲判断言全用手造字符串，接线层无内容形态钉——Round2 补 6 条行为钉（输出形态/属性顺序无关/忽略 chain/转义/空输入/复算稳定）。**禁用 `ConvertTo-Json`** 纪律不变。
 - 夹具钉一条**含中文 `name` 的期望哈希字面量** ⇒ PS5.1/7.x 必须同值。
 
 ### 4.3 四要素 → 判据（实现层）
@@ -448,6 +449,16 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #12 | P3 | `Invoke-Judge` local 分支：临时目录创建/配置写入纳入 try（失败走 JUDGE_LOCAL_FAIL 记因，不再泄漏 `$td`） |
 | #13 | P3 | C-42 补后续动作（随下次跨租户 e2e 批次真跑） |
 | #14 | P3 | C-27 反例计数订正：8 条（原写 9 漏准）+ #3 补 1 ⇒ 复跑后如实 9 条 |
+
+### 13.7 RULE-5 第二轮复审（本会话重放）回写（2026-12-12，v1.5）
+
+复审者：**实施者本会话**（用户裁定「使用本会话进行，不调用 C 站模型」；异构性由第一轮 qwen3.8-flash-next 承担，本轮为**独立取证重放**——所有 verdict 磁盘重取，不采信第一轮报告声称值）；报告 [rule5-round2](../_review/2026-12-12_rule5_round2.md)。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R0 | — | 第一轮 4 项阻塞修复全部复核到位（#1 C-71 回填 ✓ / #3 product 反向机判 ✓ / #4 unknown 快照 ✓ / #5 /slots 回退 ✓）；68 ☑ 独立复真 |
+| #R1 | **P1** | **Round1 #2 是错误修复**：盲判 `assertionText` 用 `[string]$_` 强转 PSCustomObject（`Get-AssertionBlock` 元素为 `ConvertFrom-Json` 对象）⇒ PS 内部形态、哈希与断言内容脱钩、不可复算；夹具未红因盲判断言全用手造字符串（接线层无内容形态钉）。回写：新纯函数 `ConvertTo-AssertionBlockText`（冻结 id/conclusion/op/sources 四键固定顺序手工 JSON，不含 chain = 判官输入面同源）；TDD 红 732/1 → 绿 **739/0**（+7 断言）；§4.2 冻结式订正 |
+| #R2 | P3 | 夹具提取清单与 `$permFns` 名单 12→13（新函数在册）；纯函数总数 12→13（C-09 同步） |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

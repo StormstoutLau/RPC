@@ -112,7 +112,8 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 #   与 C-22 声称一致）；其余函数保持 throw（清单与库漂移 = 夹具自身失真，必须响）。
 foreach ($nm in @('ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
                   'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
-                  'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection')) {
+                  'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection',
+                  'ConvertTo-AssertionBlockText')) {
     $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
     if (-not $f) { Write-Host ("PERM-EXTRACT-SKIP: {0} 缺失 ⇒ 行为用例走「函数缺失」FAIL 分支（不中断）" -f $nm); continue }
     Invoke-Expression $f.Extent.Text
@@ -3503,9 +3504,11 @@ Assert-True "d172(行为): 跨租户写内核区（不写租户 runDir）" (
     -not $outCross.StartsWith('C:\run'))
 
 # === D7-P3-1 PERM（O-190 · Step 9 TDD；先验红：函数缺失只记 FAIL，不中断） ===
+# ★ RULE-5 Round2（2026-12-12）：+ConvertTo-AssertionBlockText（盲判断言块文本确定性序列化，13 函数）
 $permFns = @('ConvertTo-CanonicalJson','ConvertTo-JsonEscapedString','New-ManifestEntry','Get-InputHash',
              'Get-JudgeCapability','Get-NormalizedModelId','Get-JudgeTrimProfile',
-             'Test-Perm1Product','Test-Perm2Capability','Test-Perm3Input','Test-Perm4Loaded','Get-PermissionSection')
+             'Test-Perm1Product','Test-Perm2Capability','Test-Perm3Input','Test-Perm4Loaded','Get-PermissionSection',
+             'ConvertTo-AssertionBlockText')
 foreach ($nm in $permFns) {
     Assert-True "perm⑨: $nm 存在" ([bool](Get-Command $nm -ErrorAction SilentlyContinue))
 }
@@ -3572,6 +3575,23 @@ if (Get-Command Test-Perm3Input -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-3 盲判行 pass" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB) -BlindHash $aSha -AssertionText $aText) -eq 'pass')
     Assert-True "perm⑨: PERM-3 盲判双条 fail" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB, $mB) -BlindHash $aSha -AssertionText $aText) -eq 'fail')
     Assert-True "perm⑨: PERM-3 盲判 hash 不符 fail" ((Test-Perm3Input -Manifest $manOk -ManifestState 'ok' -InputHash $hOk.hash -BlindManifest @($mB) -BlindHash 'sha256:dead' -AssertionText $aText) -eq 'fail')
+    # ★ RULE-5 Round2 复审（2026-12-12）：盲判断言块文本**确定性序列化** —— Round1 #2 的修复错用
+    #   `[string]$_` 强转 PSCustomObject（Get-AssertionBlock 元素是 ConvertFrom-Json 对象）⇒ 产出
+    #   PS 内部形态（@{...}/属性顺序不定）⇒ 哈希与断言内容脱钩、跨版本不可复算。修复 = 新纯函数
+    #   `ConvertTo-AssertionBlockText`：冻结 4 键（id/conclusion/op/sources）固定顺序手工 JSON，
+    #   **刻意不含 chain**（盲判 prompt 不给原推理 ⇒ 哈希覆盖面 = 判官输入面，Build-BlindPrompt 同源）。
+    if (Get-Command ConvertTo-AssertionBlockText -ErrorAction SilentlyContinue) {
+        $abObj1 = [pscustomobject]@{ id='B1'; conclusion='一句结论'; op='counting'; chain=@('步1'); sources=@('源A') }
+        $abObj2 = [pscustomobject]@{ id='B2'; conclusion='第二条'; op='equivalence'; sources=@() }
+        $abTextWant1 = '[{"id":"B1","conclusion":"一句结论","op":"counting","sources":["源A"]},{"id":"B2","conclusion":"第二条","op":"equivalence","sources":[]}]'
+        Assert-True "perm⑨: 断言块文本 = 冻结 4 键 JSON 数组（Round2 #R1）" ((ConvertTo-AssertionBlockText @($abObj1, $abObj2)) -eq $abTextWant1)
+        $abObj1x = [pscustomobject]@{ op='counting'; conclusion='一句结论'; sources=@('源A'); chain=@('步1'); id='B1' }
+        Assert-True "perm⑨: 断言块文本与对象属性顺序无关（Round2 #R2）" ((ConvertTo-AssertionBlockText @($abObj1x)) -eq '[{"id":"B1","conclusion":"一句结论","op":"counting","sources":["源A"]}]')
+        Assert-True "perm⑨: 断言块文本忽略 chain（Round2 #R3）" ((ConvertTo-AssertionBlockText @($abObj1)) -notmatch '步1')
+        Assert-True "perm⑨: 断言块文本转义引号（Round2 #R4）" ((ConvertTo-AssertionBlockText @([pscustomobject]@{ id='B"1'; conclusion='含"引号'; op='counting'; sources=@() })) -eq '[{"id":"B\"1","conclusion":"含\"引号","op":"counting","sources":[]}]')
+        Assert-True "perm⑨: 断言块文本空输入 = []（Round2 #R5）" ((ConvertTo-AssertionBlockText @()) -eq '[]')
+        Assert-True "perm⑨: 断言块文本可作 blindHash 输入复算（Round2 #R6）" ((Get-Sha256Text (ConvertTo-AssertionBlockText @($abObj1))) -eq (Get-Sha256Text (ConvertTo-AssertionBlockText @($abObj1x))))
+    } else { Assert-True "perm⑨: ConvertTo-AssertionBlockText 存在（Round2）" $false }
 } else { Assert-True "perm⑨: PERM-3 行为用例（函数缺失）" $false }
 
 if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {

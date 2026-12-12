@@ -328,6 +328,27 @@ function Test-Perm4Loaded {
     return 'unknown'
 }
 
+function ConvertTo-AssertionBlockText {
+    # ★ RULE-5 Round2 复审（2026-12-12）：盲判断言块文本的**确定性序列化**——
+    #   Round1 #2 修复错用了 `[string]$_` 强转（Get-AssertionBlock 元素是 ConvertFrom-Json 的
+    #   PSCustomObject ⇒ PS 内部形态 @ {...}/属性顺序不定 ⇒ 哈希与断言内容脱钩、不可复算）。
+    #   冻结口径（IMPL §4.2）：每条断言取 **id/conclusion/op/sources 四键**、**固定顺序**、
+    #   手工 JSON（复用 ConvertTo-JsonEscapedString，非 ASCII 原样、仅转义 \ " 控制符）；
+    #   **刻意不含 chain** —— 盲判 prompt 不给原推理（Build-BlindPrompt 同源），
+    #   哈希覆盖面 = 判官输入面。sources 缺失 ⇒ []；缺失字段值 ⇒ 空串。
+    param($Assertions)
+    $parts = @()
+    foreach ($a in @($Assertions)) {
+        $src = @()
+        if ($a.sources) { $src = @($a.sources | ForEach-Object { '"' + (ConvertTo-JsonEscapedString ([string]$_)) + '"' }) }
+        $parts += '{"id":"' + (ConvertTo-JsonEscapedString ([string]$a.id)) + '"' +
+                  ',"conclusion":"' + (ConvertTo-JsonEscapedString ([string]$a.conclusion)) + '"' +
+                  ',"op":"' + (ConvertTo-JsonEscapedString ([string]$a.op)) + '"' +
+                  ',"sources":[' + ($src -join ',') + ']}'
+    }
+    return '[' + ($parts -join ',') + ']'
+}
+
 function Get-PermissionSection {
     param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
           [string]$ManifestState, [string]$InputHash = '', $BlindManifest,

@@ -7059,9 +7059,13 @@ function Invoke-Review {
         else {
             # D7-P3-1 / O-190：盲判行的输入面（断言块文本；PERM-3 规则 6）
             # ★ RULE-5 复审 finding#2（2026-12-12）：此文本是 blindHash 的**哈希输入** ⇒ 与 manifest 同纪律，
-            #   **禁用 ConvertTo-Json**（跨 PS 版本转义不同 ⇒ 哈希不可复算，Step 6 F4 同族）；
-            #   改手工 JSON 数组（复用 ConvertTo-JsonEscapedString，非 ASCII 原样、仅转义 \ " 控制符）。
-            $assertionText = '[' + ((@($ab['assertions']) | ForEach-Object { '"' + (ConvertTo-JsonEscapedString ([string]$_)) + '"' }) -join ',') + ']'
+            #   **禁用 ConvertTo-Json**（跨 PS 版本转义不同 ⇒ 哈希不可复算，Step 6 F4 同族）。
+            # ★★ RULE-5 Round2 复审（2026-12-12）：Round1 的 `[string]$_` 强转修复是**错误修复** ——
+            #   Get-AssertionBlock 元素是 ConvertFrom-Json 的 PSCustomObject（非字符串）⇒ 强转产出
+            #   PS 内部形态（@{...}、属性顺序不定）⇒ 哈希与断言内容脱钩、跨版本不可复算。
+            #   ⇒ 改纯函数 `ConvertTo-AssertionBlockText`（冻结 4 键 id/conclusion/op/sources、
+            #   固定顺序、手工 JSON、不含 chain——与 Build-BlindPrompt 判官输入面同源）。
+            $assertionText = ConvertTo-AssertionBlockText $ab['assertions']
             $blindEntry = New-ManifestEntry -Role 'assertions' -Name 'assertions' `
                 -Sha256 ('sha256:' + (Get-Sha256Text $assertionText)) `
                 -Bytes ([Text.Encoding]::UTF8.GetByteCount($assertionText)) `

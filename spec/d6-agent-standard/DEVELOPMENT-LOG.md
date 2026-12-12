@@ -2157,6 +2157,19 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   报告 [rule5](specwf/_review/2026-12-12_rule5.md)。复审后 qwen4-test 容器 stop 保留、
   qwen38-review 容器按需清理。
 
+- **2026-12-12 — O-190 RULE-5 第二轮复审（本会话重放）+ #R1 修复**：用户裁定「使用本会话进行，
+  不调用 C 站模型」⇒ 复审者 = 实施者基座（**非异构**，异构性由第一轮承担；本轮 = 独立取证重放，
+  全部 verdict 磁盘重取）。4 阻塞修复全部复核到位；**抓出 #R1（P1）：Round1 #2 是错误修复**——
+  盲判 `assertionText` 用 `[string]$_` 强转 PSCustomObject（`Get-AssertionBlock` 元素是
+  `ConvertFrom-Json` 对象）⇒ PS 内部形态、哈希与断言内容脱钩不可复算；夹具未红因盲判断言全用
+  手造字符串（接线层无内容形态钉）。修复 = 新纯函数 `ConvertTo-AssertionBlockText`
+  （冻结 id/conclusion/op/sources 四键固定顺序手工 JSON、**不含 chain** = 判官输入面同源
+  Build-BlindPrompt）；TDD **红 732/1 → 绿 739/0**（+1 存在性 +6 行为钉：输出形态/属性顺序
+  无关/忽略 chain/转义/空输入/复算稳定）；夹具名单 12→13。计数独立重验全属实（68☑ 复真 /
+  PERM-3 反例 9 / 函数 13 / golden 739）。文档 IMPLEMENTATION **v1.5**（§13.7）/ CHECKLIST
+  **v1.2**；报告 [rule5-round2](specwf/_review/2026-12-12_rule5_round2.md)。附件批
+  （9ab1f758）治理有效性验证通过（SKIP_PARTS/冻结指纹/引用可达）。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-CHECKLIST
 type: design
-version: 1.1
+version: 1.2
 status: accepted
 date: 2026-12-12
 depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
@@ -15,10 +15,13 @@ upstream: null
 > **状态**: **已验收（Step 10：71 项 → 68 ☑ / 3 — / 0 ✗；无 P0 失败）**
 > **v1.1（RULE-5 异构复审回填，2026-12-12）**: C-71 漏回填（复审抓出实为 67 ☑ + 1 ☐）⇒ 按证据回填 ☑；
 >   C-09/C-27/C-44 计数与口径订正；C-42 补后续动作；夹具读数 731→732（#3 新增 product 超长反例）。
+> **v1.2（RULE-5 第二轮复审回填，2026-12-12）**: Round2 #R1 订正 Round1 #2 错误修复（新纯函数
+>   `ConvertTo-AssertionBlockText`，盲判断言块文本确定性序列化）⇒ 夹具读数 732→739（+7）；
+>   纯函数 12→13（C-09）；C-43 证据补 Round2 口径。
 > **Spec 步骤**: Step 7-8、10
-> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.3 `verified`
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.5 `verified`
 > **基于设计**: [DESIGN.md](./DESIGN.md) v1.7 `verified`
-> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)
 > **代码基线**: `afafdde4`（Step 7 落盘时；实施提交另记）
 > **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
 
@@ -79,7 +82,7 @@ upstream: null
 
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| C-09 | `30-d7.ps1` 新增纯函数齐 | `rg '^function '` | `ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection` 全部存在 | ☑ | 30-d7.ps1 新增 **12** 函数（RULE-5 #6 订正：原写 11 漏计 `ConvertTo-JsonEscapedString`）；lib test 133 函数无重名 |
+| C-09 | `30-d7.ps1` 新增纯函数齐 | `rg '^function '` | `ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection`/`ConvertTo-AssertionBlockText` 全部存在 | ☑ | 30-d7.ps1 新增 **13** 函数（RULE-5 #6 订正 11→12；Round2 #R1 订正 12→13 +`ConvertTo-AssertionBlockText`）；lib test 134 函数无重名 |
 | C-10 | `Invoke-Judge` 双通道 | 读函数签名 | 含 `[hashtable]$TrimProfile` 入、`[hashtable]$Facts` 出 | ☑ | Invoke-Judge 签名含 TrimProfile/Facts；Step 9 §1 |
 | C-11 | `Build-JudgePrompt` 回传 card 投影 | 读函数签名 + 调用点 | `-Facts` 回传 `card_projection` 实际串 | ☑ | Build-JudgePrompt -Facts；真跑 card 投影 38 字符 |
 | C-12 | review 两条写盘路注入 | `rg "permission"` 在 `Invoke-Review` | 失败路/正常路均在 `Set-Content` 前注入 | ☑ | 两处 Set-Content 前注入；review 实测 permission |
@@ -98,7 +101,7 @@ upstream: null
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
 | C-22 | RED 可观测（B1-1） | 未实现时跑夹具 | `Get-Command` 前置记 FAIL，**不中断** 677 条 | ☑ | RED 22 条；Get-Command 前置不中断（Step 9 §2） |
-| C-23 | manifest 4 projection 绿 | `_fm_golden_test.ps1` | full/head+tail/card/assertions 共 10+ 断言 | ☑ | golden 732/0；manifest 10 条 |
+| C-23 | manifest 4 projection 绿 | `_fm_golden_test.ps1` | full/head+tail/card/assertions 共 10+ 断言 | ☑ | golden 739/0；manifest 10 条 |
 | C-24 | hash 稳定性绿 | 同上 | 同 manifest 同值；改 1 字节变化；中文钉值 | ☑ | golden hash 3 条（稳定/变化/空） |
 | C-25 | PERM-1 反例红 | 手造 `before!=after` | 判据返回 `pass`（未实现时红）→ 实现后 `fail` | ☑ | golden PERM-1 4 条 |
 | C-26 | PERM-2 反例红 | `cli/false`、非法 tools | 非法组合不判 pass | ☑ | golden PERM-2 6 条 |
@@ -108,7 +111,7 @@ upstream: null
 | C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☑ | golden capability 3 条 |
 | C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐 |
 | C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☑ | Step 9 §2 RED 读数 677/22 |
-| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 732/0 |
+| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 739/0 |
 
 ## 4. M4 契约与边界
 
@@ -123,7 +126,7 @@ upstream: null
 | C-40 | 硬拒不写 review | 构造 VERDICT 拒 | 无 review.json / permission | ☑ | 硬拒 return 3 在写盘前；既有 b3-51 夹具 |
 | C-41 | `--overwrite` 整段覆盖 | 同 run 两评 | permission 不累积、不重复 | ☑ | 两次 --overwrite：permission 覆盖不累积 |
 | C-42 | 跨租户路径不写 runDir | 模拟 `AGENT_ADJUDICATOR_TENANT` | 裁决件落内核区，permission 同形 | — | 跨租户路径未改；d172 夹具覆盖路径选择，本批未真跑。**后续动作**：随下次跨租户 e2e 批次真跑（非阻塞——路径选择逻辑本批零改动） |
-| C-43 | 盲判 manifest | `review-blind=true` | `role=assertions`、`assertions-digest`、hash 可复算 | ☑ | blind.input_manifest 实测 1 条 assertions |
+| C-43 | 盲判 manifest | `review-blind=true` | `role=assertions`、`assertions-digest`、hash 可复算 | ☑ | blind.input_manifest 实测 1 条 assertions；断言块文本 Round2 #R1 改 `ConvertTo-AssertionBlockText` 确定性序列化（+7 行为钉） |
 | C-44 | 快照路由不猜站 | `REVIEW_HTTP_BASE` 设/不设 | env 优先 ⇒ n/a；站空 ⇒ unknown | ☑ | env 优先 ⇒ n/a 实测；站空 ⇒ **unknown 快照**（RULE-5 #4 修正：原代码返回 `$null` 落成 n/a，违背 IMPL §7.2「站空 ⇒ unknown 不猜」冻结口径，已修） |
 | C-45 | legacy 容忍 | 老 run.json / 老 review.json | 缺键不报错、不判红 | ☑ | legacy 缺键容错（代码 + 夹具） |
 | C-46 | 新 run 摘要变化已声明 | 对比 `.agent-run.json` | 变化被文档承认为新事实，不称链重建 | ☑ | IMPLEMENTATION §5.1/§12 + Step 9 §6 |
@@ -135,7 +138,7 @@ upstream: null
 
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=732 fail=0（RULE-5 修复后复跑；#3 反例 +1） |
+| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=739 fail=0（Round2 后复跑；#3 反例 +1、Round2 #R1 +7） |
 | C-50 | lib 清单/函数数守恒 | `py tests/test_agent_cli_libs.py` | 三处清单一致、无重名 | ☑ | tests/test_agent_cli_libs.py ALL PASS |
 | C-51 | 语法/BOM | `py ops/rpc_check.py --only syntax,ps1-bom` | 0 失败 | ☑ | syntax/ps1-bom PASS |
 | C-52 | 快速门禁 | `py ops/rpc_check.py --quick` | 红灯 0（黄灯如实登记） | ☑ | quick PASS 44/2/0 |
