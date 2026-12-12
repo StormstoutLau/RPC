@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **260** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **261** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -210,6 +210,7 @@
 | [RULE-5 第四轮复审报告（MiniMax 基座 · 判据真值来源审查）](../spec/d6-agent-standard/specwf/_review/2026-12-12_rule5_round4.md) | `d6-agent-specwf-p0-rule5-round4-review` | implementation | verified | 2026-12-12 |
 | [RULE-5 第五轮复审报告（退出码与灰度阻断语义）](../spec/d6-agent-standard/specwf/_review/2026-12-12_rule5_round5.md) | `d6-agent-specwf-p0-rule5-round5-review` | implementation | verified | 2026-12-12 |
 | [RULE-5 第六轮复审报告（幂等与 --overwrite）](../spec/d6-agent-standard/specwf/_review/2026-12-12_rule5_round6.md) | `d6-agent-specwf-p0-rule5-round6-review` | implementation | verified | 2026-12-12 |
+| [RULE-5 第七轮复审报告（legacy 兼容路径）](../spec/d6-agent-standard/specwf/_review/2026-12-12_rule5_round7.md) | `d6-agent-specwf-p0-rule5-round7-review` | implementation | verified | 2026-12-12 |
 | [Step 10 ADD 审计报告（O-190 D7-P3-1 权限模型）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step10.md) | `d6-agent-specwf-p0-step10-audit` | implementation | verified | 2026-12-12 |
 | [Step 6 独立审查报告（O-190 实施计划）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step6.md) | `d6-agent-specwf-p0-step6-review` | implementation | verified | 2026-12-12 |
 | [Step 8 一致性审查报告（O-190 四文档）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step8.md) | `d6-agent-specwf-p0-step8-consistency` | design | verified | 2026-12-12 |

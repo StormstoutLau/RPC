@@ -267,6 +267,10 @@ function Test-Perm1Product {
 
 function Test-Perm2Capability {
     param($Capability)
+    # ★ RULE-5 Round7：legacy 口径（DESIGN §3.8「缺字段 ⇒ 不判」）——Capability 缺失/空表
+    #   ⇒ unknown；**不得**因索引 null 抛异常（agent-cli 宿主 $ErrorActionPreference='Stop'
+    #   ⇒ 异常会击穿判据面）。空表索引返回 $null ⇒ 落 unknown ✓；null 本体需显式防御。
+    if (-not $Capability) { return 'unknown' }
     $tools = [string]$Capability['tools']
     $trim = [string]$Capability['trimmed']
     $prof = [string]$Capability['profile_sha256']

@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.9
+version: 1.10
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -516,6 +516,17 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R18 | P3（登记不改） | **损坏件也会被幂等返回**：写盘中断（进程被杀）残留的截断 `review.json` 满足"存在" ⇒ 幂等守卫原样输出损坏 JSON 并 return 0。修复需把幂等条件从"存在"改为"存在且完整可解析"——**改变 O-16 幂等语义**，另立登记，不在复审批内改 |
 | #R19 | P3（登记不改） | **`--overwrite` 失败路覆盖旧成功评审**：第二次跑判官 NETFAIL ⇒ advisory,error 覆盖旧 verdict。用户显式要求覆盖 ⇒ 语义自然结果；如实登记 |
 | #R20 | — | 正面核验：Round2 确定性序列化 ⇒ **幂等重跑后盲判证据同值**（同产物 ⇒ 同 assertionText/blindHash，#R6 钉复算稳定）；`checked_at`/`seed`/`prompt_hash` 每次重算 = 新评审事实；跨租户幂等检查内核区路径一致 |
+
+### 13.12 RULE-5 第七轮复审（legacy 兼容路径）回写（2026-12-12，v1.10）
+
+复审范围：判据函数对缺键/null 输入的行为（DESIGN §3.8「缺字段 ⇒ 不判，不报红」口径的实现面）、Python 侧既有消费者对新增键的容忍性。报告 [rule5-round7](../_review/2026-12-12_rule5_round7.md)。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R21 | **P2** | **PERM-2 对 $null Capability 抛异常**（索引 null 数组；agent-cli 宿主 `$ErrorActionPreference='Stop'` ⇒ RuntimeException 击穿判据面），违背 §3.8「缺 ⇒ unknown 而非异常」。修复：函数头 null 防御 ⇒ unknown；夹具 +2（Stop 块真跑 null/空表）——**红 764/1 → 绿 765/0** |
+| #R22 | P3（登记） | **`30-d7.ps1` 非自包含**：`Test-Perm3Input` 依赖 agent-cli.ps1 的 `Get-Sha256Text`（盲判 hash 校验）——`AGENT_CLI_LIBS` dot-source 顺序下可用；**独立加载 30-d7** 时该检查会异常（本轮枚举脚本实测伪影）。夹具拼接两文件 ⇒ 无此问题。登记为 lib 自包含性观察 |
+| #R23 | P3（登记） | `Get-InputHash`/`Test-Perm3Input` 对 null manifest 条目走异常路径（非 Stop 宿主下结果方向正确但依赖宿主偏好）。接线面 manifest 恒为 `New-ManifestEntry` 产物 ⇒ 无实害；判据库 null 防御统一列为后续待办（本轮只修有真实场景的 #R21） |
+| #R24 | — | **正面核验（Python 消费者零影响）**：`agent_pair_audit.py` 全 `get` 容忍缺键、不读 permission/input_manifest/capability/blind 新键；`rpc_docs.py` J-2（`cross_input_verdict`）只吃 sha 参数。真跑枚举：PERM-1/3/4 缺键 ⇒ unknown/n/a；全 legacy 输入下 `Get-PermissionSection` 返回四 unknown/n/a + checked_at；盲判 hash 四场景（ok/empty/wrong/no-text）= pass/fail/fail/fail 全对 |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

@@ -2232,6 +2232,22 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   3 破折 / 0 空 / 0 叉。文档 IMPLEMENTATION **v1.9**（§13.11）/ CHECKLIST **v1.6**
   （DESIGN/ARCHITECTURE 语义零变化不动）；报告 [rule5-round6](specwf/_review/2026-12-12_rule5_round6.md)。
 
+- **2026-12-12 — O-190 RULE-5 第七轮复审（legacy 兼容路径）**：真跑枚举判据函数对缺键/null
+  输入的行为（DESIGN §3.8「缺字段 ⇒ 不判，不报红」的实现面）——PERM-1/3/4 缺键 ⇒ unknown/n/a ✓、
+  全 legacy 输入下 Get-PermissionSection 四态齐 ✓、盲判 hash 四场景（ok/empty/wrong/no-text）
+  = pass/fail/fail/fail 全对 ✓（首轮 `blind-empty-hash|pass` 是「枚举脚本未提取依赖函数
+  Get-Sha256Text」的伪影，补提取后复测排除）。Python 消费者零影响实测：agent_pair_audit.py
+  全 `get` 容忍且不读 permission/input_manifest/capability/blind 任一新键；rpc_docs.py J-2
+  只吃 sha 参数。抓出 **#R21（P2）**：Test-Perm2Capability 对 $null Capability 索引 null 数组
+  ⇒ agent-cli 宿主 $ErrorActionPreference='Stop' 下抛 RuntimeException **击穿判据面**（违背
+  §3.8「缺 ⇒ unknown 而非异常」）⇒ 函数头 null 防御 ⇒ unknown；TDD **红 764/1 → 绿 765/0**
+  （+2 Stop 块行为断言）。#R22（登记）：30-d7.ps1 **非自包含**（Test-Perm3Input 依赖入口的
+  Get-Sha256Text；dot-source 顺序下可用、独立加载会异常——lib 自包含性观察）。#R23（登记）：
+  Get-InputHash/Test-Perm3Input 对 null manifest 条目走异常路径（接线面无实害；判据库 null
+  防御统一列后续待办）。CHECKLIST 重数 71 = 68 勾 / 3 破折 / 0 空 / 0 叉。
+  文档 IMPLEMENTATION **v1.10**（§13.12）/ CHECKLIST **v1.7**（C-45 补强）
+  （DESIGN/ARCHITECTURE 口径零变化不动）；报告 [rule5-round7](specwf/_review/2026-12-12_rule5_round7.md)。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

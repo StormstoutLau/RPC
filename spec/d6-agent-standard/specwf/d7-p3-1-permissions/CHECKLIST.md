@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-CHECKLIST
 type: design
-version: 1.6
+version: 1.7
 status: accepted
 date: 2026-12-12
 depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
@@ -30,10 +30,14 @@ upstream: null
 > **v1.6（RULE-5 第六轮复审回填 · 幂等与 --overwrite，2026-12-12）**: #R17 C-41 补 4 条回归钉
 >   （Get-Content 恰一处 / review 全新构造恰两处 / Set-Content 恰两处 / 幂等先于入链守卫）⇒
 >   夹具读数 759→763（+4）；#R18 损坏件幂等返回、#R19 overwrite 失败路覆盖旧成功件（均登记不改）。
+> **v1.7（RULE-5 第七轮复审回填 · legacy 兼容路径，2026-12-12）**: #R21 PERM-2 null capability
+>   在 Stop 宿主抛异常 ⇒ null 防御 ⇒ unknown（对齐 §3.8「缺 ⇒ 不判」口径）⇒ 夹具读数 763→765（+2）；
+>   Python 消费者零影响实测（agent_pair_audit 全 get 容忍、不读新键）；#R22 lib 非自包含、
+>   #R23 null 条目异常路径（登记）。
 > **Spec 步骤**: Step 7-8、10
-> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.9 `verified`
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.10 `verified`
 > **基于设计**: [DESIGN.md](./DESIGN.md) v1.10 `verified`
-> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)；[RULE-5 第七轮](../_review/2026-12-12_rule5_round7.md)
 > **代码基线**: `afafdde4`（Step 7 落盘时；实施提交另记）
 > **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
 
@@ -123,7 +127,7 @@ upstream: null
 | C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☑ | golden capability 3 条 |
 | C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true） |
 | C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☑ | Step 9 §2 RED 读数 677/22 |
-| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 763/0 |
+| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 765/0 |
 
 ## 4. M4 契约与边界
 
@@ -140,7 +144,7 @@ upstream: null
 | C-42 | 跨租户路径不写 runDir | 模拟 `AGENT_ADJUDICATOR_TENANT` | 裁决件落内核区，permission 同形 | — | 跨租户路径未改；d172 夹具覆盖路径选择，本批未真跑。**后续动作**：随下次跨租户 e2e 批次真跑（非阻塞——路径选择逻辑本批零改动） |
 | C-43 | 盲判 manifest | `review-blind=true` | `role=assertions`、`assertions-digest`、hash 可复算 | ☑ | blind.input_manifest 实测 1 条 assertions；断言块文本 Round2 #R1 改 `ConvertTo-AssertionBlockText` 确定性序列化（+7 行为钉）；Round3 #R5 补 `input_scope`（覆盖面 assertions + card(task,body)）与 `prompt_sha256`（scrub 后全文）+6 形态钉 |
 | C-44 | 快照路由不猜站 | `REVIEW_HTTP_BASE` 设/不设 | env 优先 ⇒ n/a；站空 ⇒ unknown | ☑ | env 优先 ⇒ n/a 实测；站空 ⇒ **unknown 快照**（RULE-5 #4 修正：原代码返回 `$null` 落成 n/a，违背 IMPL §7.2「站空 ⇒ unknown 不猜」冻结口径，已修） |
-| C-45 | legacy 容忍 | 老 run.json / 老 review.json | 缺键不报错、不判红 | ☑ | legacy 缺键容错（代码 + 夹具） |
+| C-45 | legacy 容忍 | 老 run.json / 老 review.json | 缺键不报错、不判红 | ☑ | legacy 缺键容错（代码 + 夹具）；Round7 真跑枚举：P1/P3/P4 缺键 ⇒ unknown/n/a、全 legacy 输入 Get-PermissionSection 四态齐；#R21 修 PERM-2 null 防御；Python 消费者（agent_pair_audit/rpc_docs J-2）get 容忍零影响 |
 | C-46 | 新 run 摘要变化已声明 | 对比 `.agent-run.json` | 变化被文档承认为新事实，不称链重建 | ☑ | IMPLEMENTATION §5.1/§12 + Step 9 §6 |
 | C-47 | 判官失败路仍写 permission | 断网/坏回复 | PERM-1/3 可判，无异常抛出 | ☑ | local 失败路实测：permission 仍写、PERM-2 unknown |
 | C-48 | 无产物二次读 | 代码审阅 | 字符数复用一次读取，不重复 `ReadAllText` | ☑ | 代码审阅：产物只读一次 |
@@ -150,7 +154,7 @@ upstream: null
 
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=763 fail=0（Round6 后复跑；#3 +1、R2 +7、R3 +6、R4 +9、R5 +5、R6 +4） |
+| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=765 fail=0（Round7 后复跑；#3 +1、R2 +7、R3 +6、R4 +9、R5 +5、R6 +4、R7 +2） |
 | C-50 | lib 清单/函数数守恒 | `py tests/test_agent_cli_libs.py` | 三处清单一致、无重名 | ☑ | tests/test_agent_cli_libs.py ALL PASS |
 | C-51 | 语法/BOM | `py ops/rpc_check.py --only syntax,ps1-bom` | 0 失败 | ☑ | syntax/ps1-bom PASS |
 | C-52 | 快速门禁 | `py ops/rpc_check.py --quick` | 红灯 0（黄灯如实登记） | ☑ | quick PASS 44/2/0 |

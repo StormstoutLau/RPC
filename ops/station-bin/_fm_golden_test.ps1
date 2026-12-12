@@ -3682,6 +3682,14 @@ Assert-True "perm⑨(Round6#4): 幂等守卫先于入链守卫（函数内判序
     ($rvSrc.IndexOf('REVIEW_IDEMPOTENT') -ge 0) -and
     ($rvSrc.IndexOf('REVIEW_IDEMPOTENT') -lt $rvSrc.IndexOf('REJECT REVIEW_AFTER_CHAIN')))
 
+# ★ RULE-5 Round7（2026-12-12）：legacy 兼容 —— DESIGN §3.8「缺字段 ⇒ 不判（unknown/n/a），不报红」
+#   #R21：Test-Perm2Capability 对 $null Capability 索引 null 数组 ⇒ 在 agent-cli 的
+#   $ErrorActionPreference='Stop' 宿主下抛 RuntimeException（击穿判据面）。⇒ null 防御 ⇒ unknown。
+$r7StopNull = & { $ErrorActionPreference = 'Stop'; try { Test-Perm2Capability $null } catch { 'THROWS' } }
+Assert-True "perm⑨(Round7#1): PERM-2 null capability ⇒ unknown（Stop 宿主不抛异常）" ($r7StopNull -eq 'unknown')
+$r7StopEmpty = & { $ErrorActionPreference = 'Stop'; try { Test-Perm2Capability @{} } catch { 'THROWS' } }
+Assert-True "perm⑨(Round7#2): PERM-2 空 capability 表 ⇒ unknown" ($r7StopEmpty -eq 'unknown')
+
 if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-4 ok+exact pass" ((Test-Perm4Loaded @{ status='ok' } 'exact') -eq 'pass')
     Assert-True "perm⑨: PERM-4 ok+suffix pass" ((Test-Perm4Loaded @{ status='ok' } 'suffix') -eq 'pass')
