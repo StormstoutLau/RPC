@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.7
+version: 1.8
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -279,6 +279,8 @@ upstream: null
 **v1.6（Step 8 一致性审查）**：补齐 PERM-3 规则 ⑥（盲判断言行）、`manifest_state`/`checked_at` 进 C2/C5、`profile_sha256` 改配置文本口径、快照路由与 N5/U-10 对齐、术语「盲写=输入面受控」；**仅文档对齐，无判据语义变化**。
 
 **v1.7（RULE-5 异构第二会话复审，2026-12-12）**：PERM-3 规则 ③ 补 product 路定义式的**反向机判**（`role=product ∧ original_chars>40000 ∧ truncated=false ⇒ fail`）——复审抓出原判据只单向（`truncated=true ⇒ …`），超长 product 以 `full` 投影可绕过 trim 策略；夹具补反例（红→绿）。同批：盲判断言块文本序列化禁用 `ConvertTo-Json`（复用 `ConvertTo-JsonEscapedString` 手工 JSON 数组，与 manifest 同纪律）；`Get-ReviewLoadedSnapshot` 站空/站不可解析 ⇒ `unknown` 快照（不再借道 `$null` 落 `n/a`）；`_models_snapshot.sh` 补 llama-server `/slots` 回退且 `source` 如实记录（§3.5 v1.2 冻结口径落地）。
+
+**v1.8（RULE-5 第三轮复审 · DeepSeek 基座，2026-12-12）**：规则 ⑥ 加**落盘增量注**——盲判段在真构造输入面时另记 `input_scope`（显式覆盖面：`assertions` + `card(task,body)`）与 `prompt_sha256`（scrub 后实际发出全文哈希）。**判据语义零变化**（仍「恰好 1 条 `role=assertions`」）；加此两键的理由：`Build-BlindPrompt` 实喂 TASK + CARD_BODY + ASSERTIONS，只声明 assertions 会让复算者误判输入面边界，且无全文哈希时「判官实际看到什么」只能靠推。同批：盲判落盘以 `$blindManifest` 为守卫（SKIPPED 不落空 manifest，不再依赖 `ConvertTo-Json` 吞 `null` 的隐式行为）。
 
 ## 10. 参考文献
 

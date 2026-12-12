@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.5
+version: 1.6
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -312,7 +312,13 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | 硬拒（Verdict 信封） | **不写** `review.json`（含 permission） | 3 |
 | 跨租户评审 | 仍写内核区；产物只读；`permission` 同形 | 不变 |
 | `--overwrite` | `permission` 整段覆盖（非追加） | 不变 |
-| 盲判未跑 | 无 `blind.input_manifest`；PERM-3 规则 6 跳过 | 不变 |
+| 盲判未跑 | 无 `blind.input_manifest`/`input_scope`/`prompt_sha256`（Round3 起显式守卫，不依赖 JSON 吞 null）；PERM-3 规则 6 跳过 | 不变 |
+
+> **Round3 增量（v1.6）**：盲判段在 `status ∈ {DONE, UNPARSEABLE, REJECT}`（真构造了输入面）时落三键——
+> `input_manifest`（1 条 assertions，判据不变）· `input_scope`（`['assertions','card(task,body)']`，
+> 显式声明覆盖面：`Build-BlindPrompt` 实喂 TASK + CARD_BODY + ASSERTIONS，此前只声明 assertions
+> ⇒ 复算者误以为 task/body 不在输入面）· `prompt_sha256`（`sha256($brp['prompt'])` = **scrub 后**
+> 实际发出文本 ⇒ 判官输入**全文可复算**）。三者皆 additive，不改 PERM-3 判据与冻结的「1 条」口径。
 
 ## 9. 性能约束
 
@@ -459,6 +465,22 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R0 | — | 第一轮 4 项阻塞修复全部复核到位（#1 C-71 回填 ✓ / #3 product 反向机判 ✓ / #4 unknown 快照 ✓ / #5 /slots 回退 ✓）；68 ☑ 独立复真 |
 | #R1 | **P1** | **Round1 #2 是错误修复**：盲判 `assertionText` 用 `[string]$_` 强转 PSCustomObject（`Get-AssertionBlock` 元素为 `ConvertFrom-Json` 对象）⇒ PS 内部形态、哈希与断言内容脱钩、不可复算；夹具未红因盲判断言全用手造字符串（接线层无内容形态钉）。回写：新纯函数 `ConvertTo-AssertionBlockText`（冻结 id/conclusion/op/sources 四键固定顺序手工 JSON，不含 chain = 判官输入面同源）；TDD 红 732/1 → 绿 **739/0**（+7 断言）；§4.2 冻结式订正 |
 | #R2 | P3 | 夹具提取清单与 `$permFns` 名单 12→13（新函数在册）；纯函数总数 12→13（C-09 同步） |
+
+### 13.8 RULE-5 第三轮复审（DeepSeek 基座 · 本会话）回写（2026-12-12，v1.6）
+
+复审者：**DeepSeek-V4.1-Flash**（第三模型家族，非 Qwen / 非前两轮基座；用户裁定本会话执行、不调 C 站模型）。报告 [rule5-round3](../_review/2026-12-12_rule5_round3.md)。
+
+**本轮最有价值的取证 = 跨语言复算实测**：按 DESIGN/IMPL 冻结口径用 Python **从零重实现** canonical JSON + input_hash（不 import 仓库代码），与 PS 侧 `Get-InputHash` 读数**逐行比对 7 行全等**（含中文原样、`\"`/`\\`、`\u0009` 小写控制符、int64 边界 9223372036854775807、8 键升序、`truncated` 小写布尔、LF 连接）。⇒「第三方可复算」由文档断言变为实测结论。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R5 | **P2** | **盲判输入面声明不完整**：`Build-BlindPrompt` 实喂 TASK + CARD_BODY + ASSERTIONS，而 `blind.input_manifest` 只声明 1 条 assertions ⇒ 复算者从 `review.json` **无从得知** task/body 也在判官输入面。修复：补 `input_scope`（显式覆盖面）+ `prompt_sha256`（scrub 后实际发出全文哈希 ⇒ 输入面完整可复算）；判据与「1 条」冻结口径不变 |
+| #R6 | P3 | SKIPPED（未跑盲判）分支也执行落盘语句，实测 `@($null).Count=1` 而 `ConvertTo-Json` 吞 null ⇒ **靠隐式行为兜底**。修复：落盘加 `-and $blindManifest` 守卫（显式），不再依赖序列化副作用 |
+| #R7 | P3 | 主判 prompt 无全文哈希（模板 + runId 未入 manifest）：**不改**——`input_manifest` 语义是**工件清单**（DESIGN 冻结），模板非工件；如未来需要"全文可复算"再对称补 |
+| #R8 | P3 | `original_chars` 取 PS `.Length`（UTF-16 码元），非 BMP 外字符（emoji）与 Python `len()`（码点）差 1。**不改**：DESIGN 未规定"字符"口径，卡/产物实际以 BMP 为主；记为口径澄清项 |
+| #R9 | — | 补证 Round1「无法核验」项：硬拒 `return 3`（L7010/L7160）**在写盘（L7031/L7178）之前** ⇒ 拒收不落盘 ✓；正常路 `productAfter`（L7165）在盲判（L7052-7104）**之后** ⇒ PERM-1 覆盖盲判写产物 ✓（M2 修复到位） |
+
+夹具：+6 条源文本形态钉（Invoke-Review 定位 / 守卫条件 / input_scope / prompt_sha256 / 取自 `$brp['prompt']` / 旧写法清零）⇒ **745/0**（红 740/5 先验）。
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

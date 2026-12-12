@@ -3594,6 +3594,28 @@ if (Get-Command Test-Perm3Input -ErrorAction SilentlyContinue) {
     } else { Assert-True "perm⑨: ConvertTo-AssertionBlockText 存在（Round2）" $false }
 } else { Assert-True "perm⑨: PERM-3 行为用例（函数缺失）" $false }
 
+# ★★ RULE-5 Round3 复审（2026-12-12）：盲判段**输入面声明完整性**（接线层源文本钉）
+#   Round1/Round2 只钉了 assertionText 的内容形态，没钉「落盘时声明了什么覆盖面」。实测缺口：
+#   Build-BlindPrompt 喂给判官的是 TASK + CARD_BODY + ASSERTIONS，而 blind.input_manifest 只声明
+#   assertions 一条 ⇒ 复算者从 review.json **无法得知** task/body 也在判官输入面；且 SKIPPED
+#   （没跑）分支也执行落盘语句，靠「ConvertTo-Json 吞 null」兜底（隐式依赖）。
+#   ⇒ 修复口径：仅"真构造了输入面"（$blindManifest 非空）才落 input_manifest，并补
+#   input_scope（覆盖面声明）+ prompt_sha256（判官实际收到的 scrub 后全文哈希 ⇒ 完整可复算）。
+$rvFn = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-Review' }, $true))
+Assert-True "perm⑨(Round3): Invoke-Review 恰一处（下面锚在这段源文本上）" ($rvFn.Count -eq 1)
+$rvSrc = if ($rvFn.Count -eq 1) { $rvFn[0].Extent.Text } else { '' }
+Assert-True "perm⑨(Round3#1): 盲判落盘以 `$blindManifest 为守卫（SKIPPED 不落空 manifest）" (
+    $rvSrc.Contains('if ($blindSection -and $blindManifest)'))
+Assert-True "perm⑨(Round3#2): 盲判段声明 input_scope（覆盖面：assertions + card(task,body)）" (
+    $rvSrc.Contains("`$blindSection['input_scope']"))
+Assert-True "perm⑨(Round3#3): 盲判段记 prompt_sha256（判官输入全文可复算）" (
+    $rvSrc.Contains("`$blindSection['prompt_sha256']"))
+Assert-True "perm⑨(Round3#4): prompt_sha256 取 scrub **后**文本（`$brp['prompt']`，非 `$blindPrompt` 原串）" (
+    $rvSrc.Contains("(Get-Sha256Text ([string]`$brp['prompt']))"))
+Assert-True "perm⑨(Round3#5): 不再有裸 `if (`$blindSection) { `$blindSection['input_manifest']` 形态（旧写法）" (
+    -not $rvSrc.Contains("if (`$blindSection) { `$blindSection['input_manifest'] = @(`$blindEntry) }"))
+
 if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-4 ok+exact pass" ((Test-Perm4Loaded @{ status='ok' } 'exact') -eq 'pass')
     Assert-True "perm⑨: PERM-4 ok+suffix pass" ((Test-Perm4Loaded @{ status='ok' } 'suffix') -eq 'pass')

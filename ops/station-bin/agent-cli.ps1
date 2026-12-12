@@ -7100,7 +7100,18 @@ function Invoke-Review {
                                 "（states: " + ((@($cmp | ForEach-Object { $_.state }) | Sort-Object -Unique) -join ',') + "）")
                 }
             }
-            if ($blindSection) { $blindSection['input_manifest'] = @($blindEntry) }
+            # ★★ RULE-5 Round3 复审（2026-12-12）：输入面声明完整性 ——
+            #   ① 只有"真构造了判官输入面"（$blindManifest 非空）才落 manifest：SKIPPED（没跑）
+            #      分支此前也执行本语句，靠 `ConvertTo-Json` 吞 null 兜底（隐式依赖，实测 COUNT=1 但落盘无键）。
+            #   ② Build-BlindPrompt 实际喂的是 TASK + CARD_BODY + ASSERTIONS ⇒ 只声明 assertions
+            #      会让复算者以为 task/body 不在输入面 ⇒ 补 input_scope 显式声明覆盖面。
+            #   ③ 补 prompt_sha256 = 判官**实际收到**的 scrub 后全文哈希（$brp['prompt']；非 $blindPrompt 原串）
+            #      ⇒ "判官到底看到了什么"从"靠推"变成"可复算"。
+            if ($blindSection -and $blindManifest) {
+                $blindSection['input_manifest'] = @($blindEntry)
+                $blindSection['input_scope'] = @('assertions', 'card(task,body)')
+                $blindSection['prompt_sha256'] = 'sha256:' + (Get-Sha256Text ([string]$brp['prompt']))
+            }
         }
     }
 

@@ -2170,6 +2170,24 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   **v1.2**；报告 [rule5-round2](specwf/_review/2026-12-12_rule5_round2.md)。附件批
   （9ab1f758）治理有效性验证通过（SKIP_PARTS/冻结指纹/引用可达）。
 
+- **2026-12-12 — O-190 RULE-5 第三轮复审（DeepSeek-V4.1-Flash 基座 · 本会话）**：第三模型家族
+  （实施者 GLM / R1 Qwen3.8 / R2 GLM / R3 DeepSeek）。**核心取证 = 跨语言复算实测**：按冻结口径
+  用 Python **从零重实现**（不 import 仓库代码）canonical JSON + input_hash + 断言块文本，与 PS 侧
+  `Get-InputHash` 读数 **7 行全等**（中文原样 / `\"`/`\\` / tab→`\u0009` 小写 / int64 上界
+  9223372036854775807 / 8 键升序 / 小写布尔 / LF 连接）⇒「可复算」由文档断言变实测事实。
+  补证 Round1「无法核验」两项：硬拒 `return 3`（L7010/L7160）在写盘（L7031/L7178）**前**；
+  正常路 `$productAfter`（L7165）在盲判（L7052-7104）**后** ⇒ PERM-1 覆盖盲判写产物。
+  新发现：**#R5（P2）盲判输入面声明不完整**——`Build-BlindPrompt` 实喂 TASK+CARD_BODY+ASSERTIONS
+  而 manifest 只声明 assertions ⇒ 复算者无从得知边界、判官实际输入只能靠推；修复 = 补
+  `input_scope`（覆盖面）+ `prompt_sha256`（**scrub 后**实际发出全文哈希），判据与「1 条」冻结
+  口径零变化；TDD **红 740/5 → 绿 745/0**（+6 源文本形态钉）。#R6（P3）SKIPPED 落盘加
+  `-and $blindManifest` 显式守卫（实测 `@($null).Count=1` 但 `ConvertTo-Json` 吞 null ⇒ 原靠隐式
+  行为兜底）。#R7（主判无全文哈希，工件清单语义 ⇒ 不改）/#R8（`original_chars` 为 UTF-16 码元，
+  emoji 与 Python `len()` 差 1 ⇒ 口径澄清登记不改）。计数独立重验：71=68☑/3—/0✗/0☐、函数 19=6+13、
+  PERM-3 反例 9、quick 44/2/0。文档 DESIGN **v1.8** / IMPLEMENTATION **v1.6**（§7 增量 + §13.8）/
+  CHECKLIST **v1.3** / ARCHITECTURE **v1.3**；报告 [rule5-round3](specwf/_review/2026-12-12_rule5_round3.md)。
+  收敛趋势：P1/P2 4→1→1，判据本体自 R1 修复后再未被推翻。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

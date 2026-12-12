@@ -4,8 +4,8 @@
 
 id: d6-agent-standard-ARCHITECTURE
 type: architecture
-version: 1.2
-status: verified（与 DESIGN v1.4 / IMPLEMENTATION v1.2 实况对齐，2026-09-04；v1.1 补复杂度路由 M3/契约字段 + wrapper 稳定性 preflight/exit12，2026-09-07；v1.2 §3.1 `loaded_snapshot` 补 `station/endpoint` 键与实现 7 键对齐 —— RULE-5 复审 #8，2026-12-12）
+version: 1.3
+status: verified（与 DESIGN v1.4 / IMPLEMENTATION v1.2 实况对齐，2026-09-04；v1.1 补复杂度路由 M3/契约字段 + wrapper 稳定性 preflight/exit12，2026-09-07；v1.2 §3.1 `loaded_snapshot` 补 `station/endpoint` 键与实现 7 键对齐 —— RULE-5 复审 #8，2026-12-12；v1.3 §3.1 盲判段补 `input_scope`/`prompt_sha256` —— RULE-5 Round3 #R5，2026-12-12）
 date: 2026-09-04
 depends: \[d6-agent-standard-DESIGN v1.4 (approved), d6-agent-standard-IMPLEMENTATION v1.2, d6-agent-standard-CHECKLIST v1.0 (验收通过)]
 upstream: \[d6-agent-standard-DESIGN, ADR-0002]
@@ -157,10 +157,10 @@ upstream: \[d6-agent-standard-DESIGN, ADR-0002]
 |---|---|---|---|
 | `run.json` | `loaded_snapshot` | 派发前站上引擎快照（7 键：`station/endpoint/status/models/slots/source/captured_at`） | legacy 忽略 |
 | `review.json.metadata` | `input_manifest` / `input_hash` / `manifest_state` | 判官可见工件清单与可复算哈希 | 不判（legacy） |
-| `review.json.metadata` | `capability {transport,tools,trimmed,profile_sha256}` | 判官能力档（PERM-2） | 不判（legacy） |
+| `review.json.metadata` | `capability {transport,tools,trimmed,profile_sha256}` | 判官能力档（PERM-2） | legacy 忽略 |
 | `review.json.metadata` | `judge_loaded_snapshot` | review 侧引擎快照（仅 http-local 站上直发） | 不写（n/a） |
 | `review.json.permission` | `product {before,after,mutated}` · `guard {PERM-1..4}` · `checked_at` | 权限判据事实（灰度报数，不阻断） | 不写（legacy） |
-| `review.json.blind` | `input_manifest` | 盲判断言输入行（仅 `review-blind=true`） | 未盲判不写 |
+| `review.json.blind` | `input_manifest` / `input_scope` / `prompt_sha256` | 盲判输入面：1 条 `role=assertions` 清单 · 覆盖面声明（`assertions` + `card(task,body)`）· scrub 后实际发出全文哈希（DESIGN v1.8） | 盲判未跑 ⇒ 三键均无 |
 
 > 详细形状与判据见 [specwf/d7-p3-1-permissions/DESIGN.md](specwf/d7-p3-1-permissions/DESIGN.md) §3-§5。
 
