@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.8
+version: 1.9
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -505,6 +505,17 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R14 | **P2** | **产物消失会击穿灰度语义**：两条写盘路均裸调 `Get-FileHash`；判官删除产物 ⇒ 抛 `RuntimeException` ⇒ review 不落盘、进程异常退出，PERM-1 的 `unknown` 形态不可达（违背 DESIGN §3.8「只报数、不阻断/不改退出码」）。修复：`Get-OptionalFileSha256`（捕获采集异常返回空串）⇒ after 缺 ⇒ PERM-1 unknown；两条路共用。TDD 红 754/4 → 绿 **759/0** |
 | #R15 | **P2** | 盲判 `REJECT`（提示词从未发送）仍写 `prompt_sha256` ⇒ 把拟发送文本冒充实际收到文本。修复：仅 `action=send` 写该字段；REJECT 保留 manifest/scope，不写 hash |
 | #R16 | — | 正面核验：PERM guard 只打印/落盘，不参与任何 `return`；失败路仅 `callCode>=5` 返回 5/6/7，正常路仍 0；VD 硬拒仍在写盘前返回 3。**无新增退出码** |
+
+### 13.11 RULE-5 第六轮复审（幂等与 --overwrite）回写（2026-12-12，v1.9）
+
+复审范围：幂等守卫（`review.json` 存在 ∧ 无 `--overwrite` ⇒ 原样输出 + 0）、`--overwrite` 覆盖语义（permission/盲判/d7_verdict 是否累积）、与跨租户/入链守卫的组合。报告 [rule5-round6](../_review/2026-12-12_rule5_round6.md)。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R17 | P3（加固） | **C-41 无夹具回归钉**（证据只有 Step 9 一次真跑）⇒ 补 4 条源文本断言：`Get-Content $reviewPath` 全函数恰一处（仅幂等分支 ⇒ 写盘路物理上不可能读旧文件拼接）；两条写盘路 `$review` 均全新 `[ordered]` 构造（覆盖 = 整段替换）；`Set-Content` 恰两处（幂等分支零写盘）；幂等守卫先于入链守卫。夹具 759→**763** |
+| #R18 | P3（登记不改） | **损坏件也会被幂等返回**：写盘中断（进程被杀）残留的截断 `review.json` 满足"存在" ⇒ 幂等守卫原样输出损坏 JSON 并 return 0。修复需把幂等条件从"存在"改为"存在且完整可解析"——**改变 O-16 幂等语义**，另立登记，不在复审批内改 |
+| #R19 | P3（登记不改） | **`--overwrite` 失败路覆盖旧成功评审**：第二次跑判官 NETFAIL ⇒ advisory,error 覆盖旧 verdict。用户显式要求覆盖 ⇒ 语义自然结果；如实登记 |
+| #R20 | — | 正面核验：Round2 确定性序列化 ⇒ **幂等重跑后盲判证据同值**（同产物 ⇒ 同 assertionText/blindHash，#R6 钉复算稳定）；`checked_at`/`seed`/`prompt_hash` 每次重算 = 新评审事实；跨租户幂等检查内核区路径一致 |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

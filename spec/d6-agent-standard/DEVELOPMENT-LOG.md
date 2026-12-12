@@ -2218,6 +2218,20 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   文档 DESIGN **v1.10** / IMPLEMENTATION **v1.8**（§13.10）/ CHECKLIST **v1.5** /
   ARCHITECTURE **v1.5**；报告 [rule5-round5](specwf/_review/2026-12-12_rule5_round5.md)。
 
+- **2026-12-12 — O-190 RULE-5 第六轮复审（幂等与 --overwrite）**：走查幂等守卫（存在∧无
+  overwrite ⇒ 原样输出 + return 0、零写盘零判官调用）、覆盖语义（$review 全新 [ordered] 构造
+  ⇒ Set-Content 整文件替换 ⇒ permission/盲判/d7_verdict 不累积）、跨租户（reviewPath 统一
+  内核区）/ 入链守卫（幂等先于入链拦 = 刻意设计）组合 ⇒ **主语义正确**。
+  **#R17（P3 加固）**：C-41「permission 覆盖不累积」此前只有 Step 9 一次真跑证据、无夹具回归钉
+  ⇒ 补 4 条源文本断言（Get-Content $reviewPath 全函数恰一处 ⇒ 写盘路物理上不可能读旧文件拼接 /
+  $review 全新构造恰两处 / Set-Content 恰两处 ⇒ 幂等分支零写盘 / 幂等守卫先于入链守卫）。
+  #R18（登记不改）：损坏 review.json（写盘中断残留截断件）也会被幂等原样返回——修复需把幂等
+  条件改「存在且完整可解析」= 改 O-16 语义，另立。#R19（登记不改）：--overwrite 失败路覆盖旧
+  成功评审（显式覆盖自然结果）。正面：Round2 确定性序列化 ⇒ 重跑后盲判 assertionText/blindHash
+  同值（#R6 钉）。夹具 **759→763/0**（回归加固直接绿，非红→绿）。CHECKLIST 重数 71 = 68 勾 /
+  3 破折 / 0 空 / 0 叉。文档 IMPLEMENTATION **v1.9**（§13.11）/ CHECKLIST **v1.6**
+  （DESIGN/ARCHITECTURE 语义零变化不动）；报告 [rule5-round6](specwf/_review/2026-12-12_rule5_round6.md)。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

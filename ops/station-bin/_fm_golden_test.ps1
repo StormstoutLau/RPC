@@ -3669,6 +3669,19 @@ Assert-True "perm⑨(Round5#5): PERM 结果不参与退出码（失败路仍只�
     $rvSrc.Contains('$permSection.guard') -and
     ([regex]::Matches($rvSrc, [regex]::Escape("if (`$permSection.guard")).Count -eq 0))
 
+# ★ RULE-5 Round6（2026-12-12）：幂等与 --overwrite —— C-41「permission 整段覆盖不累积」的回归钉。
+#   此前 C-41 证据只有 Step 9 的一次真跑；若未来有人在写盘路先 Get-Content 旧文件再拼键，
+#   覆盖会变成累积而无人发现 ⇒ 把「覆盖 = 全新构造」钉进夹具。
+Assert-True "perm⑨(Round6#1): Get-Content `$reviewPath 全函数恰一处（仅幂等分支；写盘路不读旧文件拼接）" (
+    ([regex]::Matches($rvSrc, [regex]::Escape('Get-Content $reviewPath')).Count -eq 1))
+Assert-True "perm⑨(Round6#2): 两条写盘路的 review 均全新 [ordered] 构造（覆盖 = 整段替换，不累积）" (
+    ([regex]::Matches($rvSrc, [regex]::Escape('$review = [ordered]@{')).Count -eq 2))
+Assert-True "perm⑨(Round6#3): Set-Content `$reviewPath 恰两处（幂等分支零写盘；覆盖面 = 全文件）" (
+    ([regex]::Matches($rvSrc, [regex]::Escape('Set-Content $reviewPath')).Count -eq 2))
+Assert-True "perm⑨(Round6#4): 幂等守卫先于入链守卫（函数内判序：无事发生的早退不撞链）" (
+    ($rvSrc.IndexOf('REVIEW_IDEMPOTENT') -ge 0) -and
+    ($rvSrc.IndexOf('REVIEW_IDEMPOTENT') -lt $rvSrc.IndexOf('REJECT REVIEW_AFTER_CHAIN')))
+
 if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-4 ok+exact pass" ((Test-Perm4Loaded @{ status='ok' } 'exact') -eq 'pass')
     Assert-True "perm⑨: PERM-4 ok+suffix pass" ((Test-Perm4Loaded @{ status='ok' } 'suffix') -eq 'pass')
