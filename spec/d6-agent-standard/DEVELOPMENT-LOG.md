@@ -2266,6 +2266,25 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   **v1.8**（C-31/C-54 补强）（DESIGN/ARCHITECTURE 不动）；
   报告 [rule5-round8](specwf/_review/2026-12-12_rule5_round8.md)。
 
+- **2026-12-12 — O-190 RULE-5 第九轮（llama 形态实测）中断 + 双事件（O-195）**：执行 R8 #R29
+  待办——C 站起 llama-server（18090，`-ngl 0`）radv 分配 1.1GB buffer 失败（qwen4-test 占 30GB
+  GTT；`GGML_VK_DISABLE=1` 对该二进制无效）；**改 A 站重试（操作失误点）**——A 站 halogen-qwen3.8
+  在跑仍用 Vulkan 默认分层 ⇒ radv 分配失败重试 + 与 halogen HIP 同抢 ⇒ A 站 SSH 断连 →
+  ping 100% 丢包 → No route to host（C 站交叉探测确认主机失联，>4min 未恢复）。用户裁定
+  「放弃实测，本轮收尾」。已得证据：两站 llama.cpp 二进制/GGUF（DeepSeek-V4-Flash MXFP4 单文件）
+  在位、llama-server 可启动至 503 加载态。登记 **O-195**：
+  ① **A 站失联待人工恢复**（根因 = Vulkan 构建在 GTT 被占站上无条件初始化 GPU 与 halogen 同抢；
+  自省：C 站失败在前仍换站重试；恢复清单五步见台账行）。
+  ② **DEV-LOG 未提交段丢失（146 行，不可恢复）**——R9 的 `git checkout --` 覆盖工作树台账中
+  2026-11-17 两次会话的未提交条目（stations 判据分站化 / engine-manifest 断言等叙事）；
+  历次部分暂存备份副本已按轮删除 ⇒ 无恢复源；git 历史无 11-17 前后提交、代码无 engine-manifest
+  命中 ⇒ 功能产物可能本身未入库（待原会话方确认）；**流程修正**：部分暂存备份副本在提交确认前
+  不得删除；本轮工作树台账基线拉齐到 HEAD。
+  **代码零变更**（golden 765/0、CHECKLIST 71 = 68 勾 / 3 破折 / 0 空 / 0 叉 不变）；
+  #R29 保持登记（llama 形态实测未完成，A 站恢复后按 O-195 清单补测）。
+  文档 IMPLEMENTATION **v1.12**（§13.14）/ CHECKLIST **v1.9**（头注 + C-31 事故边界）；
+  报告 [rule5-round9](specwf/_review/2026-12-12_rule5_round9.md)。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

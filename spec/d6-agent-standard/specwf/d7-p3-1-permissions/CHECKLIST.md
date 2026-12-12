@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-CHECKLIST
 type: design
-version: 1.8
+version: 1.9
 status: accepted
 date: 2026-12-12
 depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
@@ -39,10 +39,13 @@ upstream: null
 >   `/v1/models+active-generations`）；C 站 8080 无引擎 ⇒ status=unknown（fail-closed 不猜 ✓）；
 >   PERM-4 跨站匹配一致（A/B suffix ⇒ pass、C unknown）；脚本空 `station` 被 PS 侧覆盖 ⇒ 落盘
 >   值正确。C-31/C-54 证据同步。
+> **v1.9（RULE-5 第九轮 · llama 形态实测中断，2026-12-12）**: A 站实测中起临时 llama-server
+>   与 halogen 同抢 GTT ⇒ **A 站失联（事故，登记 O-195）**，用户裁定放弃实测收尾；代码零变更
+>   （765/0 不变）；#R29 保持登记，恢复后按 O-195 清单补测；C-31 证据补事故边界。
 > **Spec 步骤**: Step 7-8、10
-> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.11 `verified`
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.12 `verified`
 > **基于设计**: [DESIGN.md](./DESIGN.md) v1.10 `verified`
-> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)；[RULE-5 第七轮](../_review/2026-12-12_rule5_round7.md)；[RULE-5 第八轮](../_review/2026-12-12_rule5_round8.md)
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)；[RULE-5 第七轮](../_review/2026-12-12_rule5_round7.md)；[RULE-5 第八轮](../_review/2026-12-12_rule5_round8.md)；[RULE-5 第九轮](../_review/2026-12-12_rule5_round9.md)
 > **代码基线**: `afafdde4`（Step 7 落盘时；实施提交另记）
 > **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
 
@@ -130,7 +133,7 @@ upstream: null
 | C-28 | PERM-3 card 正例绿 | 1500/1100 真卡 | 判 pass（N1 回归钉） | ☑ | golden 1500/1100 card 正例 |
 | C-29 | PERM-4 反例红 | `ok+none`、无快照 | 分别 fail / n/a | ☑ | golden PERM-4 5 条；Round4 #R10 另补 `Resolve-LoadedMatch` 8 条行为断言（`loaded=false`/缺字段/混合列表 ⇒ none） |
 | C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☑ | golden capability 3 条 |
-| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true）；**Round8 三站真跑**：A/B 站（同加载 halogen-qwen3.8-flash-next）输出形状/source 完全一致，C 站 8080 无引擎 ⇒ unknown（fail-closed 不猜 ✓） |
+| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true）；**Round8 三站真跑**：A/B 站（同加载 halogen-qwen3.8-flash-next）输出形状/source 完全一致，C 站 8080 无引擎 ⇒ unknown（fail-closed 不猜 ✓）；**llama-server 形态实测未完成**（Round9 A 站事故 O-195，#R29 保持登记） |
 | C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☑ | Step 9 §2 RED 读数 677/22 |
 | C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 765/0 |
 

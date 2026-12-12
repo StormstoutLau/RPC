@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.11
+version: 1.12
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -540,6 +540,10 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R28 | — | **8080 契约端口复核**：`Get-ReviewLoadedSnapshot` 硬编码 `-Port 8080` 与 `inventory/ports.yaml`（8080 = 本地推理引擎 API 面，scope [A,B,C]，三站一致）真值一致 ✓；C 站 8742/8743 是**测试容器临时端口**（非契约），U-11 登记不变 |
 | #R29 | P3（登记） | **llama-server 形态跨站未实测**：当前 A/B/C 的 8080 后端均为 halogen 形态（studio 端点族）；`/slots` 回退路径（R1 #5）只有静态审查 + C 站无引擎时的部分验证，**无 llama-server 在位的三站真跑**。触发条件：任一站以 llama-single/llama-server 形态加载时补测（同 O-146 形态族登记口径） |
 | #R30 | P3（登记） | **egress 判官跨站 opencode 版本差异未实测**：`Invoke-Judge egress` 推远端脚本跑站上 opencode——三站 opencode 版本/配置差异属 U-12 同族边界，本轮无 opencode 在位的站可实测。与 U-3 probe（键名/优先级）互补，登记待办 |
+
+### 13.14 RULE-5 第九轮复审（llama-server 形态实测 · 中断收尾）记录（2026-12-12，v1.12）
+
+执行 Round8 #R29 登记的 llama 形态实测——**未完成**：A 站实测中起临时 llama-server（Vulkan 构建默认 GPU 分层）与 halogen 同抢 GTT 触发**A 站失联**（登记 **O-195**，用户裁定放弃实测收尾）。已得证据：两站 llama.cpp 二进制/GGUF 在位、llama-server 可启动至 503 加载态、C 站 GTT 紧张时 radv 分配失败实测、`GGML_VK_DISABLE=1` 对该二进制无效。事故根因与操作失误自省、恢复清单见 O-195 与 [round9 报告](../_review/2026-12-12_rule5_round9.md)。**代码零变更**（golden 765/0、CHECKLIST 计数不变）；#R29 保持登记，恢复后按 O-195 清单补测。
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |
