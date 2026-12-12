@@ -3640,6 +3640,35 @@ Assert-True "perm⑨(Round3#4): prompt_sha256 取 scrub **后**文本（`$brp['p
 Assert-True "perm⑨(Round3#5): 不再有裸 `if (`$blindSection) { `$blindSection['input_manifest']` 形态（旧写法）" (
     -not $rvSrc.Contains("if (`$blindSection) { `$blindSection['input_manifest'] = @(`$blindEntry) }"))
 
+# ★ RULE-5 Round5（2026-12-12）：退出码 / 灰度阻断语义
+#   #R14：判官删除产物 ⇒ 写盘前 Get-FileHash 抛异常 ⇒ PERM-1 的 unknown 形态不可达，
+#         review 不落盘且进程异常退出（违背「灰度只报数、不改退出码」）。
+#   #R15：盲判 REJECT（提示词从未发送）仍写 prompt_sha256 ⇒ 把「拟发送文本」冒充「实际收到文本」。
+$r5HashFn = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-OptionalFileSha256' }, $true))
+if ($r5HashFn.Count -eq 1) { Invoke-Expression $r5HashFn[0].Extent.Text }
+if (Get-Command Get-OptionalFileSha256 -ErrorAction SilentlyContinue) {
+    $r5Tmp = Join-Path $env:TEMP ('r5-hash-' + [guid]::NewGuid().ToString('N') + '.txt')
+    try {
+        [IO.File]::WriteAllText($r5Tmp, 'abc', [Text.UTF8Encoding]::new($false))
+        $r5Hash = Get-OptionalFileSha256 -Path $r5Tmp
+        Assert-True "perm⑨(Round5#1): 可选哈希存在文件 ⇒ sha256 原字节口径" ($r5Hash -eq ('sha256:' + (Get-FileHash -LiteralPath $r5Tmp -Algorithm SHA256).Hash.ToLower()))
+        Remove-Item -LiteralPath $r5Tmp -Force | Out-Null
+        Assert-True "perm⑨(Round5#2): 产物消失 ⇒ 空哈希（不抛异常，PERM-1 可落 unknown）" ((Get-OptionalFileSha256 -Path $r5Tmp) -eq '')
+    }
+    finally { Remove-Item -LiteralPath $r5Tmp -Force -ErrorAction SilentlyContinue | Out-Null }
+} else { Assert-True "perm⑨: Get-OptionalFileSha256 存在（Round5）" $false }
+Assert-True "perm⑨(Round5#3): 两条写盘路的 after 哈希均走可选封装（不再裸 Get-FileHash）" (
+    ([regex]::Matches($rvSrc, [regex]::Escape('$productAfter = Get-OptionalFileSha256 -Path $product')).Count -eq 2) -and
+    ($rvSrc.Contains('$productAfter = "sha256:" + (Get-FileHash -LiteralPath $product') -eq $false))
+Assert-True "perm⑨(Round5#4): 盲判 prompt_sha256 仅在 action=send 时写（REJECT 不冒充已发送）" (
+    $rvSrc.Contains("if (`$brp['action'] -eq 'send') { `$blindSection['prompt_sha256']"))
+Assert-True "perm⑨(Round5#5): PERM 结果不参与退出码（失败路仍只按 callCode，正常路仍 return 0）" (
+    $rvSrc.Contains('if ($callCode -ge 5) { return $callCode }') -and
+    $rvSrc.Contains('return 0   # advisory: score=') -and
+    $rvSrc.Contains('$permSection.guard') -and
+    ([regex]::Matches($rvSrc, [regex]::Escape("if (`$permSection.guard")).Count -eq 0))
+
 if (Get-Command Test-Perm4Loaded -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: PERM-4 ok+exact pass" ((Test-Perm4Loaded @{ status='ok' } 'exact') -eq 'pass')
     Assert-True "perm⑨: PERM-4 ok+suffix pass" ((Test-Perm4Loaded @{ status='ok' } 'suffix') -eq 'pass')

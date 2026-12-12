@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.7
+version: 1.8
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -314,6 +314,8 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | 跨租户评审 | 仍写内核区；产物只读；`permission` 同形 | 不变 |
 | `--overwrite` | `permission` 整段覆盖（非追加） | 不变 |
 | 盲判未跑 | 无 `blind.input_manifest`/`input_scope`/`prompt_sha256`（Round3 起显式守卫，不依赖 JSON 吞 null）；PERM-3 规则 6 跳过 | 不变 |
+| 产物在判官调用后消失/不可读 | after 哈希采集返回空串；PERM-1 记 `unknown`，review 仍落盘 | 不变（Round5 #R14） |
+| 盲判提示词被拒 | `blind.status=REJECT`；保留输入面清单/scope，**不写** `prompt_sha256`（从未发送） | 不变（Round5 #R15） |
 
 > **Round3 增量（v1.6）**：盲判段在 `status ∈ {DONE, UNPARSEABLE, REJECT}`（真构造了输入面）时落三键——
 > `input_manifest`（1 条 assertions，判据不变）· `input_scope`（`['assertions','card(task,body)']`，
@@ -493,6 +495,16 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R11 | P3 | `Get-NormalizedModelId` 取**最后一段**（'/' 或 ':' 之后）⇒ ollama 形态 `'model:latest'` 归一为 `'latest'` ⇒ 与判官 id 不匹配 ⇒ **假红**（PERM-4 fail 而模型其实在位）。**不改**（现行 studio/halogen 形态不带 `:tag`，实测 `'halogen-qwen3.8-flash-next'` 命中 `suffix` ⇒ pass）；登记为已知边界 |
 | #R12 | P3 | `Get-JudgeTrimProfile` 的配置文本是**硬编码常量**（注释称"只读 permission 配置"与实现不符）⇒ `profile_sha256` 的语义是「**注入配置文本**的哈希」，**不是**「裁剪实际生效的证明」（键名有效性靠 U-3 探针背书）。**不改**（U-3 已验键名）；口径在 ARCHITECTURE §3.1 澄清 |
 | #R13 | — | **判据三态枚举真跑**（找恒真/恒红区间）：PERM-2 24 组 = pass 4 / fail 2 / unknown 18、PERM-4 12 组 = pass 2 / fail 1 / unknown 5 / n/a 4 ⇒ **无恒真、无恒红区间**，四态语义齐全 |
+
+### 13.10 RULE-5 第五轮复审（退出码与灰度阻断语义）回写（2026-12-12，v1.8）
+
+复审范围：PERM 四态是否参与退出码、失败路/正常路/硬拒路的返回与写盘顺序、灰度字段采集异常是否反向改变进程行为。报告 [rule5-round5](../_review/2026-12-12_rule5_round5.md)。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R14 | **P2** | **产物消失会击穿灰度语义**：两条写盘路均裸调 `Get-FileHash`；判官删除产物 ⇒ 抛 `RuntimeException` ⇒ review 不落盘、进程异常退出，PERM-1 的 `unknown` 形态不可达（违背 DESIGN §3.8「只报数、不阻断/不改退出码」）。修复：`Get-OptionalFileSha256`（捕获采集异常返回空串）⇒ after 缺 ⇒ PERM-1 unknown；两条路共用。TDD 红 754/4 → 绿 **759/0** |
+| #R15 | **P2** | 盲判 `REJECT`（提示词从未发送）仍写 `prompt_sha256` ⇒ 把拟发送文本冒充实际收到文本。修复：仅 `action=send` 写该字段；REJECT 保留 manifest/scope，不写 hash |
+| #R16 | — | 正面核验：PERM guard 只打印/落盘，不参与任何 `return`；失败路仅 `callCode>=5` 返回 5/6/7，正常路仍 0；VD 硬拒仍在写盘前返回 3。**无新增退出码** |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

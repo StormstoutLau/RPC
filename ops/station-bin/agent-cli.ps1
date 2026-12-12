@@ -1442,6 +1442,14 @@ function Get-Sha256Text([string]$text) {
     return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 
+function Get-OptionalFileSha256 {
+    # RULE-5 Round5：写盘前 after 哈希的灰度封装。产物被判官删除/变为不可读时返回空串，
+    # 让 PERM-1 落 unknown（BeforeSha 在、AfterSha 缺），不抛异常改变 review 退出码。
+    param([string]$Path)
+    try { return ('sha256:' + (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()) }
+    catch { return '' }
+}
+
 function Get-CardIdentity([string]$card) {
     # ADR-0007 前置(2026-09-18): **卡片身份** —— 卡是最大的注入物(决定 prompt / 验收 / golden / manifest 本身),
     #   而此前 run.json 与站上 .meta **都不记卡** ⇒ "那次跑的是**哪张卡的哪个版本**"不可判、复跑无法定版
@@ -7010,7 +7018,7 @@ function Invoke-Review {
         #   `after_chain_guard` 同款"跑过才加"（sink 非空即证跑过）。
         if ($d7g.Count -gt 0) { $review['d7_guard'] = $d7g }
         # D7-P3-1 / O-190：写盘前最后一次取产物哈希（含重试/盲判），再注入事实与判据
-        $productAfter = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()
+        $productAfter = Get-OptionalFileSha256 -Path $product
         $permSection = Get-PermissionSection -BeforeSha $productBefore -AfterSha $productAfter `
             -Capability $capability -Manifest $inputManifest -ManifestState $inputHash.state -InputHash $inputHash.hash `
             -BlindManifest $blindManifest -BlindHash $blindHash -AssertionText $assertionText `
@@ -7105,7 +7113,8 @@ function Invoke-Review {
             if ($blindSection -and $blindManifest) {
                 $blindSection['input_manifest'] = @($blindEntry)
                 $blindSection['input_scope'] = @('assertions', 'card(task,body)')
-                $blindSection['prompt_sha256'] = 'sha256:' + (Get-Sha256Text ([string]$brp['prompt']))
+                # REJECT 表示提示词从未发送 ⇒ 不写「实际收到文本」哈希（Round5 #R15）。
+                if ($brp['action'] -eq 'send') { $blindSection['prompt_sha256'] = 'sha256:' + (Get-Sha256Text ([string]$brp['prompt'])) }
             }
         }
     }
@@ -7157,7 +7166,7 @@ function Invoke-Review {
     # ★ 报数落点**在填充它的调用之后**（顺序承重，同 `O-139`；与失败路**同一处置**）
     if ($d7g.Count -gt 0) { $review['d7_guard'] = $d7g }
     # D7-P3-1 / O-190：写盘前最后一次取产物哈希（**含盲判**），再注入事实与判据（M2）
-    $productAfter = "sha256:" + (Get-FileHash -LiteralPath $product -Algorithm SHA256).Hash.ToLower()
+    $productAfter = Get-OptionalFileSha256 -Path $product
     $permSection = Get-PermissionSection -BeforeSha $productBefore -AfterSha $productAfter `
         -Capability $capability -Manifest $inputManifest -ManifestState $inputHash.state -InputHash $inputHash.hash `
         -BlindManifest $blindManifest -BlindHash $blindHash -AssertionText $assertionText `

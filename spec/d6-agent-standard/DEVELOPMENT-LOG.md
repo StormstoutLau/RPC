@@ -2208,6 +2208,16 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   ARCHITECTURE **v1.4**；报告 [rule5-round4](specwf/_review/2026-12-12_rule5_round4.md)。
   第五轮候选角度：退出码与灰度阻断语义 / 幂等与 --overwrite / legacy 兼容路径 / 跨站一致性。
 
+- **2026-12-12 — O-190 RULE-5 第五轮复审（退出码与灰度阻断语义）**：走查失败路/正常路/VD 硬拒路，
+  确认 PERM guard 只打印落盘、**不参与 return**（失败路仍按 callCode 返回 5/6/7，正常路 0；
+  VD 硬拒 3 且在写盘前）。抓出 **#R14（P2）产物消失击穿灰度**：两条写盘路裸 `Get-FileHash`，
+  判官删除产物后抛 RuntimeException ⇒ review 不落盘、进程异常退出，PERM-1 unknown 不可达；
+  修复 = `Get-OptionalFileSha256`（采集异常返回空串 ⇒ after 缺 ⇒ unknown）。**#R15（P2）**：
+  盲判 REJECT（文本从未发送）仍写 `prompt_sha256` ⇒ 证据语义错误 ⇒ 改仅 `action=send` 写。
+  TDD **红 754/4 → 绿 759/0**；CHECKLIST 重数 71 = 68 勾 / 3 破折 / 0 空 / 0 叉。
+  文档 DESIGN **v1.10** / IMPLEMENTATION **v1.8**（§13.10）/ CHECKLIST **v1.5** /
+  ARCHITECTURE **v1.5**；报告 [rule5-round5](specwf/_review/2026-12-12_rule5_round5.md)。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

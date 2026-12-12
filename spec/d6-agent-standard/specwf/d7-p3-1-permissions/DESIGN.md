@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.9
+version: 1.10
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -76,7 +76,7 @@ upstream: null
 
 - review 路径的**允许写面** = `review.json`（同租户）或 `ops/station-bin/reviews/<producer>/<runId>.review.json`（跨租户，L6422-6431）；**不得写产物与 runDir 其他件**。
 - 新增运行时凭据：`Invoke-Judge` 前后各算一次产物 SHA-256，落 `review.json.permission.product {before, after, mutated}`。
-- 判据 **PERM-1（产物未改写）**：`before == after` ⇒ pass；不等 ⇒ fail（灰度期**只报数**，不阻断）。
+- 判据 **PERM-1（产物未改写）**：`before == after` ⇒ pass；不等 ⇒ fail（灰度期**只报数**，不阻断）。**写盘前 after 哈希采集失败（如判官删除产物）⇒ `after=''` ⇒ PERM-1 `unknown`，不得抛异常中断 review 写盘或改变既有退出码**（RULE-5 Round5 #R14）。
 - 既有 `l1.record_sha256` 保留，作为"L1 记录未改写"的独立凭据；两者合起来覆盖"判官不改产物 / 不改 L1 记录"。
 - **范围裁剪**（Step 4 F-S4-6）：本批 PERM-1 **只机判产物**；runDir 其他件（card/run.json 等）的目录级写面清单后置，登记 **U-7**。
 
@@ -283,6 +283,8 @@ upstream: null
 **v1.8（RULE-5 第三轮复审 · DeepSeek 基座，2026-12-12）**：规则 ⑥ 加**落盘增量注**——盲判段在真构造输入面时另记 `input_scope`（显式覆盖面：`assertions` + `card(task,body)`）与 `prompt_sha256`（scrub 后实际发出全文哈希）。**判据语义零变化**（仍「恰好 1 条 `role=assertions`」）；加此两键的理由：`Build-BlindPrompt` 实喂 TASK + CARD_BODY + ASSERTIONS，只声明 assertions 会让复算者误判输入面边界，且无全文哈希时「判官实际看到什么」只能靠推。同批：盲判落盘以 `$blindManifest` 为守卫（SKIPPED 不落空 manifest，不再依赖 `ConvertTo-Json` 吞 `null` 的隐式行为）。
 
 **v1.9（RULE-5 第四轮复审 · MiniMax 基座，2026-12-12）**：**PERM-4 的 `match` 产出口径补「只认 `loaded=true`」**——原接线只按 id 匹配，引擎报告「id 存在但未加载」（`loaded=false`）的条目也会被记 `exact` ⇒ PERM-4 假绿（判据声称"已加载"而实际未加载），违背本节「**已加载真值**」判据名 + §3.5 快照形状 `models[].loaded` + U-5「仅 studio 有 loaded ⇒ 不猜」。口径落到 `Resolve-LoadedMatch`（纯函数，可离线真跑）。**判据四态本身不变**（pass/fail/unknown/n/a 的判定规则一字未改）。
+
+**v1.10（RULE-5 第五轮复审 · 退出码与灰度阻断，2026-12-12）**：PERM-1 补 after 哈希采集失败口径（`after=''` ⇒ unknown，不抛异常改退出码）；盲判 `prompt_sha256` 仅在 `action=send` 时记录（REJECT = 从未发送，不把拟发送文本冒充实际收到文本）。**不新增退出码、不改 PERM 四态判定规则**。
 
 ## 10. 参考文献
 
