@@ -29,6 +29,7 @@ param(
     [string]$TaskType = '',      # task cmd: code|reason|concept|numeric|doc -> 6.4 thinking/template
     [int]$EngineCtxHint = 0,     # route cmd (test): simulate engine n_ctx to exercise clamp (radical fix B); 0=off
     [string]$RunId = '',         # review cmd (O-16): target runDir ts; empty -> newest completed run
+    [int]$Judges = 0,            # review cmd (D7-P3-2 2026-12-13): 判官数 1-3；0=未指定（卡面 review-judges > 默认 1）
     [switch]$Overwrite,          # review cmd (O-16): allow re-review overwriting existing review.json
     [switch]$AllowAfterChain, [switch]$AllowL1Red, [switch]$AllowSelfReview,    # review cmd: AllowAfterChain(O-140 裁甲) · AllowL1Red+AllowSelfReview(★ O-157 甲2 2026-10-08 **补接线** —— 此前两处 usage 都写了它们，但**顶层无声明、调用点也没传** ⇒ 形参绑定即失败 = 通道完全不可达)
     [switch]$SlotAllowBusy,      # O-25 P1: allow task dispatch even if target engine /slots busy
@@ -6236,6 +6237,47 @@ echo "REVIEW_B64_END"
     }
 }
 
+function Invoke-JudgeOnce {
+    # ── D7-P3-2（2026-12-13）：**单判官的调用闭环**（3 次调用重试 + 1 次 JSON 重试）──────
+    # 为什么抽出来：多判官（Council）要**逐判官**跑同一套重试语义 —— 若在循环里复制一遍，
+    #   "重试上限 3 + JSON 重试 1" 会冒出第二个定义点（本仓头号失败形态；O-46 的注释漂移即同族）。
+    # ★ 行为与抽前的内联代码（L6908-6936）**逐字一致** ⇒ 单判官路径由既有夹具 + 真跑对照兜底。
+    # 返回 `facts` 由调用方消费（`Get-JudgeCapability` 读 transport/trimmed/profile_sha256）。
+    param([hashtable]$Judge, [string]$Prompt, [int]$TimeoutS, [hashtable]$TrimProfile = $null)
+    $t0 = [DateTime]::UtcNow
+    $raw = $null; $callCode = 0; $callError = ''; $retries = 0
+    $facts = @{}
+    # G3: retry<=3 (theneuralbase: timeout+health+fast-degrade on a retry budget)
+    for ($try = 1; $try -le 3; $try++) {
+        try { $raw = Invoke-Judge -judge $Judge -prompt $Prompt -timeoutS $TimeoutS -TrimProfile $TrimProfile -Facts $facts; break }
+        catch {
+            $facts['trimmed'] = 'unknown'
+            $callError = $_.Exception.Message
+            Write-Host "JUDGE_CALL_FAIL(attempt $try/3): $callError"
+            if ($callError -like 'NETFAIL*') { $callCode = 5 }
+            elseif ($callError -match 'timed out|timeout') { $callCode = 6 }
+            else { $callCode = 7 }
+            if ($try -lt 3) { Start-Sleep -Seconds 3; $retries++ }   # brief backoff then retry (or JSON retry below)
+        }
+    }
+    # JSON retry: if reply came back but unparseable, one more attempt
+    if ($callCode -eq 0 -and -not (ConvertFrom-JudgeOutput -raw $raw)) {
+        Write-Host "JUDGE_JSON_RETRY: unparseable reply, retrying once"
+        Start-Sleep -Seconds 3
+        try { $raw = Invoke-Judge -judge $Judge -prompt $Prompt -timeoutS $TimeoutS -TrimProfile $TrimProfile -Facts $facts; $retries++ }
+        catch {
+            $facts['trimmed'] = 'unknown'
+            $callError = $_.Exception.Message
+            if ($callError -like 'NETFAIL*') { $callCode = 5 }
+            elseif ($callError -match 'timed out|timeout') { $callCode = 6 }
+            else { $callCode = 7 }
+        }
+    }
+    $elapsed = [int]([DateTime]::UtcNow - $t0).TotalSeconds
+    return @{ raw = $raw; call_code = $callCode; retries = $retries; elapsed_s = $elapsed
+              error = $callError; facts = $facts }
+}
+
 function Resolve-L1Gate {
     # ── D7-P2-1（2026-09-26）：**机械门先行 —— L1 全绿才允许进 L2** ──────────────────────
     # L1 = **机械面**（`accept:` 金标 + 判据）；L2 = **语义复核**（`Invoke-Review` 的 judge）。
@@ -6416,6 +6458,51 @@ function Merge-JudgeFindings {
     }
 }
 
+function Resolve-CouncilOutcome {
+    # ── D7-P3-2（2026-12-13）：**Council 结果三态判定**（纯函数）──────────────────
+    # 判什么：`planned`（用户意图的判官数）与每判官 `status` 对照 ⇒ `all` / `partial` / `none`。
+    # ★★ 硬纪律（契约 §3 的 N 版对称条款）：`succeeded` = **实际解析成功**的判官数；
+    #   `merged.judges` 永远取它 —— 绝不写成 `planned`（"2 个里 1 个失败"不许读成"一致通过"）。
+    # status 封闭枚举：`ok`（解析成功）/ `unparseable` / `call_failed` / `gate_rejected`（未参与调用）。
+    # ⚠ `gate_rejected` 不计入 `failed` 的"调用失败"语义，但仍列入 `failed`（本轮未贡献判断）。
+    param([int]$Planned, [object]$Judges)
+    $arr = @(@($Judges) | Where-Object { $null -ne $_ })
+    $ok = @($arr | Where-Object { [string]$_['status'] -eq 'ok' })
+    $failed = @($arr | Where-Object { [string]$_['status'] -ne 'ok' } | ForEach-Object { [string]$_['alias'] })
+    $mode = if ($ok.Count -eq 0) { 'none' } elseif ($failed.Count -eq 0) { 'all' } else { 'partial' }
+    return @{
+        planned = $Planned
+        declared = $arr.Count
+        succeeded = $ok.Count
+        failed = $failed
+        mode = $mode
+        partial = ($mode -eq 'partial')
+    }
+}
+
+function ConvertTo-JudgeRunEntry {
+    # ── D7-P3-2（2026-12-13）：`review.json.judges[]` 的**单条投影**（唯一形状定义点）──────
+    # 为什么抽：失败路与成功路都要落这一段 —— 两处各写一遍 = 同一 schema 两个定义点。
+    # ⚠ `gate_rejected` 条目（未参与调用）缺 verdict/contract_* 键 ⇒ 默认值（空串/0/false），
+    #   由 `status` 自证"没跑"，**不假装**它跑过。
+    param([object]$Run)
+    return [ordered]@{
+        alias = [string]$Run['alias']
+        id = [string]$Run['id']
+        status = [string]$Run['status']
+        verdict = [string]$Run['verdict']
+        findings_count = [int]$Run['findings_count']
+        contract_ok = [bool]$Run['contract_ok']
+        contract_reasons = @($Run['contract_reasons'])
+        call_code = [int]$Run['call_code']
+        retries = [int]$Run['retries']
+        elapsed_s = [int]$Run['elapsed_s']
+        capability = $Run['capability']
+        snapshot_status = [string]$Run['snapshot_status']
+        loaded_match = [string]$Run['loaded_match']
+    }
+}
+
 function Resolve-SelfReviewGuard {
     # ── D7-P3-1（2026-09-26）：**不得自审**（权限模型四要素之一）─────────────────────────
     # 判什么：**产出者与判官不能是同一个模型** —— "让写它的模型审它" 等于**没有审**
@@ -6472,8 +6559,16 @@ function Select-Reviewer {
         [string]$ProducerModel,
         [object]$Table,               # $Script:JUDGE_TABLE
         [string]$PreferAlias,         # 原选中（命令行/卡面/默认）的 alias
-        [string]$Sensitivity          # 用于沿用既有的 compliance 语义（此处只记，不判）
+        [string]$Sensitivity,         # 用于沿用既有的 compliance 语义（此处只记，不判）
+        # ── D7-P3-2（2026-12-13）：**多判官**（Council）—— 默认 1 ⇒ 返回值与旧版逐键兼容 ──
+        #   Count>1 时额外返回 `picked`（前 N 个候选，已按归一 id 去重）与 `short`
+        #   （候选不足 N 时如实报 true，**不**用重复 alias 凑数）。
+        #   ★ 去重按**归一 id**（复用本函数既有的 `$key`）：`ultra`/`free-1m` 同 id
+        #     ⇒ 只保留排序靠前者 —— 同一模型审两次**不是**两个判官（契约 §3 同源纪律）。
+        #   ⚠ 族级去重**不在本层**（族表不在站上，同 `D7-P3-1` 边界）。
+        [int]$Count = 1
     )
+    if ($Count -lt 1) { $Count = 1 }
     $key = {
         param($s)
         $t = [string]$s
@@ -6490,6 +6585,17 @@ function Select-Reviewer {
         if (-not $jk) { $rejected += "$al(judge id 读不出)"; continue }
         if ($pk -and $jk -eq $pk) { $rejected += "$al(与产出者同名)"; continue }
         $je = [bool]$j['egress']
+        # ── D7-P3-2（2026-12-13）：**敏感度参与候选筛选**（此前 `-Sensitivity` 只记不判）──────
+        # 为什么必须现在改（实测暴露的**既有缺陷**）：
+        #   ① 单判官避让步（2026-09-26）在"先换后拒"里换成新判官后**只重过自审门**（`sg2`），
+        #      **没有重过敏感度门** ⇒ `local-only` 卡可能被换到**出网判官**上（换=绕过硬门）。
+        #   ② 多判官候选池若含必然被门的判官 ⇒ 逐判官剔除后可能全空 ⇒ 无谓 fail-closed。
+        # ⇒ 候选池本身必须只含"档位允许"的判官；`compliance` 缺失 ⇒ 拒（同 `Get-JudgeComplianceReject` 的 fail-closed）。
+        if ($Sensitivity) {
+            $mis = Get-SensitivityBackendReject -sensitivity $Sensitivity -backendEgress $je
+            if (-not $mis) { $mis = Get-JudgeComplianceReject -judge $j -sensitivity $Sensitivity }
+            if ($mis) { $rejected += "$al(档位不合规: $mis)"; continue }
+        }
         # 跨档加分：producer 是出网档 ⇒ 优选本机判官；producer 是本机 ⇒ 优选出网判官
         $crossTier = ($prodIsEgress -and -not $je) -or ((-not $prodIsEgress) -and $je)
         $cands += [pscustomobject]@{ alias = $al; id = [string]$j['id']; egress = $je
@@ -6500,11 +6606,22 @@ function Select-Reviewer {
                   reason = ("无可选判官（全部被排除: " + ($rejected -join ' · ') + ")"); rejected = $rejected }
     }
     # 排序：① 原选中的优先（尊重人/卡的显式选择）· ② 跨档优先 · ③ alias 稳定序（可复现）
-    $pick = @($cands | Sort-Object @{Expression={-1 * [int]$_.prefer}},
-                                     @{Expression={-1 * [int]$_.cross_tier}},
-                                     @{Expression={$_.alias}}) | Select-Object -First 1
+    $sorted = @($cands | Sort-Object @{Expression={-1 * [int]$_.prefer}},
+                                       @{Expression={-1 * [int]$_.cross_tier}},
+                                       @{Expression={$_.alias}})
+    # D7-P3-2：**归一 id 去重**（保持排序序）—— 同 id 的第二个 alias 不得当成第二票
+    $seen = @{}; $uniq = @()
+    foreach ($c in $sorted) {
+        $nk = & $key ([string]$c.id)
+        if ($nk -and $seen.ContainsKey($nk)) { continue }
+        if ($nk) { $seen[$nk] = $true }
+        $uniq += $c
+    }
+    $picks = @($uniq | Select-Object -First $Count)
+    $pick = $picks[0]
     return @{ ok = $true; alias = $pick.alias; id = $pick.id; cross_tier = $pick.cross_tier
-              prefer = $pick.prefer; rejected = $rejected; sensitivity = [string]$Sensitivity }
+              prefer = $pick.prefer; rejected = $rejected; sensitivity = [string]$Sensitivity
+              picked = $picks; short = ($picks.Count -lt $Count) }
 }
 
 function Resolve-AdjudicatorTenantGuard {
@@ -6637,13 +6754,16 @@ function Invoke-Review {
         [switch]$allowL1Red,
         [switch]$allowSelfReview,
         [switch]$allowAfterChain,      # O-140 裁【甲】：显式放行"对已入链 run 的 review"（降级但留痕）
-        [string]$sensitive
+        [string]$sensitive,
+        # ── D7-P3-2（2026-12-13）：**多判官数**（Council）—— 0 = 未指定（走卡面或默认 1）──
+        #   ★ 默认 1 ⇒ N=1 的全部路径（含 review.json schema）与改动前**逐字相同**。
+        [int]$judges = 0
     )
     if (-not $proj) { $proj = $env:AGENT_CLI_PROJ }
     # ★ 2026-10-01 就地更正：参数字面量此前写 `--run-id`，而顶层实参是 **`-RunId`**
     #   （`$Script` 顶部的 param 块；`--run-id` 在 PS 里**绑不到**该参数 ⇒ 照旧串抄会静默取"最新完成 run"）。
     #   ⚠ 同时补上此前漏列的两个既有开关 `--allow-self-review` / `--allow-after-chain` 的说明。
-    if (-not $card) { Write-Host 'usage: agent-cli review <proj> -Card <task.md> -RunId <ts> [-Model <judge-alias>] [-Overwrite] [-AllowL1Red] [-AllowSelfReview] [-AllowAfterChain]'; return 2 }
+    if (-not $card) { Write-Host 'usage: agent-cli review <proj> -Card <task.md> -RunId <ts> [-Model <judge-alias>] [-Judges <1-3>] [-Overwrite] [-AllowL1Red] [-AllowSelfReview] [-AllowAfterChain]'; return 2 }
     if (-not (Test-Path $card)) { Write-Host "card not found: $card"; return 3 }
     $projRoot = $Script:PROJECTS[$proj]
     if (-not $projRoot -or -not (Test-Path $projRoot)) { Write-Host "unknown/missing project: $proj (registered: $($Script:PROJECTS.Keys -join ','))"; return 2 }
@@ -6680,6 +6800,21 @@ function Invoke-Review {
     else { $judgeAlias = 'ultra' }                                 # src ② default machine baseline (proven)
     $judge = Resolve-Judge $judgeAlias
     if (-not $judge) { Write-Host "REJECT unknown-judge ($judgeAlias) exit 2 - judge aliases: ultra|free-1m|main|commercial|m27|rpc-v4flash"; return 2 }
+
+    # ── D7-P3-2（2026-12-13）：**判官数解析**（CLI -Judges > 卡面 review-judges > 1）──────────
+    # ★ N=1 是默认 ⇒ 本段不改变任何既有行为；N>1 才进 Council 路径（见下方 §编排）。
+    # ⚠ 越界 fail-closed：N>3 或 N<1 ⇒ 拒（不静默夹取 —— 静默夹取会让"我要求 5 个"变成"跑了 3 个"而无痕迹）。
+    $judgesN = 1
+    if ($judges -gt 0) { $judgesN = $judges }
+    elseif ($fm['review-judges']) {
+        $nv = 0
+        if ([int]::TryParse([string]$fm['review-judges'], [ref]$nv)) { $judgesN = $nv }
+    }
+    if ($judgesN -lt 1 -or $judgesN -gt 3) {
+        Write-Host ("REJECT BAD_JUDGES_COUNT (" + $judgesN + "; 有效范围 1-3) exit 2 - " +
+                    "多判官上限 3 = 三站各一的意图；越界不静默夹取")
+        return 2
+    }
 
     # sensitivity gate (W1a 2026-09-21): **两个真值源，两个都要过**
     #   ① 硬不变式: `local-only × 会出网 ⇒ 拒`（判据 = 表里声明的后端属性 `egress`，不再看 `type` 字符串）
@@ -6782,6 +6917,55 @@ function Invoke-Review {
         judge_alias = $sg['facts']['judge_alias']
         allowed = [bool]$allowSelfReview
         switched_from = $switchedFrom        # D7-P3-2：自动避让留痕（空串 = 未换）
+    }
+
+    # ── D7-P3-2（2026-12-13）：**Council 判官集**（仅 N>1 构建；N=1 保持原单判官路径）──────
+    # 为什么放在自审门**之后**：`Select-Reviewer` 需要 producer model（`$l1Record.model`），
+    #   而它只在 L1 段读过一次 —— 在此复用，不重复读盘。
+    # ⚠ **逐判官**过敏感度门与自审门：不同判官的 `egress`/`compliance`/同名关系各不相同；
+    #   「过一个判官就复制结论」= 把两件事说成一件（本仓头号失败形态）。
+    # ⚠ 主判官的敏感度门**已在上面单独过**（不通过即 exit 4，语义不变）—— 本段只剔除其余候选。
+    # ⚠ 候选全被剔除 ⇒ **fail-closed 拒**，绝不静默退回单判官（那会让 `planned=2` 被读成"真跑过两个"）。
+    $council = @()
+    if ($judgesN -gt 1) {
+        $selSet = Select-Reviewer -ProducerModel ([string]$l1Record.model) -Table $Script:JUDGE_TABLE `
+                                  -PreferAlias ([string]$judgeAlias) -Sensitivity $sens -Count $judgesN
+        $pickedNames = @(@($selSet['picked']) | ForEach-Object { [string]$_.alias })
+        Write-Host ("COUNCIL: planned=" + $judgesN + " picked=" + ($pickedNames -join ',') +
+                    $(if ($selSet['short']) { " short=true（候选不足 N，如实短）" } else { "" }))
+        foreach ($c in @($selSet['picked'])) {
+            # ⚠ `picked` 元素是 **PSCustomObject** ⇒ 只能**点访问**（`$c['alias']` 返回 $null，
+            #   实测表现为 `picked=,` + 全部 gate_rejected ⇒ 误杀所有候选；夹具 cj-3 同族坑）。
+            $ca = [string]$c.alias
+            $cj = Resolve-Judge $ca
+            if (-not $cj) {
+                $council += @{ alias = $ca; judge = $null; status = 'gate_rejected'; reason = 'unknown-judge' }; continue
+            }
+            $rj = Get-SensitivityBackendReject -sensitivity $sens -backendEgress (Get-JudgeEgress $cj)
+            if (-not $rj) { $rj = Get-JudgeComplianceReject -judge $cj -sensitivity $sens }
+            if ($rj) {
+                Write-Host ("COUNCIL_REJECT[" + $ca + "]: " + $rj + " ⇒ 剔除（其余判官继续）")
+                $council += @{ alias = $ca; judge = $cj; status = 'gate_rejected'; reason = [string]$rj }; continue
+            }
+            $cg = Resolve-SelfReviewGuard -ProducerModel ([string]$l1Record.model) -JudgeId ([string]$cj['id']) `
+                                          -JudgeAlias $ca -Allow:$allowSelfReview
+            if (-not $cg['ok']) {
+                Write-Host ("COUNCIL_REJECT[" + $ca + "]: 自审门（" + $cg['reason'] + "）⇒ 剔除")
+                $council += @{ alias = $ca; judge = $cj; status = 'gate_rejected'; reason = [string]$cg['reason'] }; continue
+            }
+            $council += @{ alias = $ca; judge = $cj; status = 'pending'; reason = '' }
+        }
+        $pend = @($council | Where-Object { [string]$_['status'] -eq 'pending' })
+        if ($pend.Count -lt 1) {
+            Write-Host ("REJECT COUNCIL_NO_ELIGIBLE_JUDGE (候选 " + @($council).Count + " 全部被门剔除) exit 8 - " +
+                        "不静默退回单判官（那会让 planned>1 读成真跑过）")
+            return 8
+        }
+        # 主判官对齐：`output`/`metadata` 段沿用第一个可执行判官（保持下游消费者可读）
+        $judgeAlias = [string]$pend[0]['alias']; $judge = $pend[0]['judge']
+        $sgSection['judge_id'] = [string]$judge['id']
+        $sgSection['judge_alias'] = $judgeAlias
+        $sgSection['council_primary'] = $true
     }
 
     $runName = Split-Path $runDir -Leaf
@@ -6902,68 +7086,118 @@ function Invoke-Review {
     if ([int]::TryParse([string]$fm['review-timeout-s'], [ref]$rtFm) -and $rtFm -gt 0) { $rt = $rtFm }
 
     # D7-P3-1 / O-190：trim profile 每次评审只算一次（重试复用）；Facts 由 Invoke-Judge 回传
-    $trimProfile = Get-JudgeTrimProfile -Transport ([string]$judge['type'])
-    $judgeFacts = @{}
-
-    $t0 = [DateTime]::UtcNow
-    $raw = $null; $callCode = 0; $callError = ''; $retries = 0
-    # G3: retry<=3 (theneuralbase: timeout+health+fast-degrade on a retry budget)
-    for ($try = 1; $try -le 3; $try++) {
-        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt -TrimProfile $trimProfile -Facts $judgeFacts; break }
-        catch {
-            $judgeFacts['trimmed'] = 'unknown'
-            $callError = $_.Exception.Message
-            Write-Host "JUDGE_CALL_FAIL(attempt $try/3): $callError"
-            if ($callError -like 'NETFAIL*') { $callCode = 5 }
-            elseif ($callError -match 'timed out|timeout') { $callCode = 6 }
-            else { $callCode = 7 }
-            if ($try -lt 3) { Start-Sleep -Seconds 3; $retries++ }   # brief backoff then retry (or JSON retry below)
+    # ── D7-P3-2（2026-12-13）：**调用闭环（N 判官）** ────────────────────────────────
+    # ★ N=1 走 `$judge`（原单判官路径）—— `Invoke-JudgeOnce` 的函数体就是原内联重试循环的**原样搬迁**
+    #   ⇒ 行为逐字一致（既有夹具 + 真跑对照兜底）。
+    # ★ N>1 走 `$council` 的 pending 列表；主判官变量（$judgeObj/$judgeAlias/...）取**第一个成功者**，
+    #   其余判官的事实逐项进 `$judgeRuns`（写盘时进 `review.json.judges[]`）。
+    # ⚠ 串行调用（不并行）：站上并发/锁未验证 —— 并行会把"多判官"变成新的故障面（DESIGN §1.2）。
+    $judgeRuns = @()
+    if ($judgesN -le 1) {
+        $trimProfile = Get-JudgeTrimProfile -Transport ([string]$judge['type'])
+        $once = Invoke-JudgeOnce -Judge $judge -Prompt $prompt -TimeoutS $rt -TrimProfile $trimProfile
+        $judgeFacts = $once['facts']
+        $raw = $once['raw']; $callCode = $once['call_code']; $retries = $once['retries']
+        $callError = [string]$once['error']; $elapsed = [int]$once['elapsed_s']
+        # D7-P3-1 / O-190：能力档 + 快照（快照仅 http-local 站上直发才探；其余 n/a）
+        $capability = Get-JudgeCapability -Judge $judge -Trimmed ([string]$judgeFacts['trimmed']) -ProfileSha ([string]$judgeFacts['profile_sha256'])
+        $judgeSnapshot = Get-ReviewLoadedSnapshot -Judge $judge
+        # ★ RULE-5 Round4（2026-12-12）：匹配本体抽成纯函数 `Resolve-LoadedMatch`（⇒ 可离线真跑）。
+        #   修正：只认 **loaded=true** 的快照条目 —— 此前只按 id 匹配，loaded=false 的条目也被记成
+        #   exact ⇒ PERM-4「已加载真值」判据**假绿**（DESIGN §3.4 + U-5 口径）。
+        $loadedMatch = 'none'
+        if ($judgeSnapshot) { $loadedMatch = Resolve-LoadedMatch -Snapshot $judgeSnapshot -JudgeId ([string]$judge['id']) }
+        Write-Host ("PERM_CAPABILITY: transport=" + $capability.transport + " tools=" + $capability.tools +
+                    " trimmed=" + $capability.trimmed + " profile_sha256=" + [string]$capability.profile_sha256)
+        Write-Host ("PERM_LOADED: snapshot=" + $(if ($judgeSnapshot) { $judgeSnapshot['status'] } else { 'n/a' }) + " match=" + $loadedMatch)
+        $judgeObj = ConvertFrom-JudgeOutput -raw $raw
+        $runStatus = if ($judgeObj) { 'ok' } elseif ($callCode -ne 0) { 'call_failed' } else { 'unparseable' }
+        $judgeRuns += @{ alias = [string]$judgeAlias; id = [string]$judge['id']; status = $runStatus; obj = $judgeObj
+                         call_code = $callCode; retries = $retries; elapsed_s = $elapsed
+                         capability = $capability
+                         snapshot_status = $(if ($judgeSnapshot) { [string]$judgeSnapshot['status'] } else { 'n/a' })
+                         loaded_match = $loadedMatch; error = $callError }
+    }
+    else {
+        foreach ($c in @($council | Where-Object { [string]$_['status'] -eq 'pending' })) {
+            $ca = [string]$c['alias']; $cj = $c['judge']
+            $tp = Get-JudgeTrimProfile -Transport ([string]$cj['type'])
+            $once = Invoke-JudgeOnce -Judge $cj -Prompt $prompt -TimeoutS $rt -TrimProfile $tp
+            $jf = $once['facts']
+            $cap = Get-JudgeCapability -Judge $cj -Trimmed ([string]$jf['trimmed']) -ProfileSha ([string]$jf['profile_sha256'])
+            $snap = Get-ReviewLoadedSnapshot -Judge $cj
+            $lm = 'none'; if ($snap) { $lm = Resolve-LoadedMatch -Snapshot $snap -JudgeId ([string]$cj['id']) }
+            Write-Host ("PERM_CAPABILITY[" + $ca + "]: transport=" + $cap.transport + " tools=" + $cap.tools +
+                        " trimmed=" + $cap.trimmed + " profile_sha256=" + [string]$cap.profile_sha256)
+            Write-Host ("PERM_LOADED[" + $ca + "]: snapshot=" + $(if ($snap) { $snap['status'] } else { 'n/a' }) + " match=" + $lm)
+            $o = ConvertFrom-JudgeOutput -raw $once['raw']
+            $st = if ($o) { 'ok' } elseif ([int]$once['call_code'] -ne 0) { 'call_failed' } else { 'unparseable' }
+            $judgeRuns += @{ alias = $ca; id = [string]$cj['id']; status = $st; obj = $o
+                             call_code = [int]$once['call_code']; retries = [int]$once['retries']; elapsed_s = [int]$once['elapsed_s']
+                             capability = $cap
+                             snapshot_status = $(if ($snap) { [string]$snap['status'] } else { 'n/a' })
+                             loaded_match = $lm; error = [string]$once['error'] }
+        }
+        $okRuns = @($judgeRuns | Where-Object { [string]$_['status'] -eq 'ok' })
+        if ($okRuns.Count -gt 0) {
+            # 主判官对齐第一个**成功**者（失败者不占据 output 段 —— 否则下游会读到空结论）
+            $judgeAlias = [string]$okRuns[0]['alias']
+            $judge = Resolve-Judge $judgeAlias
+            $judgeObj = $okRuns[0]['obj']
+            $callCode = 0; $callError = ''; $retries = [int]$okRuns[0]['retries']; $elapsed = [int]$okRuns[0]['elapsed_s']
+            $capability = $okRuns[0]['capability']; $loadedMatch = [string]$okRuns[0]['loaded_match']
+            $judgeSnapshot = $null
+            if ([string]$okRuns[0]['snapshot_status'] -ne 'n/a') { $judgeSnapshot = @{ status = [string]$okRuns[0]['snapshot_status'] } }
+            $sgSection['judge_id'] = [string]$judge['id']
+            $sgSection['judge_alias'] = $judgeAlias
+        } else {
+            $judgeObj = $null
+            # 失败路复用既有字段：把 N 个失败原因汇总成一行（不静默丢任何判官）
+            $callError = (@($judgeRuns | ForEach-Object { [string]$_['alias'] + '=' + [string]$_['status'] }) -join '; ')
         }
     }
-    # JSON retry: if reply came back but unparseable, one more attempt
-    if ($callCode -eq 0 -and -not (ConvertFrom-JudgeOutput -raw $raw)) {
-        Write-Host "JUDGE_JSON_RETRY: unparseable reply, retrying once"
-        Start-Sleep -Seconds 3
-        try { $raw = Invoke-Judge -judge $judge -prompt $prompt -timeoutS $rt -TrimProfile $trimProfile -Facts $judgeFacts; $retries++ }
-        catch {
-            $judgeFacts['trimmed'] = 'unknown'
-            $callError = $_.Exception.Message
-            if ($callError -like 'NETFAIL*') { $callCode = 5 }
-            elseif ($callError -match 'timed out|timeout') { $callCode = 6 }
-            else { $callCode = 7 }
-        }
-    }
-    $elapsed = [int]([DateTime]::UtcNow - $t0).TotalSeconds
 
-    # D7-P3-1 / O-190：能力档 + 快照（快照仅 http-local 站上直发才探；其余 n/a）
-    $capability = Get-JudgeCapability -Judge $judge -Trimmed ([string]$judgeFacts['trimmed']) -ProfileSha ([string]$judgeFacts['profile_sha256'])
-    $judgeSnapshot = Get-ReviewLoadedSnapshot -Judge $judge
-    # ★ RULE-5 Round4（2026-12-12）：匹配本体抽成纯函数 `Resolve-LoadedMatch`（⇒ 可离线真跑）。
-    #   修正：只认 **loaded=true** 的快照条目 —— 此前只按 id 匹配，loaded=false 的条目也被记成
-    #   exact ⇒ PERM-4「已加载真值」判据**假绿**（DESIGN §3.4 + U-5 口径）。
-    $loadedMatch = 'none'
-    if ($judgeSnapshot) { $loadedMatch = Resolve-LoadedMatch -Snapshot $judgeSnapshot -JudgeId ([string]$judge['id']) }
-    Write-Host ("PERM_CAPABILITY: transport=" + $capability.transport + " tools=" + $capability.tools +
-                " trimmed=" + $capability.trimmed + " profile_sha256=" + [string]$capability.profile_sha256)
-    Write-Host ("PERM_LOADED: snapshot=" + $(if ($judgeSnapshot) { $judgeSnapshot['status'] } else { 'n/a' }) + " match=" + $loadedMatch)
-
-    $judgeObj = ConvertFrom-JudgeOutput -raw $raw
-    # ── D7-P2-2（2026-09-26）：**结论契约**校验 + 综合（站上当前是**单判官**路径）──────────
+    # ── D7-P2-2（2026-09-26）：**结论契约**校验 + 综合 ────────────────────────────────
     # 契约本体见 `spec/d6-agent-standard/D7-PROTOCOL-CONCLUSION-CONTRACT.md`（`D7-P2-2` 的 schema 半）。
-    # ★★ **如实**：站上只跑 **1 个判官** ⇒ `merged.judges = 1`、分类**必然是 `unique`**
-    #   —— **不假装做过 Council**（**多判官编排**属 `D7-P3-2`）。契约与校验器先就位，是因为
-    #   `D7-P2-3`（审判据自身）与 P3-2 都要在**同一个 schema** 上继续，分两次改会各写一半。
+    # ★★ D7-P3-2（2026-12-13）：站上**不再恒 1 个判官** —— N>1 时 `merged.judges` = **实际成功数**，
+    #   逐判官契约校验结果进 `review.json.judges[]`；N=1 时全部路径与改动前**逐字相同**。
     # ⚠ `$judgeObj` 不可解析（$null）⇒ `verdict` 为空 ⇒ `BAD_VERDICT` ⇒ `ok=false`；
     #   综合器此时 `judges=0` ⇒ **分类为空**（不是"全 unique"）—— 空集不许被读成"没问题"。
     $ccFindings = @()
     if ($judgeObj) { $ccFindings = @($judgeObj.findings) }
     $ccCheck = Test-ConclusionContract -Verdict ([string]$judgeObj.verdict) -Findings $ccFindings
+    # D7-P3-2：**逐判官**契约校验（N=1 时只有一项，且与上面的 $ccCheck 同值）
+    foreach ($r in $judgeRuns) {
+        if ([string]$r['status'] -ne 'ok') {
+            $r['contract_ok'] = $false; $r['contract_reasons'] = @('NOT_EVALUATED')
+            $r['verdict'] = ''; $r['findings_count'] = 0
+            continue
+        }
+        $rf = @($r['obj'].findings)
+        $chk = Test-ConclusionContract -Verdict ([string]$r['obj'].verdict) -Findings $rf
+        $r['contract_ok'] = [bool]$chk['ok']; $r['contract_reasons'] = @($chk['reasons'])
+        $r['verdict'] = [string]$r['obj'].verdict; $r['findings_count'] = $rf.Count
+    }
+    $mergedVerdicts = @($judgeRuns | Where-Object { [string]$_['status'] -eq 'ok' } | ForEach-Object { $_['obj'] })
     $ccSection = [ordered]@{
         ok = [bool]$ccCheck['ok']
         reasons = @($ccCheck['reasons'])
         verdict = [string]$judgeObj.verdict
         findings_count = $ccFindings.Count
-        merged = (Merge-JudgeFindings -Verdicts @($judgeObj))
+        merged = (Merge-JudgeFindings -Verdicts $mergedVerdicts)
+    }
+    # D7-P3-2：Council 三态（all / partial / none）—— 只有 N>1 才落（N=1 时 schema 不新增键）
+    $councilOutcome = $null; $councilAll = @()
+    if ($judgesN -gt 1) {
+        $councilAll = @($judgeRuns) + @($council | Where-Object { [string]$_['status'] -eq 'gate_rejected' })
+        $councilOutcome = Resolve-CouncilOutcome -Planned $judgesN -Judges $councilAll
+        Write-Host ("COUNCIL_RESULT: planned=" + $councilOutcome.planned + " succeeded=" + $councilOutcome.succeeded +
+                    " mode=" + $councilOutcome.mode +
+                    $(if ($councilOutcome.failed.Count -gt 0) { " failed=" + ($councilOutcome.failed -join ',') } else { "" }))
+        if ($councilOutcome.mode -eq 'partial') {
+            Write-Host ("COUNCIL_PARTIAL: planned=" + $councilOutcome.planned + " succeeded=" + $councilOutcome.succeeded +
+                        " failed=" + ($councilOutcome.failed -join ',') + " - 部分失败**如实报**，不得读成一致通过")
+        }
     }
     $seed = (Get-Random -Maximum 2147483647).ToString()   # recorded for reproducibility audit (arXiv 2606.26185)
     $promptHash = Get-Sha256Text $prompt
@@ -6990,6 +7224,12 @@ function Invoke-Review {
         $review['l1'] = $l1Section
         $review['contract'] = $ccSection        # D7-P2-2：判官调用失败也留契约校验结果（多半 ok=false）
         $review['self_review_guard'] = $sgSection   # D7-P3-1：不得自审的事实也留档
+        # D7-P3-2（2026-12-13）：N>1 时**失败也留痕**（每判官各自的失败原因）——
+        #   否则"planned=2 全失败"在盘上看起来与"单判官失败"一样（静默 = 假绿，O-89 同族）。
+        if ($judgesN -gt 1) {
+            $review['metadata']['judges_planned'] = $judgesN
+            $review['judges'] = @($councilAll | ForEach-Object { ConvertTo-JudgeRunEntry -Run $_ })
+        }
         if ($tenantSection) { $review['adjudicator'] = $tenantSection }   # D6⑥⑤：跨租户事实留档
         # O-140 裁【甲】：走显式通道（对已入链 run 的 review）⇒ **留痕**（"降级 ≠ 隐藏"）。
         #   ⚠ 与 `blind` 段同款：**仅在走通道时才加** ⇒ 不走时 `review.json` schema 与本批之前一致。
@@ -7081,26 +7321,67 @@ function Invoke-Review {
                 $blindSection = [ordered]@{ status = 'REJECT'; reason = [string]$brp['reason'] }
             }
             else {
-                $braw = $null
-                $blindFacts = @{}
-                try { $braw = Invoke-Judge -judge $judge -prompt $brp['prompt'] -timeoutS $rt -TrimProfile $trimProfile -Facts $blindFacts }
-                catch { $braw = $_.Exception.Message }
-                $bobj = ConvertFrom-JudgeOutput $braw
-                if (-not $bobj) {
-                    Write-Host "BLIND_UNPARSEABLE: 盲判回复不可解析 ⇒ 记 UNPARSEABLE（**不算通过**）"
-                    $blindSection = [ordered]@{ status = 'UNPARSEABLE'; reason = '盲判回复不可解析' }
+                # ── D7-P3-2（2026-12-13）：盲判**逐判官**（N>1）──────────────────────
+                # ★ 输入面（断言块 / blindPrompt / scrub 后文本）与判官无关 ⇒ **构造一次共享**；
+                #   每判官只留**回包侧**差异（verdicts / needs_arbitration）。
+                #   ⚠ 复制 N 份输入面 = 同一事实 N 个定义点（本仓头号失败形态）。
+                $blindTargets = @()
+                if ($judgesN -le 1) {
+                    $blindTargets = @([pscustomobject]@{ alias = [string]$judgeAlias; judge = $judge; tp = $trimProfile })
                 }
                 else {
+                    foreach ($r in @($judgeRuns | Where-Object { [string]$_['status'] -eq 'ok' })) {
+                        $bj = Resolve-Judge ([string]$r['alias'])
+                        $blindTargets += [pscustomobject]@{ alias = [string]$r['alias']; judge = $bj
+                                                            tp = (Get-JudgeTrimProfile -Transport ([string]$bj['type'])) }
+                    }
+                }
+                $blindStats = @()
+                foreach ($bt in $blindTargets) {
+                    $braw = $null
+                    $blindFacts = @{}
+                    try { $braw = Invoke-Judge -judge $bt.judge -prompt $brp['prompt'] -timeoutS $rt -TrimProfile $bt.tp -Facts $blindFacts }
+                    catch { $braw = $_.Exception.Message }
+                    $bobj = ConvertFrom-JudgeOutput $braw
+                    if (-not $bobj) {
+                        Write-Host ("BLIND_UNPARSEABLE[" + $bt.alias + "]: 盲判回复不可解析 ⇒ 记 UNPARSEABLE（**不算通过**）")
+                        $blindStats += [ordered]@{ alias = $bt.alias; id = [string]$bt.judge['id']; status = 'UNPARSEABLE'
+                                                   n = 0; needs_arbitration = 0; verdicts = @() }
+                        continue
+                    }
                     $cmp = @(Compare-AssertionChains -claimed $ab['assertions'] -blind $bobj.verdicts)
                     $need = @($cmp | Where-Object { $_.state -in @('CONFLICT', 'STEP_GAP_OPEN', 'NO_PROBE', 'UNCERTAIN') }).Count
-                    $blindSection = [ordered]@{
-                        status = 'DONE'; n = @($ab['assertions']).Count
-                        needs_arbitration = $need
-                        # ⚠ 状态词义见 `Compare-AssertionChains`：**机器不产出 CLOSED**（不静默降级）
-                        verdicts = $cmp
-                    }
-                    Write-Host ("BLIND_DONE: n=" + @($ab['assertions']).Count + " 需仲裁=" + $need +
+                    Write-Host ("BLIND_DONE[" + $bt.alias + "]: n=" + @($ab['assertions']).Count + " 需仲裁=" + $need +
                                 "（states: " + ((@($cmp | ForEach-Object { $_.state }) | Sort-Object -Unique) -join ',') + "）")
+                    $blindStats += [ordered]@{ alias = $bt.alias; id = [string]$bt.judge['id']; status = 'DONE'
+                                               n = @($ab['assertions']).Count; needs_arbitration = $need; verdicts = $cmp }
+                }
+                if ($judgesN -le 1) {
+                    # N=1：保持原形状（DONE = status/n/needs_arbitration/verdicts；失败 = status/reason）
+                    $one = $blindStats[0]
+                    if ([string]$one['status'] -eq 'DONE') {
+                        $blindSection = [ordered]@{
+                            status = 'DONE'; n = [int]$one['n']
+                            needs_arbitration = [int]$one['needs_arbitration']
+                            # ⚠ 状态词义见 `Compare-AssertionChains`：**机器不产出 CLOSED**（不静默降级）
+                            verdicts = @($one['verdicts'])
+                        }
+                    } else {
+                        $blindSection = [ordered]@{ status = 'UNPARSEABLE'; reason = '盲判回复不可解析' }
+                    }
+                }
+                else {
+                    $nDone = @($blindStats | Where-Object { [string]$_['status'] -eq 'DONE' }).Count
+                    $top = if ($nDone -eq $blindStats.Count) { 'DONE' } elseif ($nDone -gt 0) { 'PARTIAL' } else { 'UNPARSEABLE' }
+                    $sum = 0
+                    foreach ($s in $blindStats) { $sum += [int]$s['needs_arbitration'] }
+                    $blindSection = [ordered]@{
+                        status = $top
+                        n = @($ab['assertions']).Count
+                        needs_arbitration = $sum          # 各判官之和（总需仲裁面）
+                        judges = @($blindStats)
+                    }
+                    Write-Host ("BLIND_COUNCIL: status=" + $top + " done=" + $nDone + "/" + $blindStats.Count + " 需仲裁合计=" + $sum)
                 }
             }
             # ★★ RULE-5 Round3 复审（2026-12-12）：输入面声明完整性 ——
@@ -7143,6 +7424,19 @@ function Invoke-Review {
     # D7-P2-2（2026-09-26）：**结论契约**随产物留档 —— 让"判官说了什么、是否合契约、意见落在哪一行"
     #   机器可读（`merged.judges` 同时暴露**输入规模** ⇒ 单判官不会被误读成"多家共识"）。
     $review['contract'] = $ccSection
+    # D7-P3-2（2026-12-13）：N>1 的 Council 事实（N=1 时**不落**这些键 ⇒ schema 逐字不变）——
+    #   `judges[]` = 每判官一行（gate_rejected 的剔除原因由 status 自证）；`judges_partial` 只在部分失败时出现。
+    if ($judgesN -gt 1) {
+        $review['metadata']['judges_planned'] = $judgesN
+        $review['judges'] = @($councilAll | ForEach-Object { ConvertTo-JudgeRunEntry -Run $_ })
+        if ($councilOutcome -and $councilOutcome.partial) {
+            $review['contract']['judges_partial'] = [ordered]@{
+                planned = [int]$councilOutcome.planned
+                succeeded = [int]$councilOutcome.succeeded
+                failed = @($councilOutcome.failed)
+            }
+        }
+    }
     # D7-P3-1（2026-09-26）：**不得自审**的事实随产物留档（判官/产出者各自的模型 + 是否放行）
     $review['self_review_guard'] = $sgSection
     if ($tenantSection) { $review['adjudicator'] = $tenantSection }   # D6⑥⑤：跨租户事实留档（与失败路同一处置）
@@ -7465,7 +7759,7 @@ try {
     elseif ($Command -eq 'review') {
         # O-16 review ring (advisory). usage: agent-cli review <proj> --card <task.md> [--run-id <ts>] [--model <judge-alias>] [--overwrite] [--allow-l1-red] [--allow-self-review] [--allow-after-chain]
         $code = Invoke-Review -proj $Proj -card $Card -runId $RunId -model $Model -overwrite:$Overwrite `
-                              -allowL1Red:$AllowL1Red -allowSelfReview:$AllowSelfReview -allowAfterChain:$AllowAfterChain -sensitive $Sensitivity
+                              -allowL1Red:$AllowL1Red -allowSelfReview:$AllowSelfReview -allowAfterChain:$AllowAfterChain -sensitive $Sensitivity -judges $Judges
         exit (Resolve-ExitCode $code)
     }
     elseif ($Command -eq 'batch') {

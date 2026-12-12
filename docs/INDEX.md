@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **263** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **294** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -25,6 +25,7 @@
 | [ADR-0013: 跨仓库使用本框架的治理边界 —— 「受理（准入）」与「逐任务派发」分界](../adr/ADR-0013-跨仓库使用本框架的准入与派发分界.md) | `ADR-0013` | adr | accepted | 2026-10-03 |
 | [ADR-0014: halogen 引擎引入（A 站 · 测试性）+ 容器管理扩权（只读 → 写动作）](../adr/ADR-0014-halogen引擎引入与容器写动作扩权.md) | `ADR-0014` | adr | accepted | 2026-10-10 |
 | [ADR-0015: 飞书远程操作桥接引入（受控常驻例外）](../adr/ADR-0015-飞书远程操作桥接引入.md) | `ADR-0015` | adr | accepted | 2026-10-30 |
+| [ADR-0016: 引擎产物溯源重建、rpc_protocol 归一与 v1.0.0 暂缓升级](../adr/ADR-0016-引擎产物溯源重建与v1.0.0暂缓升级.md) | `ADR-0016` | adr | accepted | 2026-11-17 |
 
 ## docs/
 
@@ -66,11 +67,20 @@
 | [GLM-5.3-Flash 1M（A+B）+ Qwen3.8-Flash 1M（C）启动与 cc-switch 接入](2026-10-27_GLM1M_Qwen1M_启动与cc-switch接入.md) | `—` | docs | — | — |
 | [原始评审 P1 四条修复 · TDD 实施记录](2026-10-27_P1四条修复实施记录.md) | `—` | docs | — | — |
 | [Claude Code「无 write 权限」排查 —— 飞书桥接（cc-connect）与 B 站终端](2026-11-02_claude-code无write权限排查_飞书桥接与B站终端.md) | `—` | docs | — | — |
+| [2026-11-17 主控 SSH 通道与命令清单](2026-11-17_主控SSH通道与命令清单.md) | `—` | docs | — | — |
+| [2026-11-17 引擎 MANIFEST 重写与 rpc_protocol 清理及 v1.0.0 升级方案](2026-11-17_引擎MANIFEST重写与rpc_protocol清理及v1.0.0升级方案.md) | `—` | docs | — | — |
+| [2026-11-18 cc-switch 连接 C 站 halogen 不可用排查与 1M 配方落档](2026-11-18_cc-switch连接C站halogen不可用排查与1M配方落档.md) | `—` | docs | — | — |
+| [2026-11-23_主控隧道端口落档与halogen上游升级评估](2026-11-23_主控隧道端口落档与halogen上游升级评估.md) | `—` | docs | — | — |
+| [2026-12-10 三站 HIP 引擎升级 b13099（studio 自带引擎）](2026-12-10_HIP引擎b13099三站升级.md) | `—` | docs | — | — |
+| [2026-12-10 A 站 M2.7 Vulkan 引擎升级 A/B 与 128k 单站 OOM](2026-12-10_M2.7-Vulkan引擎升级AB与128k单站OOM.md) | `—` | docs | — | — |
+| [2026-12-10 Vulkan 引擎三站切换与旧版退役执行方案](2026-12-10_Vulkan引擎三站切换与旧版退役执行方案.md) | `—` | docs | — | — |
+| [2026-12-10 三站模型同质化（DeepSeek / GLM / dspark / MTP / MiniLM）](2026-12-10_三站模型同质化.md) | `—` | docs | — | — |
+| [2026-12-11 GLM-5.3-Flash mainline 引擎回归主线](2026-12-11_GLM-5.3-Flash-mainline引擎回归主线.md) | `—` | docs | — | — |
 | [Agent CLI 技术选型调研（opencode / Claude Code / Pi / Hermes / 其他）](Agent-CLI技术选型调研_20260909.md) | `—` | docs | — | — |
-| [Agent 生态升级与多智能体协作架构调研](Agent生态升级与多智能体协作架构调研.md) | `—` | docs | — | — |
-| [Agent CLI 跨项目调用标准与迁移复用调研](Agent跨项目调用标准与迁移复用调研.md) | `—` | docs | — | — |
+| [Agent生态升级与多智能体协作架构调研](Agent生态升级与多智能体协作架构调研.md) | `docs-agent-ecosystem-research` | research | research | 2026-09-02 |
+| [Agent跨项目调用标准与迁移复用调研](Agent跨项目调用标准与迁移复用调研.md) | `docs-agent-cross-project-research` | research | historical | 2026-09-05 |
 | [A 站挂死 (Strix Halo NEX) 根因分析 — 2026-09-01](A站挂死根因分析_20260901.md) | `—` | docs | — | — |
-| [Claude Code CLI × 本地集群 × opencode 子代理框架分析](ClaudeCode本地集群与子代理框架分析.md) | `—` | docs | — | — |
+| [ClaudeCode本地集群与子代理框架分析](ClaudeCode本地集群与子代理框架分析.md) | `docs-claudecode-subagent-analysis` | analysis | verified | 2026-09-01 |
 | [C 站硬件身份与 BIOS 更新源深入分析（2026-09-08）](C站硬件身份与BIOS更新源分析_20260908.md) | `—` | docs | — | — |
 | [DEV-LOG-008: Vulkan 后端版本控制（vulkan-version-control）](DEV-LOG-008-vulkan-version-control.md) | `—` | docs | — | — |
 | [DEV-LOG-009: llama.cpp v0.2.0 升级执行（UPGRADE_SOP 首次实战）](DEV-LOG-009-v020-upgrade.md) | `—` | docs | — | — |
@@ -79,8 +89,10 @@
 | [DEV-LOG-012: D6/D7 升级路线厘清 + 影响面反查 + 盲区扫描](DEV-LOG-012-d6-d7-roadmap-and-impact.md) | `—` | docs | — | — |
 | [DEV-LOG-013: 吃狗粮**首次成批执行** —— 卡区建立 · 出网档派发 · 反例注入 · 监测机制核对](DEV-LOG-013-dogfood-execution.md) | `—` | docs | — | — |
 | [DEV-LOG-014: 待裁 4 点的细化调研与执行 —— B1 双卡 · O-41 拆分 · O-46 负向验证 · P2-3 出网档别名](DEV-LOG-014-decision-refinement.md) | `—` | docs | — | — |
-| [docs/ 框架与模型调研分类索引（2026-09-09）](FRAMEWORK-INDEX.md) | `—` | docs | — | — |
-| [SSH + opencode 远程调用配置排查记录](SSH_OPENCODE_SETUP.md) | `—` | docs | — | — |
+| [DEV-LOG-015: 无审查 Qwen3.8-Flash 1M 从手工容器转入统一配方（A/B 两站）](DEV-LOG-015-halogen-uncensored-1m.md) | `—` | docs | — | — |
+| [DEV-LOG-016: halogen 0.19.1 B 站影子验证（EV-16）](DEV-LOG-016-halogen-0191-shadow.md) | `—` | docs | — | — |
+| [FRAMEWORK-INDEX](FRAMEWORK-INDEX.md) | `docs-framework-index` | docs | superseded | 2026-09-09 |
+| [SSH_OPENCODE_SETUP](SSH_OPENCODE_SETUP.md) | `docs-ssh-opencode-setup` | runbook | superseded | 2026-07-30 |
 | [V4-Flash-0731 加载崩溃根因分析（2026-09-08）](V4-Flash-0731加载崩溃根因分析_20260908.md) | `—` | docs | — | — |
 | [V4 复现：无 rpccache 与环网异常落档（2026-09-08）](V4复现-无rpccache与环网异常落档_20260908.md) | `—` | docs | — | — |
 | [llama 后端来源溯源分析（2026-09-08）](llama后端来源溯源分析_20260908.md) | `—` | docs | — | — |
@@ -129,18 +141,33 @@
 | [主控站操作 A/B 两个工作站 Claude Code 的便捷方式调研](research/2026-11-02_主控站操作AB站ClaudeCode方式调研.md) | `—` | docs | — | — |
 | [多站接入 IM 桥接：实例隔离问题与备选方案调研](research/2026-11-02_多站IM桥接实例隔离与备选方案调研.md) | `—` | docs | — | — |
 | [文档分类归档与检索：是否需要 RAG / 知识图谱](research/2026-11-03_文档分类归档与检索_RAG与知识图谱选型调研.md) | `research-doc-archival-retrieval-rag-kg-2026-11-03` | research | done | 2026-11-03 |
+| [Strata 引擎调研：单机 MoE 能力边界与集群定位](research/2026-11-04_Strata引擎调研_单机MoE与集群定位.md) | `research-strata-engine-2026-11-04` | research | done | 2026-11-04 |
+| [donsetch 工作站 agent CLI 评估：值不值得装](research/2026-11-04_donsetch工作站agent-CLI评估.md) | `research-donsetch-agent-cli-2026-11-04` | research | done | 2026-11-04 |
+| [halogen 无审查 Qwen3.8-Flash 试点（B 站）](research/2026-11-05_halogen无审查Qwen3.8-Flash-B站试点.md) | `research-halogen-uncensored-qwen38-2026-11-05` | research | done | 2026-11-05 |
+| [abliterated 权重写含 `</parameter>` 的文件时参数丢失 —— 根因与解决方案调研](research/2026-11-12_abliterated工具参数协议冲突_调研.md) | `research-abliterated-tool-param-2026-11-12` | research | done | 2026-11-12 |
+| [halogen qwen3.8-flash 多并发：第二容器可行性与单容器多槽实测](research/2026-11-12_halogen多并发_第二容器可行性实测.md) | `—` | docs | — | — |
+| [A 站无审查 Qwen3.8-Flash（1M 档）幻觉率过高 —— 调研](research/2026-11-13_A站无审查Qwen3.8-Flash幻觉率过高调研.md) | `research-halogen-abl-1m-hallucination-2026-11-13` | research | done | 2026-11-13 |
+| [JEV 这类决策模型能否在本集群部署 —— 调研](research/2026-11-14_JEV类决策模型集群部署可行性调研.md) | `research-jev-decision-model-cluster-feasibility-2026-11-14` | research | done | 2026-11-14 |
+| [上游 issue 数据点：GLM-5.3-Flash 1M ctx 在 gfx1151（Vulkan+RPC）上不可用](research/2026-11-16_上游issue数据点_GLM1M长上下文Vulkan.md) | `upstream-datapoint-glm5-1m-vulkan-2026-11-16` | research | published | 2026-11-16 |
+| [长上下文单张量超 4 GiB（GLM 1M）—— 社区同类问题与解法调研](research/2026-11-16_长上下文单张量超4GiB社区案例与解法调研.md) | `research-longctx-single-alloc-4gib-2026-11-16` | research | done | 2026-11-16 |
+| [2026-11-22_Agent编排技术选项_无人模式与图状态与ACP](research/2026-11-22_Agent编排技术选项_无人模式与图状态与ACP.md) | `research-agent-orchestration-options-2026-11-22` | research | done | 2026-11-22 |
+| [DSpark 投机解码在 RPC 双机落地 —— 0731 实测 + GLM-5.3 加速面复核](research/2026-11-22_DSpark投机解码RPC落地与GLM加速面.md) | `research-dspark-rpc-0731-2026-11-22` | research | done | 2026-11-22 |
+| [DeepSeek-V4-Flash-0731 剪枝/量化版本调研与 REAP-K216 单站实测](research/2026-12-02_DeepSeek-V4-Flash-REAP剪枝量化调研与K216实测.md) | `research-dsv4-reap-k216-2026-12-02` | research | done | 2026-12-02 |
+| [GLM-5.3-Flash-Coder-RCO-152E 剪枝量化版调研与 A 站单机实测](research/2026-12-02_GLM-5.3-Flash-RCO-152E剪枝量化调研与A站实测.md) | `research-glm53-rco152e-2026-12-02` | research | done | 2026-12-02 |
+| [StrixFold 在本集群的部署可行性调研与方案](research/2026-12-11_StrixFold本集群部署可行性调研与方案.md) | `research-strixfold-2026-12-11` | research | done | 2026-12-11 |
+| [strix-halo-engine-lab 在本集群的部署可行性调研](research/2026-12-11_strix-halo-engine-lab本集群部署可行性调研.md) | `research-strix-halo-engine-lab-2026-12-11` | research | done | 2026-12-11 |
 | [station-bin 脚本密钥脱敏影响并列清单（2026-09-13）](security/2026-09-13_station-bin_密钥脱敏影响清单.md) | `—` | docs | — | — |
 | [安全处置：密钥轮换清单（2026-09-13）](security/2026-09-13_密钥轮换清单.md) | `—` | docs | — | — |
 | [OpenRouter 多账户配额分配与调配 —— 方案设计（2026-09-21）](security/2026-09-21_OpenRouter多账户配额分配与调配设计.md) | `—` | docs | — | — |
 | [OpenRouter 数据策略与隐私开关 —— 核对与实测（P1，2026-09-21）](security/2026-09-21_OpenRouter数据策略与隐私开关核对.md) | `—` | docs | — | — |
 | [ZDR 可行性裁定与影响面清单（P5，2026-09-21）](security/2026-09-21_ZDR可行性裁定与影响面.md) | `—` | docs | — | — |
 | [scrubber 规则扩充裁定与影响面（2026-09-21）](security/2026-09-21_scrubber规则扩充裁定与影响面.md) | `—` | docs | — | — |
-| [三机推理集群使用手册](三机推理集群使用手册.md) | `—` | docs | — | — |
-| [三调研报告审计 — 断言追踪 / 引用核验 / 逻辑链 / 决策依据 / 幻觉排除](三调研报告审计.md) | `—` | docs | — | — |
-| [AMD Ryzen AI Max+ 395 多机分布式推理完整技术文档](分布式推理.md) | `—` | docs | — | — |
-| [双机部署剩余优化空间评估](双机剩余优化空间评估.md) | `—` | docs | — | — |
-| [A 站双端点部署与 opencode 混合框架调研报告（三机群形态更新版）](双端点部署与opencode混合框架调研.md) | `—` | docs | — | — |
-| [A/B 双机分布式推理提速调研报告](提速调研报告.md) | `—` | docs | — | — |
+| [三机推理集群使用手册](三机推理集群使用手册.md) | `docs-cluster-handbook` | handbook | active | 2026-10-01 |
+| [三调研报告审计](三调研报告审计.md) | `docs-three-research-audit` | audit | historical | 2026-08-28 |
+| [分布式推理](分布式推理.md) | `docs-distributed-inference-guide` | guide | active | 2026-08-27 |
+| [双机剩余优化空间评估](双机剩余优化空间评估.md) | `docs-dual-node-optimization-assessment` | assessment | historical | 2026-08-28 |
+| [双端点部署与opencode混合框架调研](双端点部署与opencode混合框架调研.md) | `docs-dual-endpoint-opencode-research` | research | historical | 2026-09-01 |
+| [提速调研报告](提速调研报告.md) | `docs-acceleration-research-report` | research | superseded | 2026-08-27 |
 | [派生视图：端口分配（只读）](派生视图_端口分配.md) | `—` | docs | — | — |
 
 ## spec/
@@ -222,6 +249,10 @@
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
 | [实施计划：D7-P3-1 权限模型（PERM-1..4 + 真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/IMPLEMENTATION.md) | `d7-p3-1-permissions-IMPLEMENTATION` | implementation | verified | 2026-12-12 |
 | [调研：D7-P3-1 权限模型（L2 只读凭据 → 可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/RESEARCH.md) | `d7-p3-1-permissions-RESEARCH` | design | draft | 2026-12-11 |
+| [审查验收 Checklist：O-191 D7-P3-2 多判官编排（Council）](../spec/d6-agent-standard/specwf/d7-p3-2-council/CHECKLIST.md) | `d7-p3-2-council-CHECKLIST` | design | accepted | 2026-12-13 |
+| [设计：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/DESIGN.md) | `d7-p3-2-council-DESIGN` | design | draft | 2026-12-13 |
+| [实现：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/IMPLEMENTATION.md) | `d7-p3-2-council-IMPLEMENTATION` | design | draft | 2026-12-13 |
+| [调研：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/RESEARCH.md) | `d7-p3-2-council-RESEARCH` | design | draft | 2026-12-13 |
 | [设计文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/DESIGN.md) | `d6-strong-accept-DESIGN` | design | verified | 2026-09-09 |
 | [实施文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/IMPLEMENTATION.md) | `d6-strong-accept-IMPLEMENTATION` | implementation | verified | 2026-09-09 |
 | [调研文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/RESEARCH.md) | `d6-strong-accept-RESEARCH` | design | draft | 2026-09-09 |
@@ -272,7 +303,7 @@
 | [RPC 串行跨链问题的社区优化调研](../spec/rpc-optimization/research/RPC串行跨链社区优化调研.md) | `—` | spec | — | — |
 | [llama.cpp RPC 协议瓶颈专项调研](../spec/rpc-optimization/research/RPC协议瓶颈调研.md) | `—` | spec | — | — |
 | [C 站（seaviv）安装与配置落档](../spec/station-c/DEPLOYMENT.md) | `—` | spec | — | — |
-| [上游跟踪台账：llama.cpp PR/Issue 状态 + 集群引擎基线（单一真源）](../spec/upstream-tracker/TRACKER.md) | `—` | spec | — | — |
+| [TRACKER](../spec/upstream-tracker/TRACKER.md) | `—` | spec | — | — |
 | [ADR-<NNNN>: <决策标题>](../spec/vulkan-version-control/ADR_TEMPLATE.md) | `ADR-<NNNN>` | adr | proposed | YYYY-MM-DD |
 | [审查验收 Checklist：Vulkan 后端版本控制](../spec/vulkan-version-control/CHECKLIST.md) | `vulkan-version-control-CHECKLIST` | design | pending | 2026-08-27 |
 | [审查验收 Checklist：<feature_name>](../spec/vulkan-version-control/CHECKLIST_TEMPLATE.md) | `<feature-kebab>-CHECKLIST` | design | pending | YYYY-MM-DD |

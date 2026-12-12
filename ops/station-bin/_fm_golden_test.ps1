@@ -72,6 +72,8 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 'Resolve-SelfReviewGuard',
 # D7-P3-2 (2026-09-26): **编排层 —— 谁审谁** 的选择器（纯函数）。
 'Select-Reviewer',
+# D7-P3-2 (2026-12-13): **多判官** —— 结果三态判定 + judges[] 单条投影（两个纯函数）。
+'Resolve-CouncilOutcome', 'ConvertTo-JudgeRunEntry',
 # A1 / ADR-0009 §2 (2026-09-29): **D6/D7 层级归属**的求值本体（纯函数：只吃三个布尔 ⇒ 可离线单测）。
 'Resolve-D6D7Boundary',
 # O-124 (2026-09-30): 批报告取【实际执行站】的判定本体（纯函数：只吃日志行数组 ⇒ 可离线单测）。
@@ -758,7 +760,10 @@ $ocMatch = @($ast.FindAll({ param($n)
             $n.Right.Extent.Text -match 'opencode/' }, $true))
 Assert-True "gate: AST 中不再存在 `-match '<...>opencode/' 形式的判据(注释不算) —— 实测 $($ocMatch.Count) 处" ($ocMatch.Count -eq 0)
 $gateCalls = ([regex]::Matches($cliText, 'Get-SensitivityBackendReject -sensitivity')).Count
-Assert-True "gate: Get-SensitivityBackendReject 调用点 = 6(实测 $gateCalls) ⚠ 增删闸须同步改本数" ($gateCalls -eq 6)
+# ★ D7-P3-2（2026-12-13）：6 → 8 —— 两处新增都是**有意的**：
+#   ⑦ Council 逐判官敏感度门（不同判官的 egress/compliance 不同 ⇒ 不能只过主判官再复制结论）；
+#   ⑧ `Select-Reviewer` 的**候选筛选用**敏感度判据（修既有缺陷：避让换到出网判官后不再过门）。
+Assert-True "gate: Get-SensitivityBackendReject 调用点 = 8(实测 $gateCalls) ⚠ 增删闸须同步改本数" ($gateCalls -eq 8)
 Assert-True "gate: review 闸已接线 compliance(调用 Get-JudgeComplianceReject)" ($cliText -match 'Get-JudgeComplianceReject -judge')
 Assert-True "gate: review 闸已接线 judge 属性(调用 Get-JudgeEgress)" ($cliText -match 'Get-JudgeEgress \$judge')
 
@@ -1915,7 +1920,9 @@ Assert-True "cc-24 接线：review.json 写契约段（**两处**写点都带）
     ([regex]::Matches($content, "\`$review\['contract'\] = \`$ccSection")).Count -ge 2)
 Assert-True "cc-25 接线：契约段由**校验器 + 综合器**共同产出" (
     $content -match 'Test-ConclusionContract -Verdict \(\[string\]\$judgeObj\.verdict\)' -and
-    $content -match 'merged = \(Merge-JudgeFindings -Verdicts @\(\$judgeObj\)\)')
+    # D7-P3-2（2026-12-13）：喂给综合器的 verdict 集合已从单元素改为 `$mergedVerdicts`
+    #   （N=1 时它就是 @($judgeObj)；N>1 时是成功判官的数组）—— 断言随实现同步升级。
+    $content -match 'merged = \(Merge-JudgeFindings -Verdicts \$mergedVerdicts\)')
 # ⚠ 必须用 UTF-8 **显式**读模板：PS 5.1 的 `Get-Content` 默认按系统 ANSI(GBK) 解码 ⇒ 中文会乱码
 #   ⇒ 对中文关键字做正则会**假红**（本夹具顶部记过同族坑）。
 $ccTmpl = [System.IO.File]::ReadAllText((Join-Path (Split-Path $cli) 'review\judge-prompt.tmpl'),
@@ -2005,10 +2012,12 @@ Assert-True "sr-13 有显式放行通道（不是偷偷放行）" (
 # ⑬ D7-P3-2（2026-09-26）：**编排层 —— 谁审谁**（自动避让，而非只拒）
 # 为什么要有：`D7-P3-1` 的门只"拒"，**没解决"该谁审"**（实测 review 覆盖 2/246）⇒ 本组守"换得对"。
 $jT = [ordered]@{
-    'ultra'       = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free' }
-    'main'        = @{ egress = $false; id = 'main-opencode-cli' }
-    'm27'         = @{ egress = $false; id = 'local/m27-q4ks' }
-    'rpc-v4flash' = @{ egress = $false; id = 'cluster-v4flash' }
+    # ★ D7-P3-2（2026-12-13）：补 `compliance` —— `Select-Reviewer` 现在**参与敏感度筛选**
+    #   （真实 `JUDGE_TABLE` 每条都声明它；缺声明 ⇒ fail-closed 拒，见 cj-16）。
+    'ultra'       = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; compliance = 'public,sanitized' }
+    'main'        = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all' }
+    'm27'         = @{ egress = $false; id = 'local/m27-q4ks'; compliance = 'all' }
+    'rpc-v4flash' = @{ egress = $false; id = 'cluster-v4flash'; compliance = 'all' }
 }
 $s1 = Select-Reviewer -ProducerModel 'local/m27-q4ks' -Table $jT -PreferAlias 'm27' -Sensitivity 'public'
 Assert-True "sel-1 ★原选中与产出者同名 ⇒ **被排除**，自动改选" ($s1['ok'] -and $s1['alias'] -ne 'm27', $s1['alias'])
@@ -2024,7 +2033,7 @@ $s3 = Select-Reviewer -ProducerModel 'local/gpt-oss-20b' -Table $jT -PreferAlias
 Assert-True "sel-5 ★原选中**可用时保持不变**（尊重卡/命令行的显式选择）" ($s3['alias'] -eq 'm27')
 $s4 = Select-Reviewer -ProducerModel 'local/gpt-oss-20b' -Table $jT -PreferAlias 'nope' -Sensitivity 'public'
 Assert-True "sel-6 prefer 是无效 alias ⇒ 仍能选出（不因 prefer 错而失败）" ($s4['ok'] -and $s4['alias'])
-$onlySelf = [ordered]@{ 'a' = @{ egress = $false; id = 'local/x' }; 'b' = @{ egress = $true; id = 'openrouter/y/x' } }
+$onlySelf = [ordered]@{ 'a' = @{ egress = $false; id = 'local/x'; compliance = 'all' }; 'b' = @{ egress = $true; id = 'openrouter/y/x'; compliance = 'public' } }
 $s5 = Select-Reviewer -ProducerModel 'local/x' -Table $onlySelf -PreferAlias 'a' -Sensitivity 'public'
 Assert-True "sel-7 ★全部候选都被排除 ⇒ **ok=false**（fail-closed，不偷偷放行）" (-not $s5['ok'], $s5['reason'])
 $s6 = Select-Reviewer -ProducerModel 'local/m27-q4ks' -Table $jT -PreferAlias 'm27' -Sensitivity 'public'
@@ -2036,6 +2045,75 @@ Assert-True "sel-10 接线：换过之后**重新过一遍**门（不是换完�
     $content -match '\$sg2 = Resolve-SelfReviewGuard' -and $content -match "if \(\`$sg2\['ok'\]\)")
 Assert-True "sel-11 留痕：review.json 记 `switched_from`（未换 = 空串）" (
     $content -match "switched_from = \`$switchedFrom")
+
+# ⑭ D7-P3-2（2026-12-13）：**多判官（Council）** —— 选择器 N 化 + 三态判定 + judges[] 投影
+# 为什么要有：`merged.judges` 此前恒 1（站上单判官）⇒ 本组守"N 个真判官"与"失败如实报"。
+$s7 = Select-Reviewer -ProducerModel 'local/gpt-oss-20b' -Table $jT -PreferAlias 'm27' -Sensitivity 'public' -Count 2
+Assert-True "cj-1 Count=2 ⇒ 返回 2 个 picks（排序与 Count=1 同源）" (
+    $s7['ok'] -and @($s7['picked']).Count -eq 2 -and -not $s7['short'])
+$s1c = Select-Reviewer -ProducerModel 'local/gpt-oss-20b' -Table $jT -PreferAlias 'm27' -Sensitivity 'public'
+Assert-True "cj-2 Count=1 与旧返回**兼容**（alias = picks[0].alias；picked 只增不改）" (
+    $s1c['alias'] -eq @($s7['picked'])[0].alias -and @($s1c['picked']).Count -eq 1)
+# ★ 同 id 去重：ultra 与 free-1m 同 id ⇒ 只留一个（同一模型审两次 ≠ 两个判官）
+$jTdup = [ordered]@{
+    'ultra'   = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; compliance = 'public,sanitized' }
+    'free-1m' = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; compliance = 'public,sanitized' }
+    'main'    = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all' }
+}
+$s8 = Select-Reviewer -ProducerModel 'local/x' -Table $jTdup -PreferAlias 'ultra' -Sensitivity 'public' -Count 3
+$dupUltra = @($s8['picked'] | Where-Object { $_.id -eq 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free' })
+Assert-True ("cj-3 ★同 id 去重：ultra/free-1m 只算一个判官 (actual=" + $dupUltra.Count +
+             "; picked=" + ((@($s8['picked']) | ForEach-Object { $_.alias }) -join ',') + ")") ($dupUltra.Count -eq 1)
+Assert-True "cj-4 候选不足 N ⇒ short=true 且 picks **如实短**（不重复凑数）" (
+    $s8['short'] -and @($s8['picked']).Count -eq 2)
+# ★ D7-P3-2（2026-12-13）：**敏感度参与候选筛选** —— 修既有缺陷（避让换到出网判官后不再过门）
+$s10 = Select-Reviewer -ProducerModel 'local/m27-q4ks' -Table $jT -PreferAlias 'm27' -Sensitivity 'local-only'
+Assert-True ("cj-15 ★local-only ⇒ 候选池**不含出网判官**（避让不可能换到出网） alias=" + $s10['alias'] +
+             "; rejected=" + (@($s10['rejected']) -join ' ')) (
+    $s10['ok'] -and (@('main', 'rpc-v4flash') -contains $s10['alias']) -and
+    ((@($s10['rejected']) -join ' ') -match 'ultra\(档位不合规'))
+$jTnoComp = [ordered]@{ 'x' = @{ egress = $false; id = 'local/x' } }
+$s11 = Select-Reviewer -ProducerModel 'local/y' -Table $jTnoComp -PreferAlias 'x' -Sensitivity 'public'
+Assert-True "cj-16 ★compliance 缺失 ⇒ 候选被拒（fail-closed，不默认放行）" (
+    -not $s11['ok'], (@($s11['rejected']) -join ' '))
+# 三态判定（all / partial / none）—— `succeeded` 永远 = 实际成功数
+$cjAll = Resolve-CouncilOutcome -Planned 2 -Judges @(
+    @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'ok' })
+Assert-True "cj-5 全成功 ⇒ mode=all / succeeded=2 / failed 空" (
+    $cjAll.mode -eq 'all' -and $cjAll.succeeded -eq 2 -and @($cjAll.failed).Count -eq 0 -and -not $cjAll.partial)
+$cjPart = Resolve-CouncilOutcome -Planned 2 -Judges @(
+    @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'unparseable' })
+Assert-True "cj-6 ★部分失败 ⇒ mode=partial + failed **点名**（不得读成一致通过）" (
+    $cjPart.mode -eq 'partial' -and $cjPart.succeeded -eq 1 -and ((@($cjPart.failed)) -join ',') -eq 'b' -and $cjPart.partial)
+$cjNone = Resolve-CouncilOutcome -Planned 2 -Judges @(
+    @{ alias = 'a'; status = 'call_failed' }, @{ alias = 'b'; status = 'unparseable' })
+Assert-True "cj-7 全失败 ⇒ mode=none / succeeded=0（空集不许读成没问题）" (
+    $cjNone.mode -eq 'none' -and $cjNone.succeeded -eq 0)
+$cjGate = Resolve-CouncilOutcome -Planned 3 -Judges @(
+    @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'gate_rejected' }, @{ alias = 'c'; status = 'ok' })
+Assert-True "cj-8 门剔除者：不计入 succeeded，但计入 failed（点名可见）" (
+    $cjGate.succeeded -eq 2 -and ((@($cjGate.failed)) -join ',') -eq 'b' -and $cjGate.partial)
+# judges[] 单条投影（唯一形状定义点）
+$cjEntry = ConvertTo-JudgeRunEntry -Run @{ alias = 'a'; id = 'x/y'; status = 'ok'; verdict = 'accept'
+    findings_count = 2; contract_ok = $true; contract_reasons = @(); call_code = 0; retries = 0
+    elapsed_s = 5; capability = @{ transport = 'egress' }; snapshot_status = 'n/a'; loaded_match = 'none' }
+$cjKeyCount = @($cjEntry.Keys).Count
+Assert-True ("cj-9 投影：13 键齐 + 值域直通 (actual=" + $cjKeyCount + "; alias=" + [string]$cjEntry['alias'] +
+             "; verdict=" + [string]$cjEntry['verdict'] + ")") (
+    $cjKeyCount -eq 13 -and [string]$cjEntry['alias'] -eq 'a' -and [string]$cjEntry['verdict'] -eq 'accept')
+$cjEntry2 = ConvertTo-JudgeRunEntry -Run @{ alias = 'b'; id = 'z'; status = 'gate_rejected' }
+Assert-True "cj-10 投影：gate_rejected 缺键 ⇒ 默认值（status 自证没跑，不假装跑过）" (
+    $cjEntry2.status -eq 'gate_rejected' -and $cjEntry2.verdict -eq '' -and
+    $cjEntry2.findings_count -eq 0 -and -not $cjEntry2.contract_ok)
+# 接线（防"改了选择器但没接进 N 判官路径"）
+Assert-True "cj-11 接线：N>1 路径存在（COUNCIL 段 + 全剔除 fail-closed）" (
+    $content -match 'COUNCIL: planned=' -and $content -match 'COUNCIL_NO_ELIGIBLE_JUDGE')
+Assert-True "cj-12 ★schema 不变钉：N=1 不落 judges 键（两处写点都有 `judgesN -gt 1` 守卫）" (
+    ([regex]::Matches($content, "if \(\`$judgesN -gt 1\)")).Count -ge 2)
+Assert-True "cj-13 接线：judges_planned 只在 N>1 落" (
+    $content -match "review\['metadata'\]\['judges_planned'\] = \`$judgesN")
+Assert-True "cj-14 接线：盲判逐判官（blind.judges 只在 N>1 落）" (
+    $content -match 'BLIND_COUNCIL: status=' -and $content -match 'judges = @\(\$blindStats\)')
 
 # --- ★★ A1 (2026-09-29): D6/D7 分界判据求值（ADR-0009 §2 三分支）---
 #   为什么: A1 的实质 = "**派发前**对三判据求值 ⇒ 唯一归属"；而"**互斥且穷尽**"是它的**全部价值**
