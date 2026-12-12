@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.10
+version: 1.11
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -527,6 +527,19 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R22 | P3（登记） | **`30-d7.ps1` 非自包含**：`Test-Perm3Input` 依赖 agent-cli.ps1 的 `Get-Sha256Text`（盲判 hash 校验）——`AGENT_CLI_LIBS` dot-source 顺序下可用；**独立加载 30-d7** 时该检查会异常（本轮枚举脚本实测伪影）。夹具拼接两文件 ⇒ 无此问题。登记为 lib 自包含性观察 |
 | #R23 | P3（登记） | `Get-InputHash`/`Test-Perm3Input` 对 null manifest 条目走异常路径（非 Stop 宿主下结果方向正确但依赖宿主偏好）。接线面 manifest 恒为 `New-ManifestEntry` 产物 ⇒ 无实害；判据库 null 防御统一列为后续待办（本轮只修有真实场景的 #R21） |
 | #R24 | — | **正面核验（Python 消费者零影响）**：`agent_pair_audit.py` 全 `get` 容忍缺键、不读 permission/input_manifest/capability/blind 新键；`rpc_docs.py` J-2（`cross_input_verdict`）只吃 sha 参数。真跑枚举：PERM-1/3/4 缺键 ⇒ unknown/n/a；全 legacy 输入下 `Get-PermissionSection` 返回四 unknown/n/a + checked_at；盲判 hash 四场景（ok/empty/wrong/no-text）= pass/fail/fail/fail 全对 |
+
+### 13.13 RULE-5 第八轮复审（跨站一致性）回写（2026-12-12，v1.11）
+
+复审范围：PERM 体系跨 A/B/C 三站的行为一致性——判据本体执行位置、快照采集脚本跨站环境差异、8080 契约端口、模型 id 形态跨站匹配。报告 [rule5-round8](../_review/2026-12-12_rule5_round8.md)。
+
+| # | 级别 | 内容与结论 |
+|---|---|---|
+| #R25 | — | **判据本体无跨站差异（结构事实）**：PERM-1..4 全部在**主控站进程**内执行（agent-cli.ps1 单文件 wrapper，判据函数不推站）⇒ 判据语义天然跨站一致；跨站差异只在**运行时输入面**（快照采集/判官调用） |
+| #R26 | — | **三站快照真跑实测（本轮核心）**：`_models_snapshot.sh`（当前版本）推 A/B/C 三站各跑一次（各自 8080）——A（scott-lau-NEX）/B（scott-lau-GTR-Pro）**输出完全一致**（status=ok、`models=[{id: halogen-qwen3.8-flash-next, loaded: true, ctx: 1048576}]`、source=`/v1/models+active-generations`，两站同加载同模型）；C（seaviv）8080 无引擎 ⇒ **status=unknown、source=/v1/models**（fail-closed 不猜 ✓）。三站 python3/curl 环境齐备 |
+| #R27 | — | **PERM-4 跨站匹配一致**：A/B 站 id（`halogen-` 前缀）归一后与判官 id 互为后缀 ⇒ suffix ⇒ pass；C 站 unknown ⇒ PERM-4 unknown——三站行为符合各自事实、口径统一（R4 `MATCH_HALOGEN=suffix` 实测 + 本轮三站实测互证）。脚本输出的空 `station` 字段被 `Get-LoadedSnapshot` 的 `station = $Station` 覆盖 ⇒ 落盘值正确（中间态无实害） |
+| #R28 | — | **8080 契约端口复核**：`Get-ReviewLoadedSnapshot` 硬编码 `-Port 8080` 与 `inventory/ports.yaml`（8080 = 本地推理引擎 API 面，scope [A,B,C]，三站一致）真值一致 ✓；C 站 8742/8743 是**测试容器临时端口**（非契约），U-11 登记不变 |
+| #R29 | P3（登记） | **llama-server 形态跨站未实测**：当前 A/B/C 的 8080 后端均为 halogen 形态（studio 端点族）；`/slots` 回退路径（R1 #5）只有静态审查 + C 站无引擎时的部分验证，**无 llama-server 在位的三站真跑**。触发条件：任一站以 llama-single/llama-server 形态加载时补测（同 O-146 形态族登记口径） |
+| #R30 | P3（登记） | **egress 判官跨站 opencode 版本差异未实测**：`Invoke-Judge egress` 推远端脚本跑站上 opencode——三站 opencode 版本/配置差异属 U-12 同族边界，本轮无 opencode 在位的站可实测。与 U-3 probe（键名/优先级）互补，登记待办 |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |

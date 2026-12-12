@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-CHECKLIST
 type: design
-version: 1.7
+version: 1.8
 status: accepted
 date: 2026-12-12
 depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
@@ -34,10 +34,15 @@ upstream: null
 >   在 Stop 宿主抛异常 ⇒ null 防御 ⇒ unknown（对齐 §3.8「缺 ⇒ 不判」口径）⇒ 夹具读数 763→765（+2）；
 >   Python 消费者零影响实测（agent_pair_audit 全 get 容忍、不读新键）；#R22 lib 非自包含、
 >   #R23 null 条目异常路径（登记）。
+> **v1.8（RULE-5 第八轮复审回填 · 跨站一致性，2026-12-12）**: **三站快照真跑实测**——A/B 站
+>   （同加载 halogen-qwen3.8-flash-next）输出形状/source 完全一致（status=ok、ctx=1048576、
+>   `/v1/models+active-generations`）；C 站 8080 无引擎 ⇒ status=unknown（fail-closed 不猜 ✓）；
+>   PERM-4 跨站匹配一致（A/B suffix ⇒ pass、C unknown）；脚本空 `station` 被 PS 侧覆盖 ⇒ 落盘
+>   值正确。C-31/C-54 证据同步。
 > **Spec 步骤**: Step 7-8、10
-> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.10 `verified`
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.11 `verified`
 > **基于设计**: [DESIGN.md](./DESIGN.md) v1.10 `verified`
-> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)；[RULE-5 第七轮](../_review/2026-12-12_rule5_round7.md)
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)；[RULE-5 第五轮](../_review/2026-12-12_rule5_round5.md)；[RULE-5 第六轮](../_review/2026-12-12_rule5_round6.md)；[RULE-5 第七轮](../_review/2026-12-12_rule5_round7.md)；[RULE-5 第八轮](../_review/2026-12-12_rule5_round8.md)
 > **代码基线**: `afafdde4`（Step 7 落盘时；实施提交另记）
 > **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
 
@@ -125,7 +130,7 @@ upstream: null
 | C-28 | PERM-3 card 正例绿 | 1500/1100 真卡 | 判 pass（N1 回归钉） | ☑ | golden 1500/1100 card 正例 |
 | C-29 | PERM-4 反例红 | `ok+none`、无快照 | 分别 fail / n/a | ☑ | golden PERM-4 5 条；Round4 #R10 另补 `Resolve-LoadedMatch` 8 条行为断言（`loaded=false`/缺字段/混合列表 ⇒ none） |
 | C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☑ | golden capability 3 条 |
-| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true） |
+| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true）；**Round8 三站真跑**：A/B 站（同加载 halogen-qwen3.8-flash-next）输出形状/source 完全一致，C 站 8080 无引擎 ⇒ unknown（fail-closed 不猜 ✓） |
 | C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☑ | Step 9 §2 RED 读数 677/22 |
 | C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 765/0 |
 
@@ -159,7 +164,7 @@ upstream: null
 | C-51 | 语法/BOM | `py ops/rpc_check.py --only syntax,ps1-bom` | 0 失败 | ☑ | syntax/ps1-bom PASS |
 | C-52 | 快速门禁 | `py ops/rpc_check.py --quick` | 红灯 0（黄灯如实登记） | ☑ | quick PASS 44/2/0 |
 | C-53 | 文档门禁 | `--only doc-index,doclinks,doc-frontmatter,md-tables` | 全绿 | ☑ | doc-index/doclinks/doc-frontmatter/md-tables PASS |
-| C-54 | 真实 review 读数（A1/A2） | 真跑 1 次 review | 快照 `ok`；同产物两次 `input_hash` 同值 | ☑ | 真实 review：快照 n/a；两次 input_hash 同值（同产物） |
+| C-54 | 真实 review 读数（A1/A2） | 真跑 1 次 review | 快照 `ok`；同产物两次 `input_hash` 同值 | ☑ | 真实 review：快照 n/a；两次 input_hash 同值（同产物）；Round8 三站快照实测：PERM-4 跨站匹配一致（A/B suffix pass / C unknown） |
 | C-55 | 真实 task 读数（A1/A6） | 真跑 1 次 `local/*` task | `run.json` 有快照；egress 路无 | — | U-11：C 站 8742 ≠ 契约 8080；快照函数级真跑已过 |
 | C-56 | 存量零行为变化（A4） | 老卡复评 | 除新增段外逐字一致 | ☑ | additive；既有字段逐字未改（代码审阅） |
 | C-57 | 性能上限 | 计时/日志 | 哈希 <2ms、快照 ≤8s、无重复判官调用 | ☑ | 2 次哈希 + ≤1 SSH；profile 仅 1 次 |

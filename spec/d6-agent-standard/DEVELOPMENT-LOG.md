@@ -2248,6 +2248,24 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   文档 IMPLEMENTATION **v1.10**（§13.12）/ CHECKLIST **v1.7**（C-45 补强）
   （DESIGN/ARCHITECTURE 口径零变化不动）；报告 [rule5-round7](specwf/_review/2026-12-12_rule5_round7.md)。
 
+- **2026-12-12 — O-190 RULE-5 第八轮复审（跨站一致性）**：结构事实 = PERM-1..4 判据函数全部在
+  **主控站进程**内执行（agent-cli.ps1 单文件 wrapper，判据不推站）⇒ 判据语义天然跨站一致；
+  跨站差异只在运行时输入面。**三站快照真跑实测（本轮核心）**：当前 `_models_snapshot.sh` 推
+  A/B/C 各跑一次（各自 8080）——A（scott-lau-NEX）/B（scott-lau-GTR-Pro）**输出完全一致**
+  （status=ok、`models=[{id: halogen-qwen3.8-flash-next, loaded: true, ctx: 1048576}]`、
+  source=/v1/models+active-generations，两站同加载同模型）；C（seaviv）8080 无引擎 ⇒
+  **status=unknown、source=/v1/models**（fail-closed 不猜 ✓，U-5 同族语义实测印证）。
+  PERM-4 跨站匹配一致：A/B 站 `halogen-` 前缀 id 归一后与判官 id 互为后缀 ⇒ suffix ⇒ pass
+  （R4 MATCH_HALOGEN=suffix + 本轮三站互证）；C unknown ⇒ PERM-4 unknown。脚本空 `station`
+  被 Get-LoadedSnapshot 的 `station = $Station` 覆盖 ⇒ 落盘值正确。8080 硬编码与 ports.yaml
+  「scope [A,B,C] 三站一致」真值一致 ✓（8742/8743 = 测试容器临时端口，U-11 不变）。
+  #R29（登记）：llama-server 形态跨站未实测（/slots 回退只有静态审查；触发 = 任一站
+  llama-single 加载时补测，同 O-146 口径）。#R30（登记）：egress 判官跨站 opencode 版本
+  差异未实测（U-12 同族）。本轮**零代码变更**：golden 765/0、lib ALL PASS、CHECKLIST 重数
+  71 = 68 勾 / 3 破折 / 0 空 / 0 叉。文档 IMPLEMENTATION **v1.11**（§13.13）/ CHECKLIST
+  **v1.8**（C-31/C-54 补强）（DESIGN/ARCHITECTURE 不动）；
+  报告 [rule5-round8](specwf/_review/2026-12-12_rule5_round8.md)。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）
