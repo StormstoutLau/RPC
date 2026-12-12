@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-DESIGN
 type: design
-version: 1.8
+version: 1.9
 status: verified
 date: 2026-12-11
 depends: [d7-p3-1-permissions-RESEARCH, d6-agent-standard-OPEN-ISSUES]
@@ -146,7 +146,7 @@ upstream: null
 
 - **id 归一匹配**（记 `match ∈ {exact, suffix, none}`）：`normalize(x) = 小写(x)` 取最后一个 `/` 与 `:` **之后**的子串；先 exact，再做**双向后缀包含**（一方以另一方结尾）；都不中 ⇒ `none`（不猜）。
 - 落点：`task` 路径 ⇒ `run.json.loaded_snapshot`；`review` 路径 ⇒ `review.json.metadata.judge_loaded_snapshot`。
-- 判据 **PERM-4（已加载真值）**：快照不存在 ⇒ `n/a`（不红、不计入通过率）；`status=unknown` ⇒ `unknown`；`status=ok ∧ match∈{exact,suffix}` ⇒ pass；`status=ok ∧ match=none` ⇒ fail。
+- 判据 **PERM-4（已加载真值）**：快照不存在 ⇒ `n/a`（不红、不计入通过率）；`status=unknown` ⇒ `unknown`；`status=ok ∧ match∈{exact,suffix}` ⇒ pass；`status=ok ∧ match=none` ⇒ fail。**`match` 的产出口径（RULE-5 Round4 冻结）**：由 `Resolve-LoadedMatch` 计算，**只认 `loaded=true` 的快照条目**（引擎报告「id 存在但未加载」的条目不算已加载；条目缺 `loaded` 字段 ⇒ 不算已加载 ⇒ `match=none` ⇒ fail —— U-5「仅 studio 有 loaded ⇒ 不猜」口径）；id 归一后完全相等 ⇒ `exact`，互为后缀 ⇒ `suffix`，否则 `none`。
 - **不造静态表**：`models.yaml` 的 `stations`/`conf` 语义不动；`model-families.yaml` 的 `linked_state.status=runtime-not-truth-table` 不动（L87-89）。
 - **被拒方案**：把"已加载"写进 `models.yaml`。代价 = 立刻过期且看起来像真值（路线总表 L874-886 已拒绝的形态）。
 
@@ -281,6 +281,8 @@ upstream: null
 **v1.7（RULE-5 异构第二会话复审，2026-12-12）**：PERM-3 规则 ③ 补 product 路定义式的**反向机判**（`role=product ∧ original_chars>40000 ∧ truncated=false ⇒ fail`）——复审抓出原判据只单向（`truncated=true ⇒ …`），超长 product 以 `full` 投影可绕过 trim 策略；夹具补反例（红→绿）。同批：盲判断言块文本序列化禁用 `ConvertTo-Json`（复用 `ConvertTo-JsonEscapedString` 手工 JSON 数组，与 manifest 同纪律）；`Get-ReviewLoadedSnapshot` 站空/站不可解析 ⇒ `unknown` 快照（不再借道 `$null` 落 `n/a`）；`_models_snapshot.sh` 补 llama-server `/slots` 回退且 `source` 如实记录（§3.5 v1.2 冻结口径落地）。
 
 **v1.8（RULE-5 第三轮复审 · DeepSeek 基座，2026-12-12）**：规则 ⑥ 加**落盘增量注**——盲判段在真构造输入面时另记 `input_scope`（显式覆盖面：`assertions` + `card(task,body)`）与 `prompt_sha256`（scrub 后实际发出全文哈希）。**判据语义零变化**（仍「恰好 1 条 `role=assertions`」）；加此两键的理由：`Build-BlindPrompt` 实喂 TASK + CARD_BODY + ASSERTIONS，只声明 assertions 会让复算者误判输入面边界，且无全文哈希时「判官实际看到什么」只能靠推。同批：盲判落盘以 `$blindManifest` 为守卫（SKIPPED 不落空 manifest，不再依赖 `ConvertTo-Json` 吞 `null` 的隐式行为）。
+
+**v1.9（RULE-5 第四轮复审 · MiniMax 基座，2026-12-12）**：**PERM-4 的 `match` 产出口径补「只认 `loaded=true`」**——原接线只按 id 匹配，引擎报告「id 存在但未加载」（`loaded=false`）的条目也会被记 `exact` ⇒ PERM-4 假绿（判据声称"已加载"而实际未加载），违背本节「**已加载真值**」判据名 + §3.5 快照形状 `models[].loaded` + U-5「仅 studio 有 loaded ⇒ 不猜」。口径落到 `Resolve-LoadedMatch`（纯函数，可离线真跑）。**判据四态本身不变**（pass/fail/unknown/n/a 的判定规则一字未改）。
 
 ## 10. 参考文献
 

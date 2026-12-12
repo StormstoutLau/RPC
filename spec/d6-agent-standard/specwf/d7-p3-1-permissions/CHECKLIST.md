@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-CHECKLIST
 type: design
-version: 1.3
+version: 1.4
 status: accepted
 date: 2026-12-12
 depends: [d7-p3-1-permissions-IMPLEMENTATION, d7-p3-1-permissions-DESIGN]
@@ -21,10 +21,13 @@ upstream: null
 > **v1.3（RULE-5 第三轮复审回填 · DeepSeek 基座，2026-12-12）**: Round3 #R5 盲判输入面声明补全
 >   （`input_scope` + `prompt_sha256`）⇒ 夹具读数 739→745（+6 源文本形态钉）；#R6 SKIPPED 落盘守卫；
 >   **跨语言复算实测通过**（Python 从零重实现 vs PS 读数 7 行全等）；C-43/C-49 证据同步。
+> **v1.4（RULE-5 第四轮复审回填 · MiniMax 基座，2026-12-12）**: Round4 #R10 **PERM-4 假绿**修复
+>   （匹配只看 id 不看 `loaded` ⇒ 抽出 `Resolve-LoadedMatch`，只认 `loaded=true`）⇒ 夹具读数
+>   745→754（+9）；纯函数 13→14（C-09）；C-29/C-31/C-67 证据同步；**判据三态枚举实测无恒真/恒红**。
 > **Spec 步骤**: Step 7-8、10
-> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.6 `verified`
-> **基于设计**: [DESIGN.md](./DESIGN.md) v1.8 `verified`
-> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)
+> **基于实施**: [IMPLEMENTATION.md](./IMPLEMENTATION.md) v1.7 `verified`
+> **基于设计**: [DESIGN.md](./DESIGN.md) v1.9 `verified`
+> **基于调研**: [RESEARCH.md](./RESEARCH.md) v1.3；[Step 4](../_review/2026-12-11_step4.md)；[Step 6](../_review/2026-12-12_step6.md)；[Step 8](../_review/2026-12-12_step8.md)；[RULE-5 异构复审](../_review/2026-12-12_rule5.md)；[RULE-5 第二轮](../_review/2026-12-12_rule5_round2.md)；[RULE-5 第三轮](../_review/2026-12-12_rule5_round3.md)；[RULE-5 第四轮](../_review/2026-12-12_rule5_round4.md)
 > **代码基线**: `afafdde4`（Step 7 落盘时；实施提交另记）
 > **⚠ 本文件只定义验收面**：所有 `☐` 在 Step 9 实施后按证据回填；**不得**在未实施时预勾选。
 
@@ -85,7 +88,7 @@ upstream: null
 
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| C-09 | `30-d7.ps1` 新增纯函数齐 | `rg '^function '` | `ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection`/`ConvertTo-AssertionBlockText` 全部存在 | ☑ | 30-d7.ps1 新增 **13** 函数（RULE-5 #6 订正 11→12；Round2 #R1 订正 12→13 +`ConvertTo-AssertionBlockText`）；lib test 134 函数无重名 |
+| C-09 | `30-d7.ps1` 新增纯函数齐 | `rg '^function '` | `ConvertTo-JsonEscapedString`/`ConvertTo-CanonicalJson`/`New-ManifestEntry`/`Get-InputHash`/`Get-JudgeCapability`/`Get-NormalizedModelId`/`Get-JudgeTrimProfile`/`Test-Perm1..4`/`Get-PermissionSection`/`ConvertTo-AssertionBlockText`/`Resolve-LoadedMatch` 全部存在 | ☑ | 30-d7.ps1 新增 **14** 函数（RULE-5 #6 订正 11→12；Round2 12→13；Round4 13→14 +`Resolve-LoadedMatch`）；lib test 135 函数无重名 |
 | C-10 | `Invoke-Judge` 双通道 | 读函数签名 | 含 `[hashtable]$TrimProfile` 入、`[hashtable]$Facts` 出 | ☑ | Invoke-Judge 签名含 TrimProfile/Facts；Step 9 §1 |
 | C-11 | `Build-JudgePrompt` 回传 card 投影 | 读函数签名 + 调用点 | `-Facts` 回传 `card_projection` 实际串 | ☑ | Build-JudgePrompt -Facts；真跑 card 投影 38 字符 |
 | C-12 | review 两条写盘路注入 | `rg "permission"` 在 `Invoke-Review` | 失败路/正常路均在 `Set-Content` 前注入 | ☑ | 两处 Set-Content 前注入；review 实测 permission |
@@ -104,17 +107,17 @@ upstream: null
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
 | C-22 | RED 可观测（B1-1） | 未实现时跑夹具 | `Get-Command` 前置记 FAIL，**不中断** 677 条 | ☑ | RED 22 条；Get-Command 前置不中断（Step 9 §2） |
-| C-23 | manifest 4 projection 绿 | `_fm_golden_test.ps1` | full/head+tail/card/assertions 共 10+ 断言 | ☑ | golden 745/0；manifest 10 条 |
+| C-23 | manifest 4 projection 绿 | `_fm_golden_test.ps1` | full/head+tail/card/assertions 共 10+ 断言 | ☑ | golden 754/0；manifest 10 条 |
 | C-24 | hash 稳定性绿 | 同上 | 同 manifest 同值；改 1 字节变化；中文钉值 | ☑ | golden hash 3 条（稳定/变化/空）；**Round3 跨语言复算实测**：Python 从零重实现（不 import 仓库代码）与 PS 读数 7 行全等（中文/转义/int64 边界/tab→`\u0009`/8 键升序/LF） |
 | C-25 | PERM-1 反例红 | 手造 `before!=after` | 判据返回 `pass`（未实现时红）→ 实现后 `fail` | ☑ | golden PERM-1 4 条 |
 | C-26 | PERM-2 反例红 | `cli/false`、非法 tools | 非法组合不判 pass | ☑ | golden PERM-2 6 条 |
 | C-27 | PERM-3 反例红 | 非法 projection / 截断 / 盲判双条 / card 超长 | 全部判 fail | ☑ | golden PERM-3 反例 **9** 条（8 + RULE-5 #3 补 product 超长未截断） |
 | C-28 | PERM-3 card 正例绿 | 1500/1100 真卡 | 判 pass（N1 回归钉） | ☑ | golden 1500/1100 card 正例 |
-| C-29 | PERM-4 反例红 | `ok+none`、无快照 | 分别 fail / n/a | ☑ | golden PERM-4 5 条 |
+| C-29 | PERM-4 反例红 | `ok+none`、无快照 | 分别 fail / n/a | ☑ | golden PERM-4 5 条；Round4 #R10 另补 `Resolve-LoadedMatch` 8 条行为断言（`loaded=false`/缺字段/混合列表 ⇒ none） |
 | C-30 | 能力档映射绿 | 4 种 transport | http/http-local/local/egress 映射正确 | ☑ | golden capability 3 条 |
-| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐 |
+| C-31 | 快照形状绿 | 真跑或桩 | `status/models/slots/source` 齐 | ☑ | C 站快照真跑 7 键齐；Round4 #R10 起 `models[].loaded` **参与判定**（只认 loaded=true） |
 | C-32 | 先验红证据留档 | 测试日志 | 实施前 FAIL 输出已保存 | ☑ | Step 9 §2 RED 读数 677/22 |
-| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 745/0 |
+| C-33 | 后验绿全量 | 夹具 + 单测 | 0 fail | ☑ | golden 754/0 |
 
 ## 4. M4 契约与边界
 
@@ -141,7 +144,7 @@ upstream: null
 
 | ID | 验收项 | 方法 | 通过条件 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=745 fail=0（Round3 后复跑；#3 +1、Round2 +7、Round3 +6） |
+| C-49 | PS 离线夹具 | `powershell -File ops/station-bin/_fm_golden_test.ps1` | pass 全绿、fail=0，断言数 ≥ 677+新增 | ☑ | FM_GOLDEN_TEST pass=754 fail=0（Round4 后复跑；#3 +1、Round2 +7、Round3 +6、Round4 +9） |
 | C-50 | lib 清单/函数数守恒 | `py tests/test_agent_cli_libs.py` | 三处清单一致、无重名 | ☑ | tests/test_agent_cli_libs.py ALL PASS |
 | C-51 | 语法/BOM | `py ops/rpc_check.py --only syntax,ps1-bom` | 0 失败 | ☑ | syntax/ps1-bom PASS |
 | C-52 | 快速门禁 | `py ops/rpc_check.py --quick` | 红灯 0（黄灯如实登记） | ☑ | quick PASS 44/2/0 |
@@ -169,7 +172,7 @@ upstream: null
 | C-64 | 物理隔离未做已登记（A5） | 读 DESIGN §3.7 / 本文件 §0 | 明确「未做」及触发条件 | ☑ | DESIGN §3.7 + Step 9 §6 |
 | C-65 | U-5/U-9/U-10 未实测登记 | 比对 IMPL §11 | 三项均有处置 | ☑ | IMPLEMENTATION §11 含 U-5/U-9/U-10 |
 | C-66 | U-7 目录级写面 | 读台账/文档 | 明确后置，不冒充已覆盖 | ☑ | U-7 登记（目录级写面后置） |
-| C-67 | U-8 别名归一 | 读纯函数 + 夹具 | exact/后缀/none，无模糊匹配 | ☑ | golden 归一 2 条 |
+| C-67 | U-8 别名归一 | 读纯函数 + 夹具 | exact/后缀/none，无模糊匹配 | ☑ | golden 归一 2 条；Round4 实测 suffix 有真实命中（站上 `halogen-qwen3.8-flash-next` vs 判官 `qwen3.8-flash-next` ⇒ suffix ⇒ pass）；已知边界：`model:latest` 归一取末段 ⇒ `latest` 不匹配（现行站形态不带 `:tag`，不触发） |
 | C-68 | 回滚可执行 | 按 IMPL §12 演练 | 删除新函数/脚本/注入点即回退 | ☑ | 回滚：删函数/脚本/注入点即可 |
 | C-69 | 存量无链重建 | 读提交说明/文档 | 只对新 run 摘要变化负责 | ☑ | IMPLEMENTATION §12 + Step 9 §6 |
 | C-70 | Step 10 审计材料齐 | 本文件 + 测试日志 | 每项有证据路径，可复算 | ☑ | 本文件 + Step 9 报告 + 测试日志 |

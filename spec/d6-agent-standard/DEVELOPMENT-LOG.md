@@ -2188,6 +2188,26 @@ eadonly/$pmArg）**只压在产出层 L-A** —— L-B/L-C **本来就不该写*
   CHECKLIST **v1.3** / ARCHITECTURE **v1.3**；报告 [rule5-round3](specwf/_review/2026-12-12_rule5_round3.md)。
   收敛趋势：P1/P2 4→1→1，判据本体自 R1 修复后再未被推翻。
 
+- **2026-12-12 — O-190 RULE-5 第四轮复审（MiniMax-M3 基座 · 本会话）**：第四模型家族（GLM /
+  Qwen3.8 / GLM / DeepSeek / MiniMax）。本轮专攻前三轮未触及的角度：**判据真值来源是否可能
+  "假绿"**（前三轮只核「判据函数本体与 DESIGN 一致」，没核「判据用的真值字段对不对」）。
+  取证手段 = **判据三态枚举真跑**：PERM-2（tools×trimmed×profile 24 组）= pass 4 / fail 2 /
+  unknown 18；PERM-4（snapshot×match 12 组）= pass 2 / fail 1 / unknown 5 / n/a 4 ⇒
+  **无恒真、无恒红区间**，四态语义齐全；另真跑归一化样本 5 种 id 形态。
+  核心发现 **#R10（P2）PERM-4 假绿**：接线层匹配快照条目**只看 id 不看 `loaded`** ⇒ 引擎报告
+  「id 存在但未加载」（loaded=false）的条目同样记 exact ⇒ PERM-4 = pass = 判据声称"已加载"而
+  事实未加载（违背 DESIGN §3.4「PERM-4（已加载真值）」+ §3.5 形状 `models[].loaded` + U-5 不猜）。
+  修复 = 抽纯函数 `Resolve-LoadedMatch`（**只认 loaded=true**；缺字段 ⇒ 不算已加载 ⇒ none ⇒
+  fail；相等 exact / 互为后缀 suffix）；接线改调用；夹具 +1 存在性 +8 行为断言 ⇒
+  **红 745/1 → 绿 754/0**（注：suffix 用例方向两次判错，经真跑纠正——版本后缀 `-1m`/`-v2`
+  不是字符串后缀）。#R11（P3 不改）`model:latest` 归一取末段 ⇒ 假红（现行站形态不触发）；
+  #R12（P3 口径澄清）`profile_sha256` = 注入配置文本哈希，**非**裁剪生效证明（U-3 背书键名）；
+  #R13 suffix 实测有真实命中（站上 `halogen-qwen3.8-flash-next` vs 判官 `qwen3.8-flash-next`）。
+  计数独立重验：71 = 68 勾 / 3 破折 / 0 空 / 0 叉；lib 135 函数 ALL PASS；quick 44/2/0。
+  文档 DESIGN **v1.9** / IMPLEMENTATION **v1.7**（§4.4 函数表 + §13.9）/ CHECKLIST **v1.4** /
+  ARCHITECTURE **v1.4**；报告 [rule5-round4](specwf/_review/2026-12-12_rule5_round4.md)。
+  第五轮候选角度：退出码与灰度阻断语义 / 幂等与 --overwrite / legacy 兼容路径 / 跨站一致性。
+
 ***
 
 ## 持续追加模板（下方为新里程碑占位，按需复制上移）

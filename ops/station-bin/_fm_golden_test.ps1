@@ -113,7 +113,7 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 foreach ($nm in @('ConvertTo-JsonEscapedString', 'ConvertTo-CanonicalJson', 'New-ManifestEntry', 'Get-InputHash',
                   'Get-JudgeCapability', 'Get-NormalizedModelId', 'Get-JudgeTrimProfile',
                   'Test-Perm1Product', 'Test-Perm2Capability', 'Test-Perm3Input', 'Test-Perm4Loaded', 'Get-PermissionSection',
-                  'ConvertTo-AssertionBlockText')) {
+                  'ConvertTo-AssertionBlockText', 'Resolve-LoadedMatch')) {
     $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
     if (-not $f) { Write-Host ("PERM-EXTRACT-SKIP: {0} 缺失 ⇒ 行为用例走「函数缺失」FAIL 分支（不中断）" -f $nm); continue }
     Invoke-Expression $f.Extent.Text
@@ -3504,11 +3504,12 @@ Assert-True "d172(行为): 跨租户写内核区（不写租户 runDir）" (
     -not $outCross.StartsWith('C:\run'))
 
 # === D7-P3-1 PERM（O-190 · Step 9 TDD；先验红：函数缺失只记 FAIL，不中断） ===
-# ★ RULE-5 Round2（2026-12-12）：+ConvertTo-AssertionBlockText（盲判断言块文本确定性序列化，13 函数）
+# ★ RULE-5 Round2（2026-12-12）：+ConvertTo-AssertionBlockText（盲判断言块文本确定性序列化）
+# ★ RULE-5 Round4（2026-12-12）：+Resolve-LoadedMatch（PERM-4 已加载真值匹配本体，14 函数）
 $permFns = @('ConvertTo-CanonicalJson','ConvertTo-JsonEscapedString','New-ManifestEntry','Get-InputHash',
              'Get-JudgeCapability','Get-NormalizedModelId','Get-JudgeTrimProfile',
              'Test-Perm1Product','Test-Perm2Capability','Test-Perm3Input','Test-Perm4Loaded','Get-PermissionSection',
-             'ConvertTo-AssertionBlockText')
+             'ConvertTo-AssertionBlockText','Resolve-LoadedMatch')
 foreach ($nm in $permFns) {
     Assert-True "perm⑨: $nm 存在" ([bool](Get-Command $nm -ErrorAction SilentlyContinue))
 }
@@ -3593,6 +3594,29 @@ if (Get-Command Test-Perm3Input -ErrorAction SilentlyContinue) {
         Assert-True "perm⑨: 断言块文本可作 blindHash 输入复算（Round2 #R6）" ((Get-Sha256Text (ConvertTo-AssertionBlockText @($abObj1))) -eq (Get-Sha256Text (ConvertTo-AssertionBlockText @($abObj1x))))
     } else { Assert-True "perm⑨: ConvertTo-AssertionBlockText 存在（Round2）" $false }
 } else { Assert-True "perm⑨: PERM-3 行为用例（函数缺失）" $false }
+
+# ★★ RULE-5 Round4 复审（2026-12-12）：PERM-4「已加载真值」的匹配本体（抽纯函数 ⇒ 可离线真跑）
+#   缺陷：接线层只按 **id** 匹配快照条目，**不看 loaded 字段** ⇒ 一个 `loaded=false`（引擎报告
+#   「该 id 存在但未加载」）的条目会被记成 exact ⇒ PERM-4 = pass = **假绿**（声称已加载而实际未加载）。
+#   DESIGN §3.4「PERM-4（已加载真值）」+ §3.5 快照形状含 loaded + U-5「仅 studio 有 loaded ⇒ 不猜」
+#   ⇒ 口径：**只认 loaded=true 的条目**；缺 loaded 字段 ⇒ 不算已加载。
+if (Get-Command Resolve-LoadedMatch -ErrorAction SilentlyContinue) {
+    $snapLoaded = @{ status = 'ok'; models = @(@{ id = 'qwen3.8-flash-next'; loaded = $true }) }
+    $snapNotLoaded = @{ status = 'ok'; models = @(@{ id = 'qwen3.8-flash-next'; loaded = $false }) }
+    $snapNoField = @{ status = 'ok'; models = @(@{ id = 'qwen3.8-flash-next' }) }
+    $snapOther = @{ status = 'ok'; models = @(@{ id = 'other-model'; loaded = $true }) }
+    $snapMixed = @{ status = 'ok'; models = @(@{ id = 'other-model'; loaded = $true }, @{ id = 'qwen3.8-flash-next'; loaded = $false }) }
+    Assert-True "perm⑨(Round4#1): PERM-4 已加载 + 同名 ⇒ exact" ((Resolve-LoadedMatch -Snapshot $snapLoaded -JudgeId 'Qwen/Qwen3.8-Flash-Next') -eq 'exact')
+    Assert-True "perm⑨(Round4#2): PERM-4 loaded=false **不算**已加载 ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapNotLoaded -JudgeId 'qwen3.8-flash-next') -eq 'none')
+    Assert-True "perm⑨(Round4#3): PERM-4 缺 loaded 字段 ⇒ none（U-5 不猜）" ((Resolve-LoadedMatch -Snapshot $snapNoField -JudgeId 'qwen3.8-flash-next') -eq 'none')
+    # ⚠ 后缀方向：快照 id 以判官 id 结尾（站上 'qwen3.8-flash-next' vs 判官 'flash-next'）⇒ suffix
+    #   （归一后取末段，版本号差异（'-1m'/'-v2'）**不是**后缀关系 ⇒ 不命中）
+    Assert-True "perm⑨(Round4#4): PERM-4 后缀匹配 ⇒ suffix" ((Resolve-LoadedMatch -Snapshot $snapLoaded -JudgeId 'flash-next') -eq 'suffix')
+    Assert-True "perm⑨(Round4#5): PERM-4 无快照 ⇒ none" ((Resolve-LoadedMatch -Snapshot $null -JudgeId 'x') -eq 'none')
+    Assert-True "perm⑨(Round4#6): PERM-4 id 不匹配 ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapOther -JudgeId 'qwen3.8-flash-next') -eq 'none')
+    Assert-True "perm⑨(Round4#7): PERM-4 混合列表里未加载的同名条目不算 ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapMixed -JudgeId 'qwen3.8-flash-next') -eq 'none')
+    Assert-True "perm⑨(Round4#8): PERM-4 空判官 id ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapLoaded -JudgeId '') -eq 'none')
+} else { Assert-True "perm⑨: Resolve-LoadedMatch 存在（Round4）" $false }
 
 # ★★ RULE-5 Round3 复审（2026-12-12）：盲判段**输入面声明完整性**（接线层源文本钉）
 #   Round1/Round2 只钉了 assertionText 的内容形态，没钉「落盘时声明了什么覆盖面」。实测缺口：

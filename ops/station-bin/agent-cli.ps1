@@ -6930,16 +6930,11 @@ function Invoke-Review {
     # D7-P3-1 / O-190：能力档 + 快照（快照仅 http-local 站上直发才探；其余 n/a）
     $capability = Get-JudgeCapability -Judge $judge -Trimmed ([string]$judgeFacts['trimmed']) -ProfileSha ([string]$judgeFacts['profile_sha256'])
     $judgeSnapshot = Get-ReviewLoadedSnapshot -Judge $judge
+    # ★ RULE-5 Round4（2026-12-12）：匹配本体抽成纯函数 `Resolve-LoadedMatch`（⇒ 可离线真跑）。
+    #   修正：只认 **loaded=true** 的快照条目 —— 此前只按 id 匹配，loaded=false 的条目也被记成
+    #   exact ⇒ PERM-4「已加载真值」判据**假绿**（DESIGN §3.4 + U-5 口径）。
     $loadedMatch = 'none'
-    if ($judgeSnapshot) {
-        $normJudge = Get-NormalizedModelId ([string]$judge['id'])
-        foreach ($mm in @($judgeSnapshot['models'])) {
-            $nid = Get-NormalizedModelId ([string]$mm.id)
-            if (-not $nid -or -not $normJudge) { continue }
-            if ($nid -eq $normJudge) { $loadedMatch = 'exact'; break }
-            if ($nid.EndsWith($normJudge) -or $normJudge.EndsWith($nid)) { $loadedMatch = 'suffix'; break }
-        }
-    }
+    if ($judgeSnapshot) { $loadedMatch = Resolve-LoadedMatch -Snapshot $judgeSnapshot -JudgeId ([string]$judge['id']) }
     Write-Host ("PERM_CAPABILITY: transport=" + $capability.transport + " tools=" + $capability.tools +
                 " trimmed=" + $capability.trimmed + " profile_sha256=" + [string]$capability.profile_sha256)
     Write-Host ("PERM_LOADED: snapshot=" + $(if ($judgeSnapshot) { $judgeSnapshot['status'] } else { 'n/a' }) + " match=" + $loadedMatch)

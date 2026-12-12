@@ -349,6 +349,29 @@ function ConvertTo-AssertionBlockText {
     return '[' + ($parts -join ',') + ']'
 }
 
+function Resolve-LoadedMatch {
+    # ★ RULE-5 Round4 复审（2026-12-12）：PERM-4「**已加载真值**」的匹配本体（抽成纯函数 ⇒ 可离线真跑）。
+    #   ★ 关键修正：只认 **loaded=true** 的条目 —— 此前接线层只按 **id** 匹配，引擎报告
+    #     「该 id 存在但未加载」（loaded=false）的条目也会被记成 exact ⇒ PERM-4 = pass = **假绿**
+    #     （判据声称"判官模型已加载"，实际未加载）。
+    #   口径来源：DESIGN §3.4「PERM-4（已加载真值）」+ §3.5 快照形状（models[].loaded）
+    #   + U-5「`/v1/models` 仅 studio 形态有 loaded ⇒ 不猜」⇒ 缺 loaded 字段 = 不算已加载。
+    #   返回：exact | suffix | none（none ⇒ 判据判 fail；由 Test-Perm4Loaded 消费）。
+    param($Snapshot, [string]$JudgeId)
+    if (-not $Snapshot) { return 'none' }
+    $normJudge = Get-NormalizedModelId $JudgeId
+    if (-not $normJudge) { return 'none' }
+    foreach ($mm in @($Snapshot['models'])) {
+        if (-not $mm) { continue }
+        if (-not [bool]$mm['loaded']) { continue }
+        $nid = Get-NormalizedModelId ([string]$mm['id'])
+        if (-not $nid) { continue }
+        if ($nid -eq $normJudge) { return 'exact' }
+        if ($nid.EndsWith($normJudge) -or $normJudge.EndsWith($nid)) { return 'suffix' }
+    }
+    return 'none'
+}
+
 function Get-PermissionSection {
     param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
           [string]$ManifestState, [string]$InputHash = '', $BlindManifest,

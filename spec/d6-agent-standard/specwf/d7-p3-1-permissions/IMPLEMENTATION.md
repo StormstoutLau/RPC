@@ -3,7 +3,7 @@
 ---
 id: d7-p3-1-permissions-IMPLEMENTATION
 type: implementation
-version: 1.6
+version: 1.7
 status: verified
 date: 2026-12-12
 depends: [d7-p3-1-permissions-DESIGN, d7-p3-1-permissions-RESEARCH]
@@ -113,6 +113,7 @@ function Test-Perm3Input {
           $BlindManifest, [string]$BlindHash, [string]$AssertionText)       # 盲判文本（M1）
 }
 function Test-Perm4Loaded { param($Snapshot, [string]$Match) }                # pass|fail|unknown|n/a
+function Resolve-LoadedMatch { param($Snapshot, [string]$JudgeId) }           # exact|suffix|none（Round4：只认 loaded=true）
 function Get-PermissionSection {
     param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
           [string]$ManifestState, [string]$InputHash, $BlindManifest,
@@ -481,6 +482,17 @@ function Get-ReviewLoadedSnapshot { param($Judge) }
 | #R9 | — | 补证 Round1「无法核验」项：硬拒 `return 3`（L7010/L7160）**在写盘（L7031/L7178）之前** ⇒ 拒收不落盘 ✓；正常路 `productAfter`（L7165）在盲判（L7052-7104）**之后** ⇒ PERM-1 覆盖盲判写产物 ✓（M2 修复到位） |
 
 夹具：+6 条源文本形态钉（Invoke-Review 定位 / 守卫条件 / input_scope / prompt_sha256 / 取自 `$brp['prompt']` / 旧写法清零）⇒ **745/0**（红 740/5 先验）。
+
+### 13.9 RULE-5 第四轮复审（MiniMax 基座 · 本会话）回写（2026-12-12，v1.7）
+
+复审者：**MiniMax-M3**（第四模型家族：实施者 GLM / R1 Qwen3.8 / R2 GLM / R3 DeepSeek / R4 MiniMax）。本轮专攻前三轮未触及的角度：**判据真值来源是否可能是「假绿」**。报告 [rule5-round4](../_review/2026-12-12_rule5_round4.md)。
+
+| # | 级别 | 内容与回写 |
+|---|---|---|
+| #R10 | **P2** | **PERM-4 假绿**：接线层匹配只看 **id**、**不看 `loaded` 字段** ⇒ 引擎报告「该 id 存在但未加载」（`loaded=false`）的条目也会被记成 `exact` ⇒ PERM-4 = pass = **判据声称"已加载"而实际未加载**（违背 DESIGN §3.4「PERM-4（**已加载真值**）」+ §3.5 快照形状 `models[].loaded` + U-5「仅 studio 有 loaded ⇒ 不猜」）。回写：抽纯函数 `Resolve-LoadedMatch`（只认 `loaded=true`；缺字段 ⇒ 不算已加载 ⇒ `none` ⇒ 判据 fail）；接线改调用；夹具 +1 存在性 +8 行为断言（含 `loaded=false` / 缺字段 / 混合列表 / 空 id / 无快照）——**红 745/1 → 绿 754/0** |
+| #R11 | P3 | `Get-NormalizedModelId` 取**最后一段**（'/' 或 ':' 之后）⇒ ollama 形态 `'model:latest'` 归一为 `'latest'` ⇒ 与判官 id 不匹配 ⇒ **假红**（PERM-4 fail 而模型其实在位）。**不改**（现行 studio/halogen 形态不带 `:tag`，实测 `'halogen-qwen3.8-flash-next'` 命中 `suffix` ⇒ pass）；登记为已知边界 |
+| #R12 | P3 | `Get-JudgeTrimProfile` 的配置文本是**硬编码常量**（注释称"只读 permission 配置"与实现不符）⇒ `profile_sha256` 的语义是「**注入配置文本**的哈希」，**不是**「裁剪实际生效的证明」（键名有效性靠 U-3 探针背书）。**不改**（U-3 已验键名）；口径在 ARCHITECTURE §3.1 澄清 |
+| #R13 | — | **判据三态枚举真跑**（找恒真/恒红区间）：PERM-2 24 组 = pass 4 / fail 2 / unknown 18、PERM-4 12 组 = pass 2 / fail 1 / unknown 5 / n/a 4 ⇒ **无恒真、无恒红区间**，四态语义齐全 |
 | P3-c | P3 | `Get-JudgeCapability`：`trimmed` 缺失时 `tools=none⇒na`、`tools=cli⇒unknown`（不静默当 false） |
 | P3-d | P3 | A2 措辞改为「改 1 字节 ⇒ `input_hash` 变化」，不写成判据报红 |
 | P3-e | P3 | DESIGN 升 v1.5：`truncated` 仅 product 路按 40000，card/assertions 恒 false |
