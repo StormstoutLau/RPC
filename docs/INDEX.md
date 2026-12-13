@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **296** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **297** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -245,6 +245,7 @@
 | [Step 6 独立审查报告（O-190 实施计划）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step6.md) | `d6-agent-specwf-p0-step6-review` | implementation | verified | 2026-12-12 |
 | [Step 8 一致性审查报告（O-190 四文档）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step8.md) | `d6-agent-specwf-p0-step8-consistency` | design | verified | 2026-12-12 |
 | [Step 9 实施报告（O-190 D7-P3-1 权限模型）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step9.md) | `d6-agent-specwf-p0-step9-implementation` | implementation | verified | 2026-12-12 |
+| [复审报告：ADR-0017 草案（D7 灰度转硬拒的可触发终点）](../spec/d6-agent-standard/specwf/_review/2026-12-13_adr-0017-review.md) | `review-2026-12-13-adr-0017` | review | verified | 2026-12-13 |
 | [调研：BS-1 isolate_db（O-09 跨工作区并行 opencode.db 隔离）](../spec/d6-agent-standard/specwf/bs-1-isolate-db/RESEARCH.md) | `bs-1-isolate-db-RESEARCH` | design | draft | 2026-12-11 |
 | [审查验收 Checklist：O-190 D7-P3-1 权限模型](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/CHECKLIST.md) | `d7-p3-1-permissions-CHECKLIST` | design | accepted | 2026-12-12 |
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
