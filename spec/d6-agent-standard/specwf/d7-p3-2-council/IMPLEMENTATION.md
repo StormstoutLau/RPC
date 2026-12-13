@@ -4,9 +4,9 @@
 id: d7-p3-2-council-IMPLEMENTATION
 type: design
 version: 1.0
-status: draft
+status: verified
 date: 2026-12-13
-depends: [d7-p3-2-council-DESIGN]
+depends: [d7-p3-2-council-DESIGN, d7-p3-2-council-REVIEW]
 upstream: null
 ---
 
@@ -14,6 +14,11 @@ upstream: null
 > **Spec 步骤**: Step 3（实现 + 实测）
 
 ## 1. 改动清单（W1–W12 全部落地）
+
+> ⚠ **编号口径**（Step 8 review **G9**）：本表 W 编号是**实施期自己的编号**，与 DESIGN §8 的 W 编号**不是一一对应**
+> （DESIGN W5=自审门 / W6=调用 / W7=PERM / W8=契约合并 / W9=失败路 / W10=盲判 / W11=写盘 / W12=夹具；
+> 本表 W5=选择器 / W6=敏感度 / W7=Council 集 / W8=调用 / …）。
+> **引用请用「DESIGN §8」或函数名**，不要用裸 W 编号跨文档指代。
 
 | # | 位置 | 改动 |
 |---|---|---|
@@ -50,9 +55,9 @@ upstream: null
 | cj-15~cj-16 | local-only 候选池不含出网 + `compliance` 缺失拒 | 敏感度筛选（缺陷修复） |
 
 同步更新：
-- `gate: Get-SensitivityBackendReject 调用点 6 → 8`（两处新增均为**有意**：W7 逐判官门 + W6 候选筛选）
+- `gate: Get-SensitivityBackendReject 调用点 6 → 8`（两处新增均为**有意**：W7 逐判官门 + W6 候选筛选；Step 8 review **G7** 统一口径为 6→8）
 - `cc-25` 接线钉：`@($judgeObj)` → `$mergedVerdicts`（多判官后综合器入参形态升级）
-- 测试表 `$jT`/`$jTdup`/`$onlySelf` 补 `compliance`（真实 `JUDGE_TABLE` 每条都声明）
+- 测试表 `$jT`/`$jTdup`/`$onlySelf` 补 `compliance`（真实 `JUDGE_TABLE` 每条都声明；**这是连带改动**，Step 8 review **G16** 已登记到 DESIGN §3.1）
 
 ## 3. ★ 实测暴露的既有缺陷（本批顺带修复）
 
@@ -64,6 +69,11 @@ upstream: null
 修复 = 敏感度**参与候选筛选**（候选池只含档位允许的判官）⇒ "换到的"与"多判官选到的"天然合规。
 `compliance` 缺失 ⇒ 拒（同 `Get-JudgeComplianceReject` 的 fail-closed）。
 
+> **证据定位**（Step 2 review **F7** 要求）：上述真跑的**控制台输出**精确抄录在本档 §4.3。
+> 对应 `review.json` 产物**已删除** —— 因该 run 已入链，写入会改其 digest（`evidence` 门禁当场判红
+> `[132] dogfood/202609241113114359 digest 不符, 变了: review`），删除后门禁恢复。
+> ⇒ 缺陷证据是**输出抄录 + 代码 diff**，不是盘上产物；复核者可用同一命令在任一 local-only run 复现。
+
 > 这是"同一道门两个求值点"的典型：门在主路径有，在避让路径漏。
 > 修在**选择器**而不是"再补一次门调用"，因为选择器是两条路共同的上游（单点修复）。
 
@@ -74,7 +84,7 @@ upstream: null
 | 项 | 实测 |
 |---|---|
 | 命令 | `review dogfood -Card <runDir>/card.md -RunId 202609241113114359 -Model main -Judges 1 -AllowAfterChain` |
-| 结果 | `REVIEW_WRITTEN(advisory,error)`，exit 7（main 本机未装 opencode ⇒ unparseable 失败路，advisory 不阻断） |
+| 结果 | `REVIEW_WRITTEN(advisory,error)`，exit 7（`main` 本机未装 opencode ⇒ 调用失败路；**按 DESIGN §5.2 主导类型分派，flag 应为 `JUDGE_CALL_FAILED`**——初版此处写 unparseable 是口径错误，Step 8 review **G17** 已指出；实际 flag 未逐字抄录，证件以 §4.2 的 `call_code=7` 为准） |
 | 顶层键 | `after_chain_guard, card, contract, d7_guard, d7_verdict, l1, metadata, output, permission, review_error, run_id, self_review_guard, task` —— **无 `judges`** |
 | metadata | **无 `judges_planned`** |
 | contract 键 | `findings_count, merged, ok, reasons, verdict`（5 键，与改动前一致） |
@@ -109,10 +119,15 @@ REJECT COUNCIL_NO_ELIGIBLE_JUDGE (候选 2 全部被门剔除) exit 8 - 不静�
 
 ## 5. 未实测登记（如实）
 
+> ⚠ **判官可用性更正**（Step 8 review **G18**）：A 站失联下，对 `local-only` 卡**实际可用判官 = 0 个** ——
+> `ultra` 是出网（被档位门硬拒）、`main` 走本机 opencode（**本机未装**，实测失败）、
+> `m27`/`rpc-v4flash` 需 C 站引擎已加载（未加载）。RESEARCH 初版"可即时用 2 个"**不成立**。
+
 | 项 | 为何未测 |
 |---|---|
 | **成功路径 N=2**（`merged.judges=2` 真跑） | 需要 2 个可即时用的判官：本机 opencode 未装、C 站引擎未 load、A 站失联（O-195）、无 `public` 卡（dogfood 全 local-only ⇒ 出网判官被硬门拒）。**离线已由 cj-5 + ak-5 覆盖**（纯函数真调用） |
-| **partial 真跑**（`judges_partial` 落盘） | 同上：需要一个成功 + 一个失败。**离线已由 cj-6/cj-8 覆盖** |
+| **partial 真跑**（`judges_partial` 落盘） | 同上：需要一个成功 + 一个失败。**离线已由 cj-6 覆盖**（cj-8 是 gate_rejected，非 partial） |
+| **N=1 成功路 schema 逐字段比对**（Step 8 review **G4**） | 同上：本机无可用本地判官 ⇒ 只取到失败路产物。**键集已证不变，字段值未比对** |
 | **N=3** | 判官池当前最多 2 个可用（A 站失联） |
 | **多判官盲判真跑** | 需要 `review-blind: true` 的卡 + 2 个可用判官；`blind.judges[]` 组装逻辑由 cj-14 接线钉 + 代码审查覆盖 |
 | **族级去重** | 族表不在站上（`D7-P3-1` 既定边界）⇒ 只去重归一 id |
@@ -135,8 +150,11 @@ REJECT COUNCIL_NO_ELIGIBLE_JUDGE (候选 2 全部被门剔除) exit 8 - 不静�
 
 | 标准 | 结果 |
 |---|---|
-| `--quick` 门禁全绿 | 见收尾提交（下一节） |
-| ps1 夹具既有 765 + 新增全过 | **781/0** ✅ |
-| N=1 真跑 schema 逐键一致 | ✅（§4.1） |
-| N=2 真跑 Council 接线 | ✅ 逐判官跑通 + 全失败汇总（§4.2） |
-| 台账 O-191 关闭 | ✅ 已回写 |
+| `--quick` 门禁全绿 | ✅ 44 绿 / 2 黄（存量 WARN）/ 0 红（提交前实跑，Step 8 review **G20** 补上原本悬空的"下一节"） |
+| ps1 夹具既有 + 新增全过 | **781/0** ✅（765 基线 + 16 条 `cj-*`，靠算术与夹具输出双证） |
+| N=1 真跑 schema 逐键不变 | **部分达成**（Step 8 review **G4**）：仅验证了**失败路**产物（exit 7、`merged=0/0/0`）；**成功路 N=1 未取产物** ⇒ 按 DESIGN §11.3 的"逐字段比对"要求，此项应为 **☐ 未达成**，不得记 ✅ |
+| N=2 真跑 Council 接线 | **部分达成**（Step 8 review **G5**）：逐判官跑通 + 全失败汇总 ✅；但 DESIGN §11.4 要求的 `merged.judges=2` **未达成**（§5 自承未实测）⇒ 只能记"接线 ✅ / 成功路径 ☐" |
+| 台账 O-191 关闭 | ✅ 已回写（但本表两处 ☐ 说明**闭环依据需补测**，已在 §5 登记） |
+
+> ⚠ **本表的 ✅ 不得外推**：`N=1 逐键不变` 与 `N=2 merged.judges=2` 均属**未实测**，
+> 前者只有失败路证据（键集相同 ≠ 字段值相同），后者完全未跑。见 CHECKLIST §F。
