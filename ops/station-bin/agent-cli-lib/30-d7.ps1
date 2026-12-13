@@ -59,11 +59,25 @@ function Get-D7Adjudication {
     #    可审计凭据 = `$L1Section.record_sha256`（回算 run 记录即可比对）
     $rb2 = Invoke-D7Cli -Argv @('--d7-block', 'RL2') -Json @{
         l1_results = @($L1Section); l2_marks = @($CcSection); l2_rewrites_l1 = $false }
-    if ($rb2['code'] -ne 0) { Write-Host ("D7_" + 'RL2_REJECT' + ": " + $rb2['line'] + " ⇒ **灰度期：不阻断**") }
+    if ($rb2['code'] -ne 0) {
+        # ★ ADR-0017：转硬拒由 `Resolve-D7RuleEnforce` 键 `RL2` 定（默认 `$false` ⇒ 逐字节等价）
+        if (Resolve-D7RuleEnforce -Rule 'RL2') {
+            Write-Host ("D7_RL2_HARD_REJECT: " + $rb2['line'] + " ⇒ **转硬拒**（ADR-0017）")
+            throw ("D7_RL2_HARD_REJECT: " + $rb2['line'])
+        }
+        Write-Host ("D7_" + 'RL2_REJECT' + ": " + $rb2['line'] + " ⇒ **灰度期：不阻断**")
+    }
     if ($GuardSink) { $GuardSink['RL2'] = [int]$rb2['code'] }
     # ③ 红线 1（完成信号权只在主控站）
     $rb1 = Invoke-D7Cli -Argv @('--d7-block', 'RL1') -Json @{ actor = $actor }
-    if ($rb1['code'] -ne 0) { Write-Host ("D7_RL1_REJECT: " + $rb1['line'] + " ⇒ **灰度期：不阻断**") }
+    if ($rb1['code'] -ne 0) {
+        # ★ ADR-0017：键 `RL1`（`I3` 与 RL1 共用实现 ⇒ 不另设开关，见 ADR §1.4）
+        if (Resolve-D7RuleEnforce -Rule 'RL1') {
+            Write-Host ("D7_RL1_HARD_REJECT: " + $rb1['line'] + " ⇒ **转硬拒**（ADR-0017）")
+            throw ("D7_RL1_HARD_REJECT: " + $rb1['line'])
+        }
+        Write-Host ("D7_RL1_REJECT: " + $rb1['line'] + " ⇒ **灰度期：不阻断**")
+    }
     if ($GuardSink) { $GuardSink['RL1'] = [int]$rb1['code'] }
     # ④ P5 裁决登记：Verdict 信封（`verdict` = review 的 exit code）
     $d7v = New-Verdict -ExitCode $ExitCode -Phase 'P5' -L1Section $L1Section `
@@ -79,10 +93,24 @@ function Get-D7Adjudication {
     #   · `PRW` 的动作 = `write_verdict` ⇒ 在此**动作点**由 `$actor`（master）驱动 ⇒ 不触 PRW
     #     （PRW 约束的是 worker：不自评/不写 verdict/不重派/不合并）。价值 = **防将来把 P5 搬到站上**。
     $rpm = Invoke-D7Cli -Argv @('--d7-block', 'PRM') -Json @{ actor = 'worker'; action = 'execute_task' }
-    if ($rpm['code'] -ne 0) { Write-Host ("D7_PRM_REJECT: " + $rpm['line'] + " ⇒ **灰度期：不阻断**") }
+    if ($rpm['code'] -ne 0) {
+        # ★ ADR-0017：转硬拒由 `Resolve-D7RuleEnforce` 键 `PRM` 定（默认 `$false` ⇒ 逐字节等价）
+        if (Resolve-D7RuleEnforce -Rule 'PRM') {
+            Write-Host ("D7_PRM_HARD_REJECT: " + $rpm['line'] + " ⇒ **转硬拒**（ADR-0017）")
+            throw ("D7_PRM_HARD_REJECT: " + $rpm['line'])
+        }
+        Write-Host ("D7_PRM_REJECT: " + $rpm['line'] + " ⇒ **灰度期：不阻断**")
+    }
     if ($GuardSink) { $GuardSink['PRM'] = [int]$rpm['code'] }
     $rpw = Invoke-D7Cli -Argv @('--d7-block', 'PRW') -Json @{ actor = $actor; action = 'write_verdict' }
-    if ($rpw['code'] -ne 0) { Write-Host ("D7_PRW_REJECT: " + $rpw['line'] + " ⇒ **灰度期：不阻断**") }
+    if ($rpw['code'] -ne 0) {
+        # ★ ADR-0017：转硬拒由 `Resolve-D7RuleEnforce` 键 `PRW` 定（默认 `$false` ⇒ 逐字节等价）
+        if (Resolve-D7RuleEnforce -Rule 'PRW') {
+            Write-Host ("D7_PRW_HARD_REJECT: " + $rpw['line'] + " ⇒ **转硬拒**（ADR-0017）")
+            throw ("D7_PRW_HARD_REJECT: " + $rpw['line'])
+        }
+        Write-Host ("D7_PRW_REJECT: " + $rpw['line'] + " ⇒ **灰度期：不阻断**")
+    }
     if ($GuardSink) { $GuardSink['PRW'] = [int]$rpw['code'] }
     # ── ★★ B3（2026-10-01）：`PRH` 同机可见性 —— **报数不阻断**（契约 §1.6 ②）──────────────────
     # ★ 判据 = `d7_host_separation`（**不属于**那 8 条拦截 ⇒ 单独调 `--d7-host-sep`，不进 `--d7-block`）。

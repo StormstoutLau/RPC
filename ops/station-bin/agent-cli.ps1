@@ -1005,6 +1005,11 @@ function Add-LedgerLine {
     # ⚠ **归零纪律**：本函数返回 `$true`/`$false` ⇒ 调用一律具名赋值（**不**裸跑），不许有对象混进管道。
     $d7i1 = Invoke-D7Cli -Argv @('--d7-block', 'I1') -Json @{ actor = 'master'; target = 'events' }
     if ($d7i1['code'] -ne 0) {
+        # ★ ADR-0017：转硬拒由 `Resolve-D7RuleEnforce` 键 `I1` 定（默认 `$false` ⇒ 与此前逐字节等价）
+        if (Resolve-D7RuleEnforce -Rule 'I1') {
+            Write-Host ("D7_I1_HARD_REJECT: " + $d7i1['line'] + " ⇒ **转硬拒**（ADR-0017）⇒ 拒写事件流")
+            return $false
+        }
         Write-Host ("D7_I1_REJECT: " + $d7i1['line'] + " ⇒ **灰度期：不阻断**")
     }
     # ★ 报数落点（2026-10-01 · task 侧）：`I1` 的三态码（缺省 `$null` ⇒ 既有调用零影响）
@@ -1643,6 +1648,13 @@ function Write-D7Report {
     $i6 = Invoke-D7Cli -Argv @('--d7-block', 'I6') -Json @{ decision = $dec }
     if ($GuardSink) { $GuardSink["$Tag.i6"] = [int]$i6['code'] }
     if ($i6['code'] -ne 0) {
+        # ★ ADR-0017：转硬拒由 `Resolve-D7RuleEnforce` 键 `I6` 定（默认 `$false` ⇒ 逐字节等价）
+        #   本函数（汇报壳）**无返回值通道** ⇒ 硬拒语义 = `throw`（让调用方中止；不外抛"假拒"）
+        if (Resolve-D7RuleEnforce -Rule 'I6') {
+            $msg = "D7_" + $Tag + "_I6_HARD_REJECT: " + $i6['line'] + "（decision=" + $dec + "）"
+            Write-Host ($msg + " ⇒ **转硬拒**（ADR-0017）")
+            throw $msg
+        }
         Write-Host ("D7_" + $Tag + "_I6_REJECT: " + $i6['line'] + "（decision=" + $dec +
                     "）⇒ **灰度期：不阻断**")
     }
@@ -1799,6 +1811,31 @@ function Resolve-D7HardReject {
     param([string]$Tag)
     $hard = @{ 'CONTRACT' = $true; 'RUNREPORT' = $true; 'VERDICT' = $true }
     return [bool]$hard[$Tag]
+}
+
+function Resolve-D7RuleEnforce {
+    # ── ★★ ADR-0017 v3.1（O-185「灰度开关无可触发终点」）：**规则级"转硬拒"开关 —— 唯一开关点** ──
+    # 与上面的 `Resolve-D7HardReject`（信封级）**同族同形态**：纯函数、唯一开关点、字典写死。
+    # 为什么需要：8 条拦截（RL1/RL2/RL3/I1/I3/I6/PRM/PRW）**早已接线、已进 `-GuardSink` 读数**，
+    #   但"判据拒之后有没有后果"此前是**硬编码文案**（`Write-Host("… ⇒ 灰度期：不阻断")`）
+    #   ⇒ 没有任何代码路径能把"打印"变成"阻断"（= O-185 的实质；见 L1616 注释「动作面待定」）。
+    # 架构定位（ADR §4.1 A13）：本函数 = **PDP**（集中决策）；6 处灰度点 = **PEP**（分散执行）。
+    #   PEP 只问、不各自判 ⇒ 与契约 §1.6「不堆在 P5 一处」同向（执行分散 + 决策集中）。
+    # ⚠ **初始全 `$false` ⇒ 与 2026-12-13 之前逐字节等价**（A14：默认 off = 合并零影响）。
+    # ★★ **G-3 退场条件（ADR §6-6，强制）**：8 键**全部**为 `$true` ⇒ **删除本函数**，6 处改为
+    #   **无条件**阻断。**禁止长期保留**（A17：persistent toggle = 技术债）。
+    #   G-1 owner / G-2 runbook：见 `O-185` 处置行 + ADR §6.3（每键"何时可翻 true"= 两条毕业判据）。
+    # ⚠ 纯函数（只吃 Rule）⇒ 可离线单测；未知 Rule **throw**（fail-closed：6 处调用均为字面量，
+    #   throw 在正常路径**永不触发**；一旦触发即拼写错误，早暴露好过静默当 `$false`）。
+    param([Parameter(Mandatory = $true)][string]$Rule)
+    $enforce = @{
+        'RL1' = $false; 'RL2' = $false; 'RL3' = $false; 'I1' = $false
+        'I3'  = $false; 'I6'  = $false; 'PRM' = $false; 'PRW' = $false
+    }
+    if (-not $enforce.ContainsKey($Rule)) {
+        throw "BAD_D7_RULE: '$Rule' 不在 8 条拦截规则内（RL1/RL2/RL3/I1/I3/I6/PRM/PRW）"
+    }
+    return [bool]$enforce[$Rule]
 }
 
 function Test-CardSafetyDeclared([string]$card, $cardId, [string]$sensitive) {

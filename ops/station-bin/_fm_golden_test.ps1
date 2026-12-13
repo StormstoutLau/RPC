@@ -2466,6 +2466,30 @@ Assert-True "b3⑧(先验红·同源对照): b3④ 那条**真的在看** ——
 Assert-True "b3⑨: 接线 —— 备路（claude 本地路）也落 P2 词，并**就地标注 PRM 冲突**（不静默放过）" (
     $content.Contains('+ $Script:STATE_EXECUTING +') -and $content.Contains('角色禁项 PRM'))
 
+# --- ADR-0017（`O-185`）：规则级唯一开关点 `Resolve-D7RuleEnforce` ---
+#   ★ 口径：只测**开关形态 + 默认全关**（8 条判据本体由 py 侧用例覆盖，不在此抄第二份）。
+#   ★ 为什么必须测"默认全关"：ADR §6 的零行为承诺 = 全 `$false` 时与改造前**逐字节等价**。
+#   ★ 隔离方式同本文件全局纪律：AST 提取函数体单独定义（不执行主入口）。
+$fnAdr17 = @($fns) | Where-Object { $_.Name -eq 'Resolve-D7RuleEnforce' } | Select-Object -First 1
+if (-not $fnAdr17) { throw 'Resolve-D7RuleEnforce not found in agent-cli.ps1' }
+Invoke-Expression $fnAdr17.Extent.Text
+$r8 = @('RL1', 'RL2', 'RL3', 'I1', 'I3', 'I6', 'PRM', 'PRW')
+Assert-True "adr17①: 8 条规则全部返回 `$false`（默认全关 ⇒ 与改造前等价）" (
+    (@($r8 | Where-Object { Resolve-D7RuleEnforce -Rule $_ })).Count -eq 0)
+Assert-True "adr17②: 开关点**唯一**（`Resolve-D7RuleEnforce` 定义恰 1 处）" (
+    ([regex]::Matches($allSrc, 'function Resolve-D7RuleEnforce')).Count -eq 1)
+Assert-True "adr17③: 6 处灰度点**全部**受制于开关（键名各异、非同一键复用）" (
+    ([regex]::Matches($allSrc, [regex]::Escape('Resolve-D7RuleEnforce -Rule'))).Count -eq 6 -and
+    ([regex]::Matches($allSrc, "Resolve-D7RuleEnforce -Rule '(RL1|RL2|I1|I6|PRM|PRW)'")).Count -eq 6)
+$threwBad = $false
+try { $null = Resolve-D7RuleEnforce -Rule 'RL9' } catch { $threwBad = $true }
+Assert-True "adr17④(先验红): 未知规则名 ⇒ throw（fail-closed，不静默当 `$false`）" ($threwBad)
+$threwGood = $false
+try { $null = Resolve-D7RuleEnforce -Rule 'RL1' } catch { $threwGood = $true }
+Assert-True "adr17⑤(同源对照): 合法键**不** throw（否则 ④ 恒真）" (-not $threwGood)
+Assert-True "adr17⑥: G-3 退场标记在源码里（8 键全 `$true` ⇒ 删本函数，删则本行一并消失）" (
+    $allSrc.Contains('G-3 退场条件'))
+
 # --- b3 第二半 (2026-10-01, `O-136` **B3**): `PRH` 接线 + 四条按调用点接入（I-1/I-6/PRM/PRW）---
 #   ★★ 本块的主判据 = "**四条不在 P5 一处堆**"（契约 §1.6 逐字：全堆在 P5 = **挂名接线**）
 #      ⇒ 断言形态是"**每条恰一处调用点**"，不是"都调过"。
