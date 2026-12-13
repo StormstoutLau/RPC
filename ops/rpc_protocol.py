@@ -1647,9 +1647,17 @@ def _d7_blk_single_writer(actor=None, target=None):
 
 
 def _d7_blk_fail_closed(decision=None):
-    """I-6：**fail-closed** —— 判不了 ⇒ 拒，**绝不**落通过。"""
+    """I-6：**fail-closed** —— 判不了 ⇒ 拒，**绝不**落通过。
+
+    ★ ADR-0017 §7.5 P-1（2026-12-13）：`undecidable`（判据跑不起来 / 环境故障）与 `reject`
+    （判据明确拒）**都拒**（fail-closed 不变），但**原因必须可分** —— 否则"误报"与"真违规"
+    混成一类，转硬拒的门槛（零误报）永远无法达成。
+    """
     if decision == "pass":
         return True, "决策**显式** `pass` ⇒ 放行"
+    if decision == "undecidable":
+        return False, ("决策 `undecidable`（**判据跑不起来 / 环境故障** ⇒ 不是违规）⇒ 拒"
+                       "（不变量 I-6：判不了 ≠ 通过；★ 本类归**环境**，不计入真违规）")
     return False, (f"决策 {decision!r} 不是显式 `pass` ⇒ 拒（不变量 I-6：缺失 / 未知 / `reject`"
                    f" 一律**不得**静默通过）")
 

@@ -1644,7 +1644,12 @@ function Write-D7Report {
     # 契约 §1.6「不堆在 P5 一处」：`I-6` 归**各判据的决策点** ⇒ 这里（唯一的汇报壳）是它的正确调用点。
     # ★ **三态不可混**：只有 `code -eq 0` 才是**显式 `pass`**；`1`（reject）/ `2`（不可判）**都**不是
     #   pass ⇒ 交给判据判（判据见非 `pass` 即拒）—— **绝不在这里把"判不了"静默读成通过**。
-    $dec = if ($r['code'] -eq 0) { 'pass' } else { 'not-pass' }
+    # ★ ADR-0017 §7.5 P-1（2026-12-13）：**三态** —— 此前 `1`(拒) 与 `2`(不可判) 被压成同一个
+    #   `not-pass` ⇒ I6 的拒因**不可分类**（环境故障与真违规混在一起 ⇒ 毕业判据①「零误报」无法达成）。
+    #   ★ **行为零变化**：I6 对 `reject` / `undecidable` **都判拒**（fail-closed 语义不变）；
+    #     变的只是 I6 的**原因文本**与 `decision=` 读数 ⇒ 可 grep 分类
+    #     （`decision=reject` = 真违规 · `decision=undecidable` = 环境类，可登记解释）。
+    $dec = if ($r['code'] -eq 0) { 'pass' } elseif ($r['code'] -eq 1) { 'reject' } else { 'undecidable' }
     $i6 = Invoke-D7Cli -Argv @('--d7-block', 'I6') -Json @{ decision = $dec }
     if ($GuardSink) { $GuardSink["$Tag.i6"] = [int]$i6['code'] }
     if ($i6['code'] -ne 0) {
