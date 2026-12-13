@@ -2505,6 +2505,20 @@ Assert-True "adr17⑧(通道): 6 条规则**各含**硬拒分支（按名点名�
 Assert-True "adr17⑨(P-1): I6 的 decision **三态化**（reject / undecidable 不再压成 not-pass）" (
     $allSrc.Contains("{ 'reject' } else { 'undecidable' }") -and
     -not $allSrc.Contains("'not-pass'"))
+# ★ adr17⑩/⑪ = ADR-0017 §7.5 **P-2**（读数落盘）：证明"拒因可回看"真的有载体。
+$fnWgs = @($fns) | Where-Object { $_.Name -eq 'Write-D7GuardSink' } | Select-Object -First 1
+if (-not $fnWgs) { throw 'Write-D7GuardSink not found in agent-cli.ps1' }
+Invoke-Expression $fnWgs.Extent.Text
+$tmpG = Join-Path ([System.IO.Path]::GetTempPath()) ('d7g_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $tmpG -Force | Out-Null
+Write-D7GuardSink -Dir $tmpG -Sink ([ordered]@{ 'RL1' = 0; 'I6' = 1; 'VERDICT.envelope' = 0 })
+$gj = Get-Content (Join-Path $tmpG 'd7-guards.json') -Raw | ConvertFrom-Json
+Assert-True "adr17⑩(P-2): 读数落盘 d7-guards.json（schema + guards 逐键可回看）" (
+    $gj.schema -eq 'd7-guards/v1' -and $gj.guards.RL1 -eq 0 -and $gj.guards.I6 -eq 1)
+Write-D7GuardSink -Dir (Join-Path $tmpG 'nope') -Sink ([ordered]@{ 'I6' = 1 })
+Assert-True "adr17⑪(负向): 目录不存在 ⇒ 静默跳过、不创建（零副作用）" (
+    -not (Test-Path (Join-Path $tmpG 'nope')))
+Remove-Item $tmpG -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- b3 第二半 (2026-10-01, `O-136` **B3**): `PRH` 接线 + 四条按调用点接入（I-1/I-6/PRM/PRW）---
 #   ★★ 本块的主判据 = "**四条不在 P5 一处堆**"（契约 §1.6 逐字：全堆在 P5 = **挂名接线**）

@@ -1843,6 +1843,29 @@ function Resolve-D7RuleEnforce {
     return [bool]$enforce[$Rule]
 }
 
+function Write-D7GuardSink {
+    # ── ★★ ADR-0017 §7.5 **P-2**（2026-12-13）：`$GuardSink` 读数**落盘** ──
+    # 为什么：8 条规则的读数此前**只活 stdout**（`D7_*_REJECT` 行）⇒ 判据①「零误报」**无稳定数据源**
+    #   （已核：全仓 `*.json` 中 `"i6"` 键 **0 命中**）。落盘后毕业评估可**逐 run 回看**、可分类统计
+    #   （配合 P-1 的三态：`reject` = 真违规 / `undecidable` = 环境类）。
+    # ★ **零行为变化**：只**多写一个文件** —— 不读、不改任何判据、不阻断；写失败仅告警，**不改退出码**。
+    # ★ 与 `.agent-run.json` **分离**：后者是"运行事实"，本文件是"**拦截读数**"；合在一起会让读数
+    #   随 run 结构演进被牵连（`O-186` 的教训：报数面不要与事实面耦合）。
+    param([string]$Dir, [System.Collections.IDictionary]$Sink)
+    if (-not $Dir -or -not (Test-Path $Dir)) { return }
+    if (-not $Sink -or $Sink.Count -eq 0) { return }
+    try {
+        $obj = [ordered]@{
+            schema     = 'd7-guards/v1'
+            written_at = (Get-Date).ToString('o')
+            guards     = $Sink
+        }
+        ($obj | ConvertTo-Json -Depth 4) | Set-Content (Join-Path $Dir 'd7-guards.json') -Encoding utf8
+    } catch {
+        Write-Host "D7_GUARDS_WARN: 落盘失败（不影响判据）: $($_.Exception.Message)"
+    }
+}
+
 function Test-CardSafetyDeclared([string]$card, $cardId, [string]$sensitive) {
     # ADR-0007 前置(2026-09-18): **无 front-matter 卡的处置** —— 实测这类卡在 D6 路径下会**静默退化**:
     #   `readonly` 永远 false、`sensitivity` 默认 `public`、且无 accept-golden / 无 manifest。
@@ -3846,6 +3869,7 @@ exit `$FINAL_RC
                 return 3
             }
             $run | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $runDir '.agent-run.json') -Encoding utf8
+            Write-D7GuardSink -Dir $runDir -Sink $d7t   # ★ ADR-0017 P-2：拦截读数落盘（零行为变化）
             # move pulled output into runDir
             if (Test-Path $outTxt) { Move-Item $outTxt (Join-Path $runDir 'agent-output.txt') -Force | Out-Null }
             if (Test-Path $accTxt) { Move-Item $accTxt (Join-Path $runDir 'accept-output.txt') -Force | Out-Null }
@@ -5122,6 +5146,7 @@ mkdir -p "$stWorkDir/.attach/$nm2"
                 return 3
             }
             $run | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $runDir '.agent-run.json') -Encoding utf8
+            Write-D7GuardSink -Dir $runDir -Sink $d7t   # ★ ADR-0017 P-2：拦截读数落盘（零行为变化）
             # ⚠ 归零纪律(见 Invoke-Task 内注): 本函数返回 `$finalCode`, 故以下副作用一律 `| Out-Null`。
             if (Test-Path $outTxt) { Copy-Item $outTxt (Join-Path $runDir 'agent-output.txt') -Force | Out-Null }
             if (Test-Path $accTxt) { Copy-Item $accTxt (Join-Path $runDir 'accept-output.txt') -Force | Out-Null }
@@ -7288,6 +7313,9 @@ function Invoke-Review {
         $review['d7_verdict'] = Get-D7Adjudication -L1Section $l1Section -CcSection $ccSection `
             -ExitCode $callCode -L2Ran $false -Card $card -ExecHost ([string]$l1Record.exec_host) `
             -GuardSink $d7g
+        # ★ ADR-0017 §7.5 P-2：review 路读数落盘（与 Task 路同形）。**只写读数、不写 review.json**
+        #   ⇒ 与下面"拒收不写盘"不冲突：裁决记录仍不落，但"为什么拒"可回看。
+        Write-D7GuardSink -Dir $runDir -Sink $d7g
         # ★★ 2026-10-13 裁 A-甲（VD 的 `open` 桶已清空 ⇒ **转硬拒**）：信封判据拒 ⇒ **拒收**（`return 3`，**不写盘**）。
         #   条件 = 唯一开关点 `Resolve-D7HardReject` ∧ sink 实读（⚠ 必须在 `Get-D7Adjudication` **之后**读 —— 同 `d7_guard`"跑过才可读"）。
         if ((Resolve-D7HardReject -Tag 'VERDICT') -and ([int]$d7g['VERDICT.envelope'] -eq 1)) {
