@@ -2489,6 +2489,18 @@ try { $null = Resolve-D7RuleEnforce -Rule 'RL1' } catch { $threwGood = $true }
 Assert-True "adr17⑤(同源对照): 合法键**不** throw（否则 ④ 恒真）" (-not $threwGood)
 Assert-True "adr17⑥: G-3 退场标记在源码里（8 键全 `$true` ⇒ 删本函数，删则本行一并消失）" (
     $allSrc.Contains('G-3 退场条件'))
+# ★ adr17⑦/⑧ = 首键**可达性**验证（受控变异）：证明开关不是空壳。
+#   ⚠ 不等于"毕业"：毕业还须判据①（零误报），而 I6 的历史读数含**环境故障类**（见 ADR §7.4）。
+$mutSrc = $fnAdr17.Extent.Text.Replace("'I6'  = `$false", "'I6'  = `$true")
+if ($mutSrc -eq $fnAdr17.Extent.Text) { throw 'adr17⑦ 变异未生效（锚点漂移：`I6` 键写法变了）' }
+$mutSrc = $mutSrc.Replace('function Resolve-D7RuleEnforce', 'function Resolve-D7RuleEnforceMut')
+Invoke-Expression $mutSrc
+Assert-True "adr17⑦(受控变异): 翻 `I6` 键 ⇒ 该键返 `$true`，其余 7 键仍 `$false`（键可独立翻）" (
+    (Resolve-D7RuleEnforceMut -Rule 'I6') -eq $true -and
+    (@($r8 | Where-Object { $_ -ne 'I6' -and (Resolve-D7RuleEnforceMut -Rule $_) }).Count -eq 0))
+Assert-True "adr17⑧(通道): 6 条规则**各含**硬拒分支（按名点名）+ throw 出现 ≥5 处" (
+    (@(@('I1', 'I6', 'RL1', 'RL2', 'PRM', 'PRW') | Where-Object { $allSrc -notmatch ($_ + '_HARD_REJECT') }).Count -eq 0) -and
+    ([regex]::Matches($allSrc, ([regex]::Escape('throw')))).Count -ge 5)
 
 # --- b3 第二半 (2026-10-01, `O-136` **B3**): `PRH` 接线 + 四条按调用点接入（I-1/I-6/PRM/PRW）---
 #   ★★ 本块的主判据 = "**四条不在 P5 一处堆**"（契约 §1.6 逐字：全堆在 P5 = **挂名接线**）
