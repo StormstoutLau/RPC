@@ -91,6 +91,10 @@ station_runtime:
   - ops/station-bin/rpc-serve-instance
   - ops/station-bin/load-gate
   - ops/station-bin/load-mem-gate
+  # 2026-12-14 (O-196): systemd 路径的内存预检。与 load-mem-gate 分工:
+  #   · load-mem-gate = **交互式加载**路径（infer-load），可等 60s，只算 权重+12G 垫、**不含 ctx/KV**
+  #   · llama-mem-precheck = **systemd ExecStart** 路径（不能等），快速拒 + **认 ctx**（含已知 No-Go ctx>=128k 单站）
+  - ops/station-bin/llama-mem-precheck
   - ops/station-bin/wait-gtt-release
   - ops/station-bin/cluster-watchdog
   - ops/station-bin/cluster-ttl
@@ -124,6 +128,7 @@ shell_strict:
     - ops/station-bin/llama-serve-instance
     - ops/station-bin/rpc-serve-instance
     - ops/station-bin/load-mem-gate
+    - ops/station-bin/llama-mem-precheck
     - ops/station-bin/wait-gtt-release
     - ops/station-bin/conf-get
     - ops/station-bin/cluster-watchdog

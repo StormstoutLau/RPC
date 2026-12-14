@@ -50,8 +50,8 @@ models:
     variants: [qwen3.8-27b-mtp-b, qwen3.8-27b-mtp-c]
   qwen3.8-flash-next:
     consumers:
-      - "file:ops/cluster.py"            # STATION_ROUTES (单机量化, 已移出 RPC_MODELS 2026-09-15)
-    variants: [qwen3.8-flash-next-b]
+      - "file:ops/cluster.py"            # CONTAINER_MODELS (halogen 容器配方; 2026-12-14 起为唯一生产路径)
+    variants: [qwen3.8-flash-next-c]     # ★ 仅 C 站保留 llama 回退（A/B 的 -a/-b 已于 2026-12-14 删除）
   davidau-q38-27b-q4k:
     consumers:
       - "file:ops/cluster.py"            # STATION_ROUTES

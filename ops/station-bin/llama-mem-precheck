@@ -1,0 +1,60 @@
+#!/bin/bash
+# llama-mem-precheck <alias> — 拉起 llama-server 之前的**内存预检**（O-196）
+#
+# 为什么存在：
+#   2026-12-10 18:18 单站 m27 @128k 加载 ⇒ 101G 权重 + 128k KV > 124G UMA ⇒ **全局 OOM**，
+#     A 主机 LAN/Thunderbolt 全部失联（O-195），恢复耗时约 10 分钟。
+#   2026-12-12 17:08 再次 OOM：`llama-server`(oom_score_adj=0) 是**触发者**却存活，
+#     被杀的却是 halogen 容器 `flash_serve`(oom_score_adj=500) —— killer **杀错了人**。
+#   而 `infer-load` / `llama-serve-instance` 此前**只检查模型文件是否存在**，零内存判断。
+#
+# 退出码：0=放行 · 97=内存不足 · 98=已知 No-Go 组合
+# 用法：llama-mem-precheck <alias>   （读 /etc/llama-instances/<alias>.env）
+set -euo pipefail
+
+ALIAS="${1:?usage: llama-mem-precheck <alias>}"
+CONF="${CONF_DIR:-/etc/llama-instances}/${ALIAS}.env"
+# conf 缺失不归本脚本管（交回调用方报 FATAL，避免两处报同一错）
+[ -f "$CONF" ] || exit 0
+# shellcheck disable=SC1090
+source "$CONF"
+
+CTX="${CTX:-32768}"
+RPC_TARGET="${RPC_TARGET:-}"
+
+# ── 第 1 层：已知 No-Go 组合（**有 E1 实测依据，勿凭感觉放宽**）──────────────
+#   依据 docs/2026-12-10_M2.7-Vulkan引擎升级AB与128k单站OOM.md §3：
+#   「单站 128k 禁止重试」—— 101G 权重 + 128k KV + compute buffer > 124G UMA。
+#   单站判据 = RPC_TARGET 为空（含 auto 展开前；auto 由 infer-load 在加载前展开）。
+if [ -z "$RPC_TARGET" ] && [ "$CTX" -ge 131072 ]; then
+  echo "PRECHECK_REJECT: alias=$ALIAS ctx=$CTX 单站(RPC_TARGET 空) ⇒ **已知 No-Go**（2026-12-10 实测全局 OOM，勿重试）" >&2
+  echo "  出路：ctx 降到 <=64k，或走双机 RPC 把 KV 分散到 worker。" >&2
+  exit 98
+fi
+if [ -z "$RPC_TARGET" ] && [ "$CTX" -gt 65536 ]; then
+  echo "PRECHECK_WARN: alias=$ALIAS ctx=$CTX 单站属**未测档**（64k 为下一档安全候选，尚未实测）" >&2
+fi
+
+# ── 第 2 层：权重总量 + 保守余量 vs MemAvailable ───────────────────────────
+#   权重按**全部分片**累加（MODEL_PATH 形如 ...-00001-of-00004.gguf）。
+RESERVE_MB="${LLAMA_PRECHECK_RESERVE_MB:-8192}"   # OS/桌面/SSH 的保守余量，可用环境变量覆盖
+prefix="${MODEL_PATH%-00001-of-*}"
+if [ "$prefix" != "$MODEL_PATH" ]; then
+  # du 失败（分片缺失/权限）⇒ 落 0，**不据此判拒**（交第 1 层兜底），故用 `|| true` 抗 `set -e`
+  total_bytes=$(du -cb "$prefix"-*-of-*.gguf 2>/dev/null | tail -1 | cut -f1) || total_bytes=0
+else
+  total_bytes=$(stat -c %s "$MODEL_PATH" 2>/dev/null || echo 0)
+fi
+case "${total_bytes:-0}" in
+  ''|*[!0-9]*) total_bytes=0 ;;   # du/stat 失败 ⇒ 不据此判拒（宁可放行，交第 1 层兜底）
+esac
+need_mb=$(( total_bytes / 1024 / 1024 + RESERVE_MB ))
+avail_mb=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)
+if [ "${avail_mb:-0}" -lt "$need_mb" ]; then
+  echo "PRECHECK_REJECT: alias=$ALIAS 权重 $((total_bytes / 1024 / 1024))MB + 余量 ${RESERVE_MB}MB = ${need_mb}MB > MemAvailable ${avail_mb}MB" >&2
+  echo "  出路：先 infer-unload 其它模型，或改小量化/降 ctx。" >&2
+  exit 97
+fi
+
+echo "PRECHECK_OK: alias=$ALIAS 权重 $((total_bytes / 1024 / 1024))MB + 余量 ${RESERVE_MB}MB <= MemAvailable ${avail_mb}MB (ctx=$CTX)"
+exit 0
