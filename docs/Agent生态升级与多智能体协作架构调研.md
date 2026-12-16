@@ -1,3 +1,12 @@
+---
+id: docs-agent-ecosystem-research
+type: research
+version: 1.0
+status: research（调研完成；执行范围由 D5/D6 承接）
+date: 2026-09-02
+updated: 2026-11-18
+---
+
 # Agent 生态升级与多智能体协作架构调研
 
 > 日期: 2026-09-01 · 2026-09-02 补充上下文管理选型 (§6) + Trae 生态盘点与原生对比 (§7) · 作者: Scott (鹏) + Trae

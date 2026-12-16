@@ -4,10 +4,10 @@
 
 id: ADR-0014
 type: adr
-version: 2.2
+version: 2.7
 status: accepted
 date: 2026-10-10
-updated: 2026-10-22
+updated: 2026-12-15
 depends: [ADR-0004, ADR-0012]
 upstream: [ADR-0004]
 
@@ -125,6 +125,7 @@ upstream: [ADR-0004]
 
 - **触发（E1，用户原话）**：*"qwen 3.8 flash next 加载推理默认用 halogen 框架执行"*。
 - **含义**：`qwen3.8-flash-next` 的**默认后端**由既有 llama.cpp / unsloth studio 路径改为 **halogen**（OpenAI 兼容 API，**三站**各自 `127.0.0.1:8731`）；既有路径**降为非默认 / 回退**。
+  ⚠ **2026-12-15 勘误**：该「回退」已随 C 站 GGUF 权重删除而失效（实测无权重可载）—— 现状与证据见 §V6.6 勘误。
 - **联动面（须一并改，否则「默认」是空话）**：`ops/cluster.py` 的 `ROUTE` / `BACKENDS`（按站路由 `qwen3.8-flash-next-{a,b,c}`）；`ops/rpc_check.py` 的路由断言；`load-gate` 的容器占用判据；`inventory/models.yaml` 的 `route` 字段。
 - **★ 前置已解（E1 2026-10-11）**：D7 要求「默认框架」在**三站**都成立 ⇒ 前提是 B/C **也能跑 halogen**。该前提由 **D8(a) 落地 + B/C 真部署**（见 §V6.1 实证）**已满足**：三站 `containers status` 均 `docker: active` 且各起 `halogen` 容器、`/health` = `ok`、冒烟同档。
   ★ 用户指令为「**D7 文档等 BC 复用配置成功后更新**」⇒ 本节**按 BC 复用成功**回写；**代码层**（`ROUTE`/`BACKENDS`/`rpc_check`/`load-gate`/`models.yaml`）仍**未改**，**待用户确认后**执行（见未实测登记 #8）。
@@ -405,6 +406,11 @@ Arm B 非纯串行（见上）· 与同 SoC 社区的档位不同（其 `UD-Q3_K
 
 - **保留站 = C**（按 `df -BG` 实测余量：C **877G** > A 742G > B 627G；且 C 已同时持有 v2 与 GGUF ⇒ **零删除**）。
   ⇒ **A/B 删除 GGUF**（各 89 GiB），**C 保留 GGUF + `qwen3.8-flash-next.env`** 作冷回退。
+- ★ **2026-12-15 勘误（本条「C 保留作冷回退」已作废）**：2026-12-10/11 的清理把 **C 站 `UD-IQ4_XS` 三片一并删除**
+  （A/B 残档同批），实测 C 站 `find /data/models/gguf -maxdepth 3 -iname '*Qwen3.8*'` = **空**，
+  `/data/models/hgn/peonist-ai/` 只剩 halogen 的 `.hgn` 权重与 tokenizer ⇒ **冷回退在权重层面已不存在**，
+  不是"仅未启用"。恢复它需重下三片（≈93.7 GB）并新建 `qwen3.8-flash-next.env`（原档的 `.env.retired-20261025`
+  留存件已于 2026-12-15 删除，见文末射程注）。
 - **生产配方**（单一真值 = `CONTAINER_MODELS`）：
   `checkpoint=/hgn/qwen38-flash-next-v2.hgn` · 同目录 `qwen38-flash-next-ngram.hgn` · 独立 tokenizer
   （`/data/models/hgn/peonist-ai/qwen38-flash-next-tokenizer` → `/tokenizer:ro`，22 MB）。
@@ -418,12 +424,21 @@ Arm B 非纯串行（见上）· 与同 SoC 社区的档位不同（其 `UD-Q3_K
   生产全切 halogen 后 A/B 无 conf ⇒ **逐字假红**（`qwen3.8-flash-next-a/-b … 未声明 … 有 conf`）。
   改为「**有 conf 或该别名有 `CONTAINER_MODELS` 配方**」⇒ 复跑 PASS（41 例）。
 - **回退**：`cluster.py load qwen3.8-flash-next-c --backend unsloth`（llama.cpp 需要 GGUF，只有 C 站还有）。
+  ★ **2026-12-15 勘误：该命令当前必失败** —— C 站已无 GGUF（见上条），`MODEL_PATH` 指向的文件不存在；
+  `qwen3.8-flash-next` 现存的**唯一可用形态 = halogen 容器**（`CONTAINER_MODELS[qwen3.8-flash-next]`，
+  `.hgn` 权重三站齐备）。若要恢复 llama 回退，须重下 `UD-IQ4_XS` 三片 + 重建 C 站 conf。
 - **落地读数（E1）**：三站 `load qwen3.8-flash-next-{a,b,c}` 均 **READY**（`context=262144` / `kv_pool_positions=524288` / `drafter=mtp`）；
   decode 两轮（短 / 长）：**A 57.33 / 51.65 → 54.39 / 56.67** · **B 52.29 / 52.38 → 51.57 / 50.21** · **C 54.21 / 53.38**；
   `df -BG` 前→后：A **742→721G** · B **627→602G** · C **877G**（保留 GGUF）⇒ 三站合计 **−46 GiB**
   （v2 +220、GGUF −178、其余 −4）。B 低 5–8%：同配方、启动 **0 compaction stalls**、89 GiB 常驻 ⇒ **记读数，不归因**（未做逐站热/频对照）。
 - ⚠ **射程**：A/B 的 `qwen3.8-flash-next.env` 仅停用（`.env.retired-20261025`，恢复即可）；
   C 的 GGUF 仍在盘 ⇒ 「退役」= **生产不再走 GGUF**，不是"全仓零 GGUF 副本"。
+  ★ **2026-12-15 勘误：这两句都已被后续清理推翻** —— ① C 的 GGUF 已删 ⇒ 现在是**三站零 GGUF 副本**；
+  ② A/B 的 `.env.retired-20261025`（A 391 B / mtime 2026-10-22、B 395 B / mtime 2026-10-21；删除前复核：
+  全站 0 引用、不匹配 `*.env` 通配，故 infer-load/infer-unload/infer-list 与 stations 门禁都不会碰它）
+  所指 GGUF 已不存在 ⇒ **「恢复即可」不再成立**；该两份文件已于 2026-12-15 **按用户指示删除**
+  （A 站剩余 `m27-q4ks.env` / `ttl.env`；B 站剩余 `chat-templates` / `glm-5.3-flash.env` / `m27-q4ks.env` /
+  `nodes.env` / `ttl.env`）⇒ 现在连"改名留存"的痕迹也没有了。
 
 ---
 
@@ -486,3 +501,4 @@ Arm B 非纯串行（见上）· 与同 SoC 社区的档位不同（其 `UD-Q3_K
 | 2.4 | 2026-10-25 | **checkpoint 单变量对照落地**（新增 **§V6.4 实证**）：下 109.8 GiB 的 v2 `.hgn`（62.11 GiB + ngram 47.68 GiB），只换 checkpoint、其余全冻结 ⇒ decode **58.16 / 54.25 vs GGUF 39.42 / 35.97**（**1.48× / 1.51×**），驻留权重 62.1 vs 72.0 GiB；v2 与官方 README prose **54 t/s 吻合** ⇒ **复现官方吞吐的必经项 = v2 checkpoint**，并记录 v2 的三个隐含依赖（ngram 同目录 / tokenizer / 无 overlay）。 |
 | 2.5 | 2026-10-25 | **128-token 窗口复核 + 1M YaRN/KV8 长 ctx**（新增 **§V6.5 实证**）：512-token 输出 **57.99 / 56.08** vs 128-token **58.16 / 54.25**（差 −0.3%/+3.4%，落在 ±6% 噪声带 ⇒ **128-token 未高估**，长 decode 反而因时钟爬满略高）；`HALOGEN_CTX=1048576 + HALOGEN_ROPE_YARN=4 + HALOGEN_KV8=1` ⇒ `context/slot_ctx/kv_pool` 全 **1,048,576**、KV **int8**、static YaRN ×4；needle **131k / 350k / 899k 全命中**，prefill 1855.6→1441.5 t/s（无悬崖）；代价 = `max_tok` **32,768→16,384**、KV 池 16.3 GiB。**能力档，不是提速档**；容器已恢复默认 A0。 |
 | 2.6 | 2026-10-25 | **GGUF 三片退役 · 生产权重全切 v2 `.hgn`**（新增 **§V6.6 实证**，用户裁方案乙）：`CONTAINER_MODELS` 改 v2 + 独立 tokenizer（不挂 GGUF、去掉 `HALOGEN_DOWNLOAD`/`HF_*`）；自包含实测通过（`drafter_weights_loaded=true`、无 `draft head` 行、decode 56.02/56.75）；C→A/B 10GbE 分发 + sha256；**GGUF 只留 C 站作冷回退**（A/B 删 89 GiB、conf 改名停用）；`check_aliases` (7) 放宽为「conf 或容器配方」并先验红；`models.yaml` 的 `conf [A,B,C]→[C]`。**生产不再走 GGUF**。 |
+| 2.7 | 2026-12-15 | **勘误：C 站 GGUF 冷回退已不存在（不改任何历史读数）**。2026-12-10/11 清理已删除 C 站 `UD-IQ4_XS` 三片（A/B 残档同批）⇒ §V6.6 的「C 保留 GGUF 作冷回退」「`load …-c --backend unsloth` 可用」「全仓非零 GGUF 副本」三处同时作废；实测 C 站 `/data/models/gguf` 下 `*Qwen3.8*` = 空、B 站 retired conf 的 `MODEL_PATH` 不存在 ⇒ 唯一可用形态 = halogen 容器（`.hgn`）。A/B 的 `.env.retired-20261025` 于同日按用户指示删除（删除前复核 0 引用、不匹配 `*.env`，不影响工具/门禁）。 |

@@ -308,4 +308,15 @@ decode 对照（`[三方]`，agent 形态 4K prompt + 512 输出，thinking 默�
 | 日期 | 版本 | 内容 |
 |---|---|---|
 | 2026-10-31 | v1.0 | 首次落档：名称澄清（Kyojin ≠ Gufo）· 两引擎现状 · 与本集群三轴对照 · 三条硬门 · 优势劣势 · 三条动作建议 · 9 项未实测 |
-| 2026-10-31 | **v1.1** | **补 §1.1a 社区复现核查**：官方 BENCHMARKS 双档（mixed **35.79** / repetitive **116.93**，README 脚注 *"Peaks include repetitive output"*）· 四个独立测量（llmkube 33.5 / Kofler 52.2 vs halogen 61.6 / #474 46.5→54.5 / Habr ~40）· 判定 = 能复现 mixed、不能复现头条 · Gufo decode 一致 **0.85× halogen**，根因是每步成本 · 版本间 ±6–18% 波动（#475/#598/#632/#684/#863）· #809 社区不可比 · §4.1 劣势 5 / §5.2 / §6 #5 同步修正 |
+| 2026-10-31 | **v1.1a** | **补 §1.1a 社区复现核查**：官方 BENCHMARKS 双档（mixed **35.79** / repetitive **116.93**，README 脚注 *"Peaks include repetitive output"*）· 四个独立测量（llmkube 33.5 / Kofler 52.2 vs halogen 61.6 / #474 46.5→54.5 / Habr ~40）· 判定 = 能复现 mixed、不能复现头条 · Gufo decode 一致 **0.85× halogen**，根因是每步成本 · 版本间 ±6–18% 波动（#475/#598/#632/#684/#863）· #809 社区不可比 · §4.1 劣势 5 / §5.2 / §6 #5 同步修正 |
+| 2026-11-06 | v1.2 | 复核多机面：Kyojin #159 开放 opt-in 集群 PR；Gufo #258 仍 OPEN；判定不变（§9） |
+
+---
+
+## 9. 2026-11-06 复核：多机面
+
+| 引擎 | 变化 | 证据 |
+|---|---|---|
+| **Kyojin** | **[#159](https://github.com/Yamz-Labs/kyojin/issues/159)（2026-11-05）**：维护者对「多机/集群」表态 **愿意接收 opt-in 的集群 PR**；提问者已在 **2× EVO-X2** 跑 V4.1 **2.68 bpw** | E3（issue 检索，本仓未复现） |
+| **Gufo** | **[#258](https://github.com/gufo-org/gufo/issues/258)（2026-09-24，low-prio，仍 OPEN）**，官方无多机计划 | E3 |
+| 对本集群 | **仍无现成分布式引擎**；Kyojin 是唯一可跟进线，但需等 PR 落地，且其 EXL3 / SSD 分层与本仓 GGUF 库存不通用 ⇒ **§6 未实测 #3 由「未知」改为「官方无，维护者开放 opt-in」**，§7 判定不变 | — |

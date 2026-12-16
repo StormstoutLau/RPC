@@ -44,8 +44,8 @@
 #   - 新增服务 => 改本表
 # ============================================================================
 version: 1
-updated: 2026-10-10
-measured_by: "sudo ss -ltnup + 服务配置核对 + 进程归属反查, 三站实测 2026-09-15; 2026-09-30 补登 A 站 8888 (searxng, `O-122`); 2026-10-10 rpc.statd 条改段位形态 (`O-158` 甲) + 三站 `sudo -n ss -lXnp` 取占用者名实测 + 补登 A 站 8730/8731 (halogen 容器, `ADR-0014`)"
+updated: 2026-12-16
+measured_by: "sudo ss -ltnup + 服务配置核对 + 进程归属反查, 三站实测 2026-09-15; 2026-09-30 补登 A 站 8888 (searxng, `O-122`); 2026-10-10 rpc.statd 条改段位形态 (`O-158` 甲) + 三站 `sudo -n ss -lXnp` 取占用者名实测 + 补登 A 站 8730/8731 (halogen 容器, `ADR-0014`); 2026-11-25 补登主控隧道 18081/18082/18083 并实测 `/health` 200; 2026-12-16 随 Hermes 三站完整卸载将 8642 移入 deprecated、8080 consumers 去掉 hermes; 2026-12-16 补登 18084 (ADR-0019 StrixFold 三站 agent 访问面, 仅 loopback); 2026-12-16 补登 B 站 third_party 端口 8732/8787/8788/8797/8798 (artex 本地项目容器, `sudo -n ss -ltnp`+`docker ps` 实测)"
 
 # ── 本项目自管的服务端口 ────────────────────────────────────────────
 managed:
@@ -65,7 +65,7 @@ managed:
     expect_bind: 127.0.0.1
     owner: unsloth studio (后端 llama-server) | docker (halogen)
     mode: on_demand
-    consumers: [opencode, claude code, hermes, ops/cluster.py, ops/rpc_check.py]
+    consumers: [opencode, claude code, ops/cluster.py, ops/rpc_check.py]
     note: |
       引擎**忽略**请求里的 model 字段, 服务的永远是"当前加载的那个模型"
       (2026-09-14 实测: 传 __bogus__ 仍返回 200)。故 agent provider 的模型键取常量 main。
@@ -82,11 +82,11 @@ managed:
 
   - port: 18080
     proto: http
-    purpose: "同站第二模型的引擎 API 面（per-alias 端口；当前 = qwen3.8-27b-mtp）"
-    scope: [B, C]
+    purpose: "同站第二模型/双机 pair 的推理引擎 API 面（per-alias 端口；当前 = qwen3.8-27b-mtp 与 StrixFold 1214 rank0）"
+    scope: [A, B, C]
     bind: 127.0.0.1
     expect_bind: 127.0.0.1
-    owner: llama-server (按 alias conf 的 PORT)
+    owner: "llama-server (按 alias conf 的 PORT) | tensorfold-native (StrixFold rank0, A 站)"
     mode: on_demand
     consumers: [ops/cluster.py]
     note: |
@@ -97,6 +97,10 @@ managed:
       加载前由 `cluster.py load --keep` 的端口门（`_guard_port`）比对同站已运行别名各自的
       conf PORT：撞口 ⇒ exit 5，不再等 15min 健康检查超时才暴露。
       现状：B / C 的 `qwen3.8-27b-mtp.env` 均为 `PORT=18080`（未加载时不监听 ⇒ on_demand）。
+      ★ 2026-12-16（ADR-0018 阶段 A）：A 站 18080 归属 StrixFold 1214 rank0（`/etc/strixfold/pair-1214.conf`
+      的 `SERVE_PORT=18080`，仅绑 127.0.0.1）；B/C 仍可为 qwen3.8-27b-mtp。故 scope 由 [B, C] 扩为 [A, B, C]。
+      ★ 注：pair 的 TP 链路端口 29620/29636（10.10.10.1 本地端口，稳态为 ESTAB 连接而非 LISTEN）未在本表登记；
+        若握手窗口出现瞬态 LISTEN，再由阶段 A 验收决定是否另登记（见调研文档 §9.2-4）。
 
   - port: 32837
     proto: http
@@ -114,6 +118,52 @@ managed:
     bind: 127.0.0.1
     owner: ops/cluster.py web
     mode: on_demand
+
+  # ── 主控本地 SSH 隧道（cc-switch 接入面）────────────────────────────
+  # 开机自启 = %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\cc-switch-tunnels.cmd
+  # 目标均为对应站的 8080（见本表 8080 条）。⚠ 远端无监听时 `ssh -L` **仍会 LISTEN**
+  # ⇒ "在听"≠"后端可用"，健康判定必须查隧道后的 `/health`。
+  - port: 18081
+    proto: http
+    purpose: 主控 → B 站 halogen 的 SSH 本地隧道
+    scope: [master]
+    bind: 127.0.0.1
+    owner: "ssh -L (cc-switch-tunnels.cmd)"
+    note: "127.0.0.1:18081 -> 192.168.10.32:8080；2026-11-25 实测 /health 200"
+
+  - port: 18082
+    proto: http
+    purpose: 主控 → C 站 halogen 的 SSH 本地隧道
+    scope: [master]
+    bind: 127.0.0.1
+    owner: "ssh -L (cc-switch-tunnels.cmd)"
+    note: "127.0.0.1:18082 -> 192.168.10.37:8080；2026-11-25 实测 /health 200"
+
+  - port: 18083
+    proto: http
+    purpose: 主控 → A 站 halogen 的 SSH 本地隧道
+    scope: [master]
+    bind: 127.0.0.1
+    owner: "ssh -L (cc-switch-tunnels.cmd)"
+    note: "127.0.0.1:18083 -> 192.168.10.33:8080；2026-11-25 实测 /health 200"
+
+  # 2026-12-16 (ADR-0019 D1/B-1): StrixFold 1214 三站 agent 访问面（仅 loopback）
+  #   A: systemd-socket-proxyd 18084 -> 127.0.0.1:18080；B/C: ssh -N -L 到 A:18080
+  #   不改变 18080 的引擎暴露面（见本表 18080 条）；pair 未加载时隧道在听但请求失败（零自加载）
+  - port: 18084
+    proto: http
+    purpose: StrixFold 1214 agent 访问面（A 本地转发 / B/C SSH 隧道 / 主控 SSH 隧道）
+    scope: [A, B, C, master]
+    bind: 127.0.0.1
+    expect_bind: 127.0.0.1
+    owner: "systemd-socket-proxyd (A) | ssh -L (B/C) | ssh -L (master cc-switch-tunnels.cmd)"
+    note: |
+      承 ADR-0019 D1：三站统一 http://127.0.0.1:18084（opencode strixfold provider / claude-1214）。
+      仅本机回环暴露；`stations` (d) 按 expect_bind 校验不得绑 LAN/0.0.0.0。
+      A 站 `strixfold-relay.socket`（按连接激活 systemd-socket-proxyd→18080），
+      B/C `strixfold-tunnel.service`（ssh -N -L 18084→A 127.0.0.1:18080）；
+      `strixfold` 断言核对三站监听与单元 active/enabled。
+      主控本机 127.0.0.1:18084 → A 127.0.0.1:18080（cc-switch-tunnels.cmd；主控 cc-switch provider 使用）。
 
   - port: 50052
     proto: tcp
@@ -141,15 +191,6 @@ managed:
       承 ADR-0010 (v1.1) / spec/ds4-backend/DESIGN.md: ds4 在 ROCm **TP 被源码门禁拒绝**、
       **PP 实测前向 SIGSEGV** ⇒ **双机形态整体冻结**（上游 antirez/ds4#1141）；本条目**保留登记**
       （on_demand，冻结期间不监听），解冻条件见 ADR-0010 §失效条件。
-
-  - port: 8642
-    proto: http
-    purpose: hermes api_server
-    scope: [A]
-    bind: 127.0.0.1
-    owner: hermes (platforms.api_server)
-    status: configured_but_stopped
-    note: 配置已启用, 但 2026-09-14 实测无监听
 
   - port: 8888
     proto: http
@@ -192,6 +233,25 @@ managed:
       本口从"测试性"升为**默认引擎的原生 API 面**（客户端仍走 8080 发布面）。
       `ops/rpc_check.py` 的 `_engine_api_ports()` 现按真值表把 **8080 与 8731 都**纳入
       「引擎 API 端口」的占用者判定（`O-164` 修复后）；8731 的宿主占用者是 `docker-proxy`。
+
+  - port: 8742
+    proto: http
+    purpose: Qwen4 测试容器的 halogen API 发布面（宿主 8742 -> 容器 8731）
+    scope: [C]
+    bind: 127.0.0.1
+    owner: "docker (halogen-flash-server:0.22.2, halogen-qwen4-test)"
+    mode: on_demand
+    status: configured_but_stopped
+    consumers: [docs/三机推理集群使用手册.md]
+    note: |
+      2026-12-12 登记：C 站 Qwen4 冒烟容器发布 `127.0.0.1:8742->8731`（镜像 `0.22.2`，
+      checkpoint `qwen4-35b-a3b-ht4.hgn`，1M / 4 slots / KV8）。
+      该容器为**测试用**、非生产常驻，未监听属正常（mode/status 双标豁免反向对账）。
+      若转生产应改用 8080/8731 并按 ADR-0014 发布，同时更新本表 scope 与 owner。
+      ★ 2026-12-14：Qwen4 已转**正式配方** `CONTAINER_MODELS["qwen4-35b-a3b"]`（halogen `0.23.4`，
+      三站同版），发布面即 8080/8731（由本表对应条目覆盖）⇒ **8742 退化为历史测试口**，
+      新配方不再使用；C 站遗留容器 `halogen-qwen4-test` 与三站 `0.22.2` 镜像**已于当日删除**，
+      本口现无任何占用者。
 
   - port: 8730
     proto: http
@@ -244,6 +304,50 @@ third_party:
     owner: mihomo
     note: "2026-09-15 对账修正: 原登记 proto: http (只覆盖 TCP 侧), 实测 UDP 7890 亦在监听"
 
+  # ── 2026-12-16 补登：B 站 artex 本地项目容器（第三方项目，非本仓管理）────────
+  #   来源 = B 站 /home/scott-lau/work/artex/{artex-ruoji6,artex-baarai} compose
+  #   容器 restart=unless-stopped；实测 `sudo -n ss -ltnp` + `docker ps` 归属（E1）。
+  #   ⚠ 8787 由 artex-ruoji6 发布在 0.0.0.0/[::]（LAN 暴露面）—— 只登记现状，不改第三方项目。
+  - port: 8732
+    proto: tcp
+    purpose: "artex-ruoji6 llm-forward (socat 172.17.0.1:8732 → 127.0.0.1:8731)"
+    scope: [B]
+    bind: 172.17.0.1
+    owner: "socat (docker: artex-ruoji6-llm-forward-1, host net)"
+    note: "host net 容器 `/home/scott-lau/work/artex/artex-ruoji6/artex-ruoji6-llm-forward-1`（alpine/socat）；仅 docker bridge 网关，非 LAN"
+
+  - port: 8787
+    proto: http
+    purpose: "artex-ruoji6 web/API（容器 8787 发布面）"
+    scope: [B]
+    bind: "*"
+    owner: "docker (artex-ruoji6-artex-1: ruoji6/artex:latest)"
+    note: "发布 0.0.0.0:8787 + [::]:8787（既有 LAN 暴露现状，登记不改）；compose dir /home/scott-lau/work/artex/artex-ruoji6"
+
+  - port: 8788
+    proto: http
+    purpose: "artex-ruoji6 容器 8788 发布面"
+    scope: [B]
+    bind: 127.0.0.1
+    owner: "docker (artex-ruoji6-artex-1: ruoji6/artex:latest)"
+    note: "127.0.0.1:8788 -> 容器 8788"
+
+  - port: 8797
+    proto: http
+    purpose: "artex-baarai-artex-1 容器 8787 发布面"
+    scope: [B]
+    bind: 127.0.0.1
+    owner: "docker (artex-baarai-artex-1: artex:local)"
+    note: "127.0.0.1:8797 -> 容器 8787；compose dir /home/scott-lau/work/artex/artex-baarai"
+
+  - port: 8798
+    proto: http
+    purpose: "artex-baarai-artex-1 容器 8788 发布面"
+    scope: [B]
+    bind: 127.0.0.1
+    owner: "docker (artex-baarai-artex-1: artex:local)"
+    note: "127.0.0.1:8798 -> 容器 8788"
+
   - port: 1053
     proto: tcp+udp
     purpose: mihomo DNS (TCP+UDP 双栈)
@@ -276,6 +380,12 @@ deprecated:
     scope: [B]
     status: retired
     note: 手册端点表登记为"已退役"; vllm 仍在 cluster.py BACKENDS 白名单里 (换后端可用)
+
+  - port: 8642
+    purpose: hermes api_server
+    scope: [A]
+    status: retired
+    note: 2026-12-16 随 Hermes 三站完整卸载退役（原配置启用但从未监听；~/.hermes 已删）
 
 # ── 系统/硬件服务 (非我方负责, 登记仅为让对账能解释它们) ─────────────
 # 无 scope = 三站通用; 有 scope = 只在该子集参与对账

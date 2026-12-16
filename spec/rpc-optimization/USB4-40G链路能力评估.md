@@ -89,3 +89,20 @@ bash ~/llama-distributed/bench_phase1.sh
 - 补充 [DEV-LOG-010](../../docs/DEV-LOG-010-rpc-optimization.md) §4 遗留项"链路 20G→40G 换线"的判定依据
 - 呼应 [RPC协议瓶颈调研.md] §6.1 链路层措施及 [AMD平台算子层优化与USB4分布式调研.md] 传输层天花板章节
 - Phase 3 自愈链（DEV-LOG-010 §3）是 idle 振荡风险的兜底，已验证有效
+
+## 10. 2026-12-11 复核更正（根因是 H2H，不是线材）
+
+> 本文 §5「瓶颈在当前线缆」**已被证伪为不充分**。原文写作时（2026-08-28）还不知道 AMD 的 host-to-host 增强开关。
+
+| 证据 | 值 | 来源 |
+|---|---|---|
+| A-B 线材 | **40 Gb/s 认证线**（用户确认） | 现场 |
+| 三对链路协商 | 仍全部 `10.0 Gb/s × 2 lanes`（USB4 **Gen2**，20G 名义） | sysfs `0-2/rx_speed` |
+| B↔C TCP | 单流 **8.88 Gb/s**、双流 **8.99 Gb/s**（已饱和、0 重传） | `iperf3` 2026-12-11 |
+| 上游同档对照 | H2H 关闭：单缆 **8.8 Gb/s**；开启后 **30.2 Gb/s** | StrixFold `docs/BOSGAME-M5.md`「Optional: the host-to-host setting」 |
+
+- **根因**：AMD 固件开关 `FchHNUsb4H2HEnhanceEnable`（经 **SMU 消息 `0x2C`** 下发，启动时每个 USB4 router 一次）。**关闭 = Gen2 / 约 9 Gb/s 单流**，开启 = Gen3 / 约 30 Gb/s。我们的 8.88 与「关闭态 8.8」逐位吻合 ⇒ **换 40G 线不会自动升档**，原文 §3「换 40G 线后自动协商，无需任何配置变更」只对"线材本身不是 Gen2 线"成立。
+- **收益很小**：上游实测 Gen2→Gen3+H2H 对 StrixFold 仅 **+1~2% decode / +6% prefill**（decode 是时延约束，每步只交换约 100 KB）。
+- **不要照搬 M5 方案**：上游 `tools/m5-usb4` 模块**硬限 Sixunited AXB35-02 板**；本集群是 TianBei NEX（BIOS 1.02）/ AZW GTR Pro（GTRPR07）/ Yinghe R1 PLUS（1.09），三块都不是。上游亦警告 **SMU 消息写错可挂机** ⇒ **不在生产机试**。
+- **端口现状**：每站 2 个 USB4 Host Router（`1022:158d/158e`），每域 1 个 `usb4_port2`（`link=usb4`），两口全占、**无空口**；因此"每对双线"在本集群不可能（详见 [StrixFold 调研 §3.2.1/§3.2.2](../../docs/research/2026-12-11_StrixFold本集群部署可行性调研与方案.md)）。
+- **结论**：`20G` 属于本代固件的**默认态**，不是故障；除非 BIOS 自带 H2H 开关且有明确收益，否则**不为此改 BIOS/换线**。本文 §6/§8 的"换线收益 20~30 Gb/s"应改读为"**需 H2H 开启才成立**"。

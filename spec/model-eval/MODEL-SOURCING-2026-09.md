@@ -484,3 +484,393 @@
 
 - **Hermes Agent 升级**：A 站 v0.14.0(5月) → **v0.21.1(2026.9.7)**，`uv run` 路径 + shim 指向 `.venv`；备份 `hermes-agent.bak_pre_upgrade_20260910_200935`。经验：A 站直连 GitHub git 协议不稳，主控站(魔法)下载 tarball + scp 内网传输最稳。
 - **V4.1 Flash 量化评估**：原生 511GB（含 196B Engram 表 189GiB），显存底线 614GB(8×H200/GB200)；llama.cpp 未支持 + Engram 跨机通信爆炸 + Q2 崩 → **三站不可行**；走外部 API 巡顶（便宜77%、快427-507t/s）。机群归属仍为 V4-Flash-0731（现役 MXFP4 146G）。
+
+## J. Qwen4-35B-A3B 量化规格与 1M 能力（2026-12-08）
+
+> **触发**：Scott 令「调研 qwen4 35b 性能与量化规格的关系；当前 halogen 是否支持精度更高的量化版本；是否可以使用 q8 ngram 获取更好性能；当前 halogen qwen4 35b 是否支持 1M ctx」。
+> **证据分级**：E1 = A 站 0.22.2 镜像只读 `halogen inspect` / `quant --help` / `convert` 用法，以及既有 A 站实测；E2 = 官方 HF 模型卡、CHANGELOG、`docs/precision.md` / `QUANT.md` / `quantize.md` / `gguf.md`。
+> **生产状态**：只读核查，未停容器、未改配置、未改 inventory / 路由 / symlink。
+> **完整实测台账**：[results-ledger.md](./results-ledger.md) 的 Qwen4 小节；上游支持状态见 [TRACKER](../upstream-tracker/TRACKER.md) §1.24 / §1.26。
+
+### J.1 结论速览
+
+| 问题 | 判定 |
+|---|---|
+| **性能与量化规格的关系** | Qwen4 目前只有一档 **4-bit HT（实测 4.10 bpw）**。decode 受带宽约束：3B 激活约 **1.54 GB/token**，实测 165–169 t/s 对应约 **254 GB/s**，接近 Strix Halo 上限；8-bit 估算约 80–90 t/s、BF16 约 40–45 t/s。**更高精度不是提速，反而降 decode；更低 bit 也不等于更快**（Flash-Next 的 ht43 比 v2 的 prefill 慢 6–10%）。 |
+| **是否支持更高精度量化版本** | **不支持**。官方只发 `ht4`；`halogen quant` 无精度选项，固定输出同款 4-bit HT + 对应 ngram；`halogen convert` 只接受 **Qwen3.8-Flash-Next** 的 GGUF。BF16 约 72 GB，叠加 1M pool 与宿主预留后超 128 GB，内存账也不成立。 |
+| **能否用 q8 ngram 获得更好性能** | **官方 ngram 已经是 8-bit FP8（8.00 bpw，20.48 GB）**，即“q8 ngram”已是默认。社区自量化成品（IQ4_NL）是 **4.50 bpw** 低精度。ngram 是分页查表，不参与主干 GEMM；提高 ngram 精度不会提升 prefill/decode 算力，只会增加文件缓存占用。 |
+| **是否支持 1M ctx** | **支持且原生**。0.22.2 实测 `ctx=pool=1,048,576`，991,236 token prompt prefill **1,907 t/s / 519.74 s**，pool 95%，**无需 YaRN**。默认仍是 262,144，1M 需显式设置。 |
+
+### J.2 量化画像
+
+**官方 checkpoint（E1，`halogen inspect`）**：1,687 张量，18.40 GB，35.90B 参数，整包 **4.10 bpw**。
+
+| 张量族 | 格式 | 张量数 | 参数 | 字节 | bpw |
+|---|---|---:|---:|---:|---:|
+| FFN（路由专家） | `ht4-pk16` | 200 | 32.338B | 16.17 GB | 4.00 |
+| DeltaNet proj | `ht4-pk16` | 90 | 1.007B | 0.50 GB | 4.00 |
+| attention proj | `ht4-pk16` | 50 | 0.286B | 0.14 GB | 4.00 |
+| lm_head | `ht4-pk16` | 1 | 0.509B | 0.25 GB | 4.00 |
+| norms / conv / misc | `q8g64` | 242 | 0.342B | 0.36 GB | 8.50 |
+| embed_tokens | `q4c` | 1 | 0.509B | 0.29 GB | 4.50 |
+| drafter / MTP | `q4c` | 3 | 0.805B | 0.45 GB | 4.50 |
+| drafter / MTP | `q8g64` | 18 | 0.053B | 0.06 GB | 8.50 |
+| HT rotation planes | `f16` | 682 | 0.038B | 0.08 GB | 16.00 |
+| 其余小张量 | `bf16` / `f16` / `q4c` | — | — | 约 0.10 GB | 4.75–16.00 |
+
+**ngram 表（单独文件）**
+
+| 文件 | 格式 | 参数 | 大小 | bpw |
+|---|---|---:|---:|---:|
+| 官方 `qwen4-35b-a3b-ht4-ngram.hgn` | `fp8g` | 20.48B | 20.48 GB | **8.00** |
+| 社区 abliterated `qwen4-35b-a3b-iq4nl-ngram.hgn` | `iq4nl` | 20.48B | 11.52 GB | 4.50 |
+
+> 结论：**主干专家固定 4 bit，小张量用 8.5/16 bit 补精度，ngram 官方已是 8 bit**。用户侧没有“Q8 主干”或“BF16 主干”档。
+
+### J.3 性能与量化规格的关系
+
+**Qwen4 官方档实测（0.22.2，A 站，配置见 results-ledger）**
+
+| 项目 | 结果 |
+|---|---:|
+| prefill 8k / 32k / 64k / 128k / 256k | 3,583 / 3,388 / 3,076 / 2,806 / 2,539 t/s |
+| prefill 991k（1M） | 1,907 t/s（519.74 s） |
+| decode 512 tok 短文本 | 165.6 / 169.2 / 166.8 t/s |
+| decode 1,024 tok 技术长文 | 93.2 / 106.1 t/s |
+| 64 并发总吞吐 | 549 t/s（每流 256 tok） |
+
+**带宽账（估算，非 Qwen4 8-bit 实测）**
+
+Qwen4 是 35B 总 / 3B 激活。4.10 bpw 下每 token 约读：
+
+```text
+3B × 4.10 / 8 ≈ 1.54 GB/token
+1.54 GB × 165 t/s ≈ 254 GB/s
+```
+
+与 Strix Halo LPDDR5X 带宽同量级。按同一带宽粗估：
+
+| 假设精度 | 每 token 字节 | 估算 decode |
+|---|---:|---:|
+| 4.10 bpw（现状） | 约 1.54 GB | **165 t/s（实测）** |
+| 8 bit | 约 3.0 GB | 约 80–90 t/s |
+| BF16 | 约 6.0 GB | 约 40–45 t/s |
+
+这是“带宽受限、每 token 读全部激活权重”的上界估算；实际会受 KV、缓存、drafter 影响。
+
+**同类引擎上的实测规律（E2，Flash-Next）**
+
+| 对照 | 结果 |
+|---|---|
+| `v2`（4.16 bpw）vs `ht43`（更少 bit，省约 8 GiB） | `ht43` 的 prefill **慢 6–10%**，带 drafter 的 decode 也慢几个百分点 |
+| halogen 自有 4-bit checkpoint vs unsloth `UD-IQ4_XS`（dense 层 8-bit） | prefill 差异在 2.5% 内；serial decode **35.4 → 25.4 t/s（−28%）**；RAM 68 → 72 GiB；GGUF 的 perplexity 反而好 0.7–2.1% |
+
+> 规律：**在这套引擎里，量化 bit 主要换内存，不换速度**。更高精度会多占内存、降低 decode 带宽效率；更低 bit 也不会自动更快（dequant/内核开销可能更高）。Qwen4 选 4-bit 是为 128 GB / 1M KV 做的平衡，不是性能妥协项。
+
+### J.4 更高精度量化版本的支持情况
+
+| 路径 | 结论 | 证据 |
+|---|---|---|
+| 官方 HF 仓库 | 只有 `ht4` checkpoint；无 Q8/BF16 `.hgn` | 仓库 siblings：ht4 / ngram / drafter / vision / tokenizer |
+| `halogen quant` | **无精度选项**；固定写 4-bit HT + `NAME-ngram.hgn`；Qwen4 约 1.5–2 h | 0.22.2 镜像 `halogen quant --help` |
+| `halogen convert` | **只接受 Qwen3.8-Flash-Next GGUF**；Qwen4 GGUF 不在支持面 | `convert` usage 明写 IN 为 Flash-Next GGUF |
+| Qwen4 GGUF（Q8_0 等） | 不支持作为 Qwen4 的 `.hgn` 转换入口；`inspect` 对 GGUF 也提示只检查 `.hgn` | A 站 Q4_K_M GGUF 只读探针 |
+| BF16 直接加载 | 不支持；必须先 quant，而 quant 仍输出 4-bit | `quantize.md` |
+
+**内存账（1M 配置，粗算）**
+
+- 当前 4-bit：权重 17.1 GiB + KV pool 24.9 GiB + working 5.7 GiB + ngram 文件缓存 20.5 GB + 宿主预留约 20 GiB ≈ **89 GB**，可跑。
+- FP8 约 36.8 GB 权重：总量约 **112 GB**，理论能挤进 128 GB，但 decode 约减半，且无引擎/格式支持。
+- BF16 约 72 GB 权重：总量约 **147 GB**，**装不下**。
+
+> 结论：**“更高精度”在 Qwen4 上当前既没有文件，也没有工具；内存账也不支持 1M 场景。** 引擎内部确实混用 `q8g64`/`bf16`/`f16`，但那是 checkpoint 内的固定精度图，不是用户可选档。
+
+### J.5 ngram 精度与性能
+
+- 官方 Qwen4 ngram = `fp8g`，**8.00 bpw**，20.48B 参数，20.48 GB；**“q8 ngram”就是当前默认**。
+- 社区自量化成品（`model_id` 为 `qwen4-35b-a3b-calibration-ngram`）的 ngram 是 `iq4nl`，**4.50 bpw**（11.52 GB），不是更高精度。`halogen quant` 无精度选项，不能选 FP8；其默认输出是否为 IQ4_NL 由该成品佐证，**我方未自建 quant 验证**。
+- ngram 表是第 1 层查表，**通过 page cache 按需读盘、不常驻内存**，不参与主干 GEMM；精度只影响文件缓存占用与查表/草稿保真度，**不提升算力吞吐**。
+- 没有“选择 ngram 精度”的开关：`HALOGEN_NGRAM_TABLE` 只能指向现成文件，`HALOGEN_NGRAM_GATHER_THREADS`（默认 64）只控制一次读多少行。
+- 现有“官方 FP8 vs abliterated IQ4_NL”对比不是纯净 A/B：权重、drafter 接受率、slot 数都不同。观测 prefill 8k +0.7%、32k −3.1%、256k −3.6%，decode 165–169 vs 132–136，**不能归因于 ngram 位宽**；没有证据表明 Q8 ngram 能提速。
+
+### J.6 1M ctx 能力
+
+**支持，且是原生 1M，不需要 YaRN。**
+
+| 项 | 值 |
+|---|---|
+| `HALOGEN_CTX` | 1,048,576 |
+| `HALOGEN_KV_POOL_POSITIONS` | 1,048,576 |
+| `HALOGEN_KV_SLOTS` | 4 |
+| `HALOGEN_MAX_TOK` | 16,384（1M 下服务端上限） |
+| `HALOGEN_ROPE_YARN` | **未设置**（Qwen4 原生 1M） |
+| 991,236-token prompt | prefill **1,907 t/s / 519.74 s**；pool 991,744 / 1,048,576 = **95%** |
+| 启动内存 | 权重 17.1 GiB + KV pool 24.9 GiB + working 5.7 GiB ≈ **47.5 GiB**（日志值） |
+| ngram | 19.1 GiB，走文件缓存，不常驻 |
+
+注意：
+
+- **默认仍是 262,144**；1M 必须显式设置 `HALOGEN_CTX` 与 `HALOGEN_KV_POOL_POSITIONS`。
+- 4 个 slot 共享**一个** 1,048,576 位置的 pool，所以“4 个请求同时各用满 1M”放不下；实际是 1 个满长 1M，或 4 个各 262k。
+- **不能与 Flash-Next 1M 同机共存**：Qwen4 1M 约 47.5 GiB，Flash-Next 1M 约 99 GiB GTT，合计超 128 GB。
+- 1M 下的并发 decode、长输出、视觉均未测。
+
+### J.7 未实测登记
+
+| # | 未实测项 | 原因 / 现状 |
+|---:|---|---|
+| 1 | Qwen4 的 FP8 / BF16 `.hgn` 加载与性能 | 无官方文件、无 `halogen quant` 精度档 |
+| 2 | Qwen4 GGUF `Q8_0` 经 `convert` 转 `.hgn` | `convert` 明确只支持 Flash-Next GGUF |
+| 3 | 同权重下 FP8 ngram vs IQ4_NL ngram 的纯净 A/B | 需要同 checkpoint、同 drafter、同 slot；现有对比被权重差异污染 |
+| 4 | 1M ctx 下的并发 decode 与 >1,024 tok 长输出 | 只做了单请求冷预填与短 decode |
+| 5 | 1M ctx + vision | 1M 测试关闭了 vision |
+| 6 | A 站常驻 Qwen4 / 三站升 0.22.2 | 属部署决策，未立项、未切生产 |
+| 7 | `halogen quant` 自量化 Qwen4 的质量-性能 | 只测了社区 abliterated 成品，未自建 quant |
+
+### J.8 证据
+
+- A 站 `/data/backup/model-eval-2026-12-07/qwen4-halogen/`：`text-256k.jsonl` · `text-1m.jsonl` · `conc-64slots.jsonl` · `vision-256k.jsonl` · `server-1m.log` · inspect JSON。
+- A 站 `/data/backup/model-eval-2026-12-07/qwen4-abliterated/`：`text.jsonl` · `quality.jsonl` · `server.log` · `inspect.json` · `sha256.txt`。
+- 本轮只读探针：0.22.2 镜像 `halogen inspect`（官方 checkpoint / ngram / abliterated ngram）、`halogen quant --help`、`halogen convert` usage。
+- 上游文档：[precision.md](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/precision.md) · [QUANT.md](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/QUANT.md) · [quantize.md](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/quantize.md) · [gguf.md](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/gguf.md)。
+- 台账：[TRACKER](../upstream-tracker/TRACKER.md) §1.24 / §1.26；实测数字：[results-ledger](./results-ledger.md) Qwen4 小节。
+
+## K. MiniMax-M3 双机 RPC 部署可行性（2026-12-10）
+
+> **触发**：Scott 令「调研一下当前集群能否双机 RPC 部署 minimax m3 GGUF (UD-IQ4_XS)」→「如果采用 Q3 精度量化或者其他更低一些量化精度 ctx 上限是否能满足生产需要」。
+> **证据分级**：E1 = 三站只读引擎/内存探针；E2 = HF 模型卡与 GGUF 文件清单；E3 = llama.cpp PR/Issue 状态。
+> **生产状态**：**未下载权重、未建引擎、未停 halogen、未改任何生产配置**。本文是可行性分析，不是已执行记录。
+> **上游状态**：见 [TRACKER §1.27](../upstream-tracker/TRACKER.md)。
+
+### K.1 结论速览
+
+| 问题 | 判定 |
+|---|---|
+| 单站部署 | **不可行**：UD-IQ4_XS 约 **194.1 GiB**，单站 124 GiB 装不下 |
+| 双机 RPC | **可行，但仅实验性**：2×124 GiB，0.5/0.5 切分后每站约 97 GiB 权重 |
+| 当前生产 | **No-Go**：M3 MSA 预填 bug + 现役 Vulkan 后端无 `TOP_K_MASK` |
+| 32k–64k | 可试；需新 build、停 halogen、f16 KV、小 ubatch |
+| 128k–256k | 内存够，但当前 #32441 预填 OOM 风险；等 #32614 |
+| **1M** | **2 机仅 IQ3_XXS / IQ3_S + q8 KV 理论可行**；Q3_K_XL q8 约 896k，不够；1M f16 不可行 |
+| Q3 是否值得 | **为 ctx 降 Q3 收益很小**（比 IQ4_XS 只小 13.6 GB）；1M 目标应直接看 IQ3_XXS，256k 目标 IQ4_XS 已够 |
+| 视觉 | 不可用：UD-IQ4_XS 仓库无 mmproj，文本 only |
+
+### K.2 模型与量化资产
+
+**模型（E2）**
+
+- MiniMax-M3：**~428B 总参数 / ~23B 激活**，60 层，128 experts top-4，原生 **1M**，MSA 稀疏注意力，原生多模态。
+- 官方模型卡当前 `new_version = MiniMaxAI/MiniMax-M3.1-Flash`；本文只分析 **M3 原版**。
+- `unsloth/MiniMax-M3-GGUF` 的 **UD-IQ4_XS** 为 6 片，合计 **208,456,293,184 B ≈ 208.46 GB / 194.1 GiB**。
+- 该 GGUF 仓库**没有 mmproj**；llama.cpp 路径只能文本，视觉不可用。
+
+**量化体积（E2，UD 系列）**
+
+| 量化 | 字节 | GiB | 备注 |
+|---|---:|---:|---|
+| **UD-IQ4_XS** | 208,456,293,184 | 194.1 | 本次目标 |
+| UD-Q3_K_XL | 194,867,869,024 | 181.5 | 仅比 IQ4_XS 小 13.6 GB |
+| UD-Q3_K_M | 194,570,173,792 | 181.2 | 同上量级 |
+| UD-IQ3_S | 174,743,780,704 | 162.7 | 1M q8 的中间档 |
+| **UD-IQ3_XXS** | 159,398,919,520 | 148.5 | 1M q8 的首选低档 |
+| UD-Q2_K_XL | 142,958,030,080 | 133.1 | 更低质量 |
+| UD-IQ2_M | 134,200,323,296 | 125.0 | 2 机余量大 |
+| UD-IQ1_M | 128,409,038,048 | 119.6 | 单站接近可装，但无 KV 余量；不建议生产 |
+
+### K.3 双机内存账
+
+假设：2×124 GiB、每站可用约 121 GiB、working 预留 4 GiB、`--tensor-split 0.5,0.5`、按层切分；KV 按 60 层 × 4 KV heads × 128 dim × K/V 计算：
+
+- f16：约 **120 KiB/token**（全模型），每站约 60 KiB/token；
+- q8：约 **60 KiB/token**（全模型），每站约 30 KiB/token。
+
+| 量化 | 每站权重 | 每站 KV 余量 | f16 KV 上限 | q8 KV 上限 |
+|---|---:|---:|---:|---:|
+| IQ4_XS | 97.1 GiB | 19.9 GiB | ~340k | ~680k |
+| Q3_K_XL | 90.7 GiB | 26.3 GiB | ~448k | ~896k |
+| Q3_K_M | 90.6 GiB | 26.4 GiB | ~450k | ~901k |
+| IQ3_S | 81.4 GiB | 35.6 GiB | ~608k | ~1.2M |
+| IQ3_XXS | 74.2 GiB | 42.8 GiB | ~730k | ~1.46M |
+| Q2_K_XL | 66.6 GiB | 50.4 GiB | ~861k | ~1.72M |
+| IQ2_M | 62.5 GiB | 54.5 GiB | ~930k | ~1.86M |
+| IQ1_M | 59.8 GiB | 57.2 GiB | ~976k | ~1.95M |
+
+> 上述为**内存理论上限**，未扣 MSA indexer/mask、graph reserve、prompt cache；实际更低。q8 KV 还受 #33886（M3 quantized K cache indexer 旋转，closed 未合并）影响，需先验证。
+
+### K.4 引擎与上游支持
+
+| 项 | 状态 | 对本集群影响 |
+|---|---|---|
+| **#24908** `Add MiniMax-M3 (MSA) support` | **MERGED 2026-07-26** | 主线有 `minimax-m3` arch |
+| **#26297** M3 prefill 用 stock ggml ops 替换 CPU MSA 选择 | **MERGED 2026-07-30** | 修掉 #26260 的 RPC crash 路径 |
+| **#31544** `vulkan: add TOP_K_MASK` | **MERGED 2026-11-13** | **M3 MSA 在 Vulkan 的必需内核**；v1.1.1 含 |
+| **#32441** MSA prefill 每头 F32 mask + graph reserve 位置轴偏小 | **OPEN** | 96k 左右 prefill OOM；当前 master/v1.0.0 同代码 |
+| **#32614** 用 `ggml_top_k_mask` 修 #32441 | **OPEN** | 已在 M3.1 131k 上验证；未合并 |
+| **#33876 / #33874** unified KV + FA 下 MSA 图不复用 | OPEN / OPEN | 多序列 decode 每步重建图；单请求影响较小 |
+| **#33886** M3 indexer Q/K 旋转（quantized K cache） | **closed 未合并** | q8 KV + M3 有风险，先用 f16 |
+| **#33111** M3.1 Flash indexer 每层加载 | OPEN | 只影响 M3.1；M3 原版不命中 |
+| **#32122** RPC + LIGHTNING_INDEXER（GLM-5.3，Metal） | OPEN | 不是 M3，但说明 RPC+indexer 仍有边界问题 |
+
+**本仓现役引擎（E1，2026-12-10）**
+
+- `/opt/llama.cpp`：`0.6.0-dev`，`libllama.so.0.6.0` 含 `minimax-m3` arch；但 `libggml-vulkan.so.0.26.0` **没有 `top_k_mask`**。
+- `/opt/llama.cpp-dspark2-20261122`：`libllama` 有 `ggml_top_k_mask`，但 `libggml-vulkan` 仍无该内核。
+- `/opt/llama.cpp-glm5next-20260928`：含 `minimax-m3` arch，Vulkan 同样无 `top_k_mask`。
+- 结论：**现役三个引擎都不能有效跑 M3 MSA 的 Vulkan 路径**；需新建 **≥ v1.1.1**（含 #31544）的引擎，最好 master + #32614 本地补丁。
+
+### K.5 双机 RPC 可行性
+
+- **最低 2 机**：194.1 GiB 权重 > 单站 124 GiB；0.5/0.5 后每站约 97 GiB。
+- 现有编排是 **head B + worker A/C**；M3 不需要 DSpark draft，所以 C 缺 `dspark2` 不影响 M3 worker。
+- 试点建议：**B head + A worker**（B 有 `nodes.env` / `rpc-nodes`；两站都装同一新 build）；权重只下载到 B。
+- 必须停两站 halogen（各约 99G GTT）；否则没有内存。
+- 推荐参数：`-c 32768`、`-ub 512`、`-ngl 99`、`-sm layer`、`--tensor-split 0.5,0.5`、`-fa on`、`-ctk f16 -ctv f16`。
+- 当前软件上限：**#32441 未修前，实际 ctx 大概率在 32k–96k**；降量化不会改变这个 bug。
+- 1M：2 机只有 **IQ3_XXS / IQ3_S + q8** 理论可行；Q3_K_XL q8 约 896k，不够；1M f16 不可行。
+- 3 机：若未来支持 3 节点 RPC，Q3_K_XL + f16 KV 可让 1M 每站约 109 GiB，但当前代码只支持 head+1 worker，**未配置**。
+
+### K.6 按生产目标判定
+
+| 目标 ctx | 推荐量化 | 判定 |
+|---:|---|---|
+| 32k–64k | IQ4_XS / Q3_K_XL | 可试；当前 bug 大概率能过 |
+| 128k–256k | IQ4_XS | 内存够；需 #32614 修预填 OOM |
+| 512k | Q3_K_XL + q8；或 IQ3_XXS + f16/q8 | 内存可行；仍需 #32614 |
+| 1M | **IQ3_XXS / IQ3_S + q8** | Q3_K_XL 不够；需 #32614 + 验证 #33886 |
+| 1M + f16 | 仅 IQ1_M 勉强 | 不建议生产 |
+| 1M + Q3 + f16 | 2 机不可行 | 需 3 机 RPC（当前未支持） |
+
+**Q3 的性价比**：Q3_K_XL 只比 IQ4_XS 小 13.6 GB，q8 ctx 上限从 ~680k 提到 ~896k，**跨不过 1M**；如果生产目标是 256k，IQ4_XS 已够；如果目标是 1M，应直接选 **IQ3_XXS**，而不是 Q3。
+
+### K.7 若后续做试点（未执行）
+
+| # | 动作 | 判据 |
+|---:|---|---|
+| 1 | 在 B 下载 UD-IQ4_XS 6 片，sha256 对 HF LFS | 208.5GB，磁盘余 ≥ 300G |
+| 2 | 在 A/B 建同一新引擎（≥ v1.1.1 / master+#32614） | `libllama` 含 `minimax-m3`，`libggml-vulkan` 含 `top_k_mask` |
+| 3 | 停 A/B halogen | GTT 释放 |
+| 4 | B head + A worker，32k、f16 KV、`-ub 512` | 加载成功、无 `GGML_ABORT` |
+| 5 | 32k → 64k → 96k 阶梯 | 记录 prefill/decode、OOM 点 |
+| 6 | 128k / 1M 仅在 #32614 合入后 | 否则预期 #32441 OOM |
+| 7 | 质量与视觉 | M3 文本 5 题；视觉无 mmproj，跳过 |
+
+### K.8 未实测登记
+
+| # | 未实测项 | 原因 |
+|---:|---|---|
+| 1 | UD-IQ4_XS 实际下载/加载 | 未下载 |
+| 2 | 双机 RPC 32k/64k/128k/1M | 未建引擎、未停 halogen |
+| 3 | M3 质量（domain_matrix / 长上下文） | 未跑 |
+| 4 | q8 KV + M3 | #33886 closed 未合并，未验证 |
+| 5 | 视觉 | GGUF 无 mmproj |
+| 6 | M3.1 Flash | #33111 OPEN；本文只分析 M3 原版 |
+| 7 | 3 节点 RPC | 当前代码只支持 head+1 worker |
+| 8 | 生产接入 | 明确 No-Go，未做 |
+
+### K.9 证据
+
+- HF：`MiniMaxAI/MiniMax-M3` 模型卡（428B/23B、60 层、128 experts、1M、MSA）；`unsloth/MiniMax-M3-GGUF` 文件清单与 UD-IQ4_XS 6 片大小。
+- 上游：llama.cpp v1.1.1（2026-12-04）· HEAD `d521ac52`（2026-12-10）· PR #24908/#26297/#31544/#32441/#32614/#33876/#33874/#33886/#33111。
+- 本仓只读探针：A/B/C `/opt/llama.cpp*` 的 `llama-server --version`、`libllama` arch 串、`libggml-vulkan` `top_k_mask` 符号、`free -g`。
+- 上游状态台账：[TRACKER §1.27](../upstream-tracker/TRACKER.md)。
+
+## L. MiniMax-M2.7 Vulkan 引擎升级 A/B（2026-12-10）
+
+> **触发**：Scott 令「先在 A 站上测试是否可以升级 M2.7 推理引擎；重建 ≥ v1.1.1 + master 的 #33170/#34030/#33172；先做 32k/128k A/B」。
+> **证据分级**：E1 = A 站实测 + 内核日志；E2 = 构建产物/版本探针；E3 = 上游 PR 状态。
+> **生产状态**：测试后 A 站 halogen 已恢复 **0.20.7 / 1M / 4 slots**；新引擎仅安装到独立目录，**未改生产 symlink/conf/inventory/路由**。
+
+### L.1 结论
+
+| 项 | 判定 |
+|---|---|
+| 32k Vulkan 引擎升级 | **Go（prefill 导向）**：prefill 44.38 → 182.32 t/s（**+310.8%**） |
+| 32k decode | **无收益**：15.30 → 14.97 t/s（−2.1%，噪声） |
+| **HIP 更新（b10715 → b13099）** | **prefill +41.2%**（143.07 → 201.97 t/s），decode 不变（7.45 → 7.70） |
+| **HIP vs 新 Vulkan（32k）** | **HIP prefill +10.8%**（201.97 vs 182.32）；**Vulkan decode 约 2×**（14.97 vs 7.70） |
+| 128k 单站 | **No-Go**：101G 权重 + 128k KV 超出 124G UMA；旧引擎 RADV 分配失败，新引擎触发全局 OOM/主机失联 |
+| 生产直切 | **不做**：补测后按负载选——prefill 导向升 HIP `b13099`，decode 导向切新 Vulkan |
+| 128k 可行路径 | 双机 RPC，或降 ctx/CPU offload；**禁止再单站重试 128k** |
+
+### L.2 引擎与构建
+
+| 项 | 值 |
+|---|---|
+| 旧引擎 | `/opt/llama.cpp`，`0.6.0-dev`，2026-10-11 构建 |
+| 新引擎 | `/opt/llama.cpp-m27-d521ac52`，llama.cpp master **`d521ac52`**（2026-12-10），`1.1.1-dev` |
+| 新引擎包含 | v1.1.1 基线 + **#33170**（topk_moe，12-09 合）+ **#34030**（ggml-alloc view 复用，12-07 合）+ **#33172**（Vulkan FA K/V rows，12-02 合） |
+| Vulkan 探针 | 新 `libggml-vulkan` 含 `top_k_mask_f16/f32`；旧引擎无 |
+| 模型 | `MiniMax-M2.7` UD-IQ4_XS，约 101G，4 片 |
+| 启动参数 | `-c 32768/131072 -ngl 99 -fa on -t 16 --parallel 1` |
+| 测试站 | A 站单机，124 GiB UMA |
+
+### L.3 32k A/B
+
+同一 prompt，`prompt_n = 29,607`，decode 128 tokens：
+
+| 引擎 | prefill t/s | decode t/s | 相对 |
+|---|---:|---:|---|
+| 旧 `/opt/llama.cpp` | 44.38 | 15.30 | 基线 |
+| 新 `/opt/llama.cpp-m27-d521ac52` | **182.32** | 14.97 | prefill **+310.8%**，decode −2.1% |
+
+- prefill 提升约为 **4.1×**，是本次升级的主要收益。
+- decode 无实质变化；decode 导向的 M2.7 负载没有升级收益。
+- 未做多次重复；prefill 差异远大于噪声，decode 差异在噪声范围。
+
+### L.4 128k 单站失败与事故
+
+| 引擎 | 结果 |
+|---|---|
+| 旧 `/opt/llama.cpp` | 加载阶段 RADV 连续 **1 GiB 分配失败**，进程退出；未进入请求 |
+| 新 `/opt/llama.cpp-m27-d521ac52` | 加载触发**全局 OOM**；内核 2026-12-10 18:18:57 oom-kill，A 主机 LAN/Thunderbolt 全部失联；18:28 重启后恢复 |
+
+根因：**101G 权重 + 128k KV + compute buffer > 124G UMA**。旧引擎在分配阶段失败并退出；新引擎的分配路径触发 kernel global OOM，连 desktop/SSH 服务一起被杀。`journalctl -k -b -1` 已保存为 `old-boot-oom.log`。
+
+### L.5 生产后端口径
+
+- A 站 M2.7 conf 为 `BACKEND=unsloth`，即 studio 的 **HIP** 引擎；本次 A/B 是 **旧 Vulkan vs 新 Vulkan**，不是生产 HIP vs 新 Vulkan。
+- **HIP 补测已于同日完成，见 L.5.1**；不能把旧 Vulkan → 新 Vulkan 的 +310.8% 直接当成生产收益。
+- 新引擎路径独立，未改 `/opt/llama.cpp` symlink；生产 halogen 已恢复。
+
+### L.5.1 HIP vs 新 Vulkan 32k 补测（2026-12-10 晚）
+
+> 触发：Scott 令「补 HIP vs 新 Vulkan 的 32k A/B，先查看 HIP 有没有更新」。同模型、同 flags、同 prompt（`prompt_n=29,607`，decode 128 tokens）。E1 实测。
+
+| 引擎 | 版本 / 构建 | prefill t/s | decode t/s |
+|---|---|---:|---:|
+| 旧 HIP（生产） | `0.3.0-dev` build 10715，`92cedc867`，2026-09-03 | 143.07 | 7.45 |
+| 新 HIP | `1.1.1-dev` build 13099，`9a903c6eb`，Unsloth `b13099-mix-fd2a566`（2026-12-10） | **201.97** | 7.70 |
+| 新 Vulkan（对照） | `d521ac52`，`1.1.1-dev` | 182.32 | **14.97** |
+
+- **HIP 有更新**：本地现役 b10715（2026-09-03）→ Unsloth 最新 `b13099-mix-fd2a566`（2026-12-10），跨 2,384 build / `0.3.0-dev` → `1.1.1-dev`。除上游 12 月三项（#33170/#34030/#33172）外，含 Unsloth 侧 ROCm 相关合并：`CUDA faster MoE prompt processing (#264)`、`--moe-cache-mib auto (#251)`、`MiniMax-M3.1 (#320)`。
+- **prefill**：新 HIP 全场最快（201.97），比旧 HIP **+41.2%**，比新 Vulkan **+10.8%**。
+- **decode**：HIP 两版持平（7.45 → 7.70，+3.3%），仅为新 Vulkan 的 **52%**；9→12 月更新未改善 decode。
+- 加载耗时三者均约 77 s；新 HIP 加载后 available 约 12G（旧 HIP 约 20G），自动 fit `n_ubatch=2048`，32k 下稳定。
+- 新 HIP 包：`app-b13099-mix-fd2a566-linux-x64-rocm-gfx1151.tar.gz`，178,408,416 B，md5 `7e0768507d9279c219f524e60fbb92d9`；`ldd` 无缺失，`libllama` 含 `minimax-m2/m3`。
+- **判读**：HIP 更新是**低风险 prefill 收益**（decode 不变）；若生产 M2.7 以 decode 为主，切新 Vulkan 的 decode 翻倍更值，但要接受 prefill 比新 HIP 低 10.8%。
+
+### L.6 判定与后续
+
+1. **32k**：prefill 导向负载优先升 **HIP `b13099`**（+41.2%，decode 不变）；若要 decode，新 Vulkan 约 2×（15.0 vs 7.7）。旧 Vulkan 全面落后，不再作为候选。
+2. **128k**：单站 No-Go。下一档先测 **64k**（未测，可能仍能装下）；128k 走双机 RPC 或降 `-ngl`/CPU offload。
+3. **生产**：不直切；补测已完成（L.5.1）。按 M2.7 实际负载权重选：prefill 为主 ⇒ 升级 HIP 到 b13099；decode 为主 ⇒ 切新 Vulkan（需改 `BACKEND`/引擎路径，走影子验证）。
+4. **纪律**：单站 128k 禁止重试；任何新引擎测试前先确认 `-c` 与权重+KV 的内存账。
+
+### L.7 未实测登记
+
+| # | 未实测项 | 原因 |
+|---:|---|---|
+| 1 | 64k | 128k 事故后未继续 |
+| 2 | ~~HIP vs 新 Vulkan~~ | **已补测（2026-12-10，见 L.5.1）** |
+| 3 | 128k 双机 RPC | 未配置/未跑 |
+| 4 | 多次重复/置信区间 | 仅单次 32k |
+| 5 | 质量/长输出 | 只测吞吐 |
+| 6 | 生产切换 | 明确不做 |
+
+### L.8 证据
+
+- A 站 `/data/backup/model-eval-2026-12-10/m27-engine-ab/`：`old-32k-r50.jsonl` · `new-32k-r50.jsonl` · `hip-old-32k-r50.jsonl` · `hip-new-32k-r50.jsonl` · `hip-old-32k.log` · `hip-new-32k.log` · `old-128k.log` · `new-128k.log` · `old-boot-oom.log` · `summary.txt` · `bench_m27.py`。
+- 新 HIP 引擎：`/opt/llama.cpp-hip-b13099`（Unsloth `b13099-mix-fd2a566`，未改生产 symlink/conf）。
+- 操作记录：[2026-12-10 A 站 M2.7 Vulkan 引擎升级 A/B 与 128k 单站 OOM](../../docs/2026-12-10_M2.7-Vulkan引擎升级AB与128k单站OOM.md)。
+- 实测台账：[results-ledger](./results-ledger.md) M2.7 小节。
+- 上游/引擎基线：[TRACKER §1.28](../upstream-tracker/TRACKER.md)。

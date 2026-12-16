@@ -23,6 +23,10 @@ fi
 
 [ -f "$MODEL_PATH" ] || { echo "FATAL: model missing: $MODEL_PATH"; exit 1; }
 
+# 2026-12-14 (O-196): 拉起前**内存预检** -- 防重演 2026-12-10 全局 OOM。
+#   退出码 97=内存不足 / 98=已知 No-Go(128k 单站); 非 0 一律**不启动**。
+/usr/local/bin/llama-mem-precheck "$ALIAS" || exit $?
+
 # B5q-1 哨兵: auto → rpc-nodes 存活列表 (无存活节点回退单机并告警)
 if [ "${RPC_TARGET:-}" = "auto" ]; then
   RPC_TARGET="$(rpc-nodes 2>/dev/null || true)"

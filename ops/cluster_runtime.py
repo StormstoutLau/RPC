@@ -30,7 +30,7 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
+    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
 )
 
 
@@ -49,47 +49,100 @@ from cluster_ssh import (  # noqa: E402
 # 随机端口(A 站实测 :53873)。systemd 路径引擎自己监听 conf 的 PORT, 可直接访问。
 # 指标来源 = llama.cpp 原生端点, **无需 exporter**, 也无需引入任何时序库。
 _METRICS_CMD = (
+    # 2026-12-16 (ADR-0019 B-2): 同时支持 llama-server 与 StrixFold rank0 (tensorfold-native)
+    "KIND=llama; "
     "P=$(ps -eo args 2>/dev/null | grep -E 'llama.cpp/llama-server|llama-server -m' | grep -v grep "
     "| grep -oE '\\-\\-port [0-9]+' | head -1 | awk '{print $2}'); "
-    "echo \"PORT=${P:-0}\"; "
-    "if [ -n \"$P\" ]; then "
-    "echo '===M==='; curl -s --max-time 4 http://127.0.0.1:${P}/metrics 2>/dev/null | grep -E '^llamacpp:' | head -24; "
-    "echo '===S==='; curl -s --max-time 4 http://127.0.0.1:${P}/slots 2>/dev/null | head -c 1200; "
+    "if [ -z \"$P\" ]; then "
+    "  if ps -eo args 2>/dev/null | grep 'tensorfold-native' | grep -v grep | grep -q ' serve'; then "
+    "    KIND=strixfold; "
+    "    P=$(ps -eo args 2>/dev/null | grep 'tensorfold-native' | grep -v grep | grep ' serve' "
+    "| grep -oE '\\-\\-port [0-9]+' | head -1 | awk '{print $2}'); "
+    "    if [ -z \"$P\" ]; then "
+    "      P=$(sed -n 's/^SERVE_PORT=//p' /etc/strixfold/pair-1214.conf 2>/dev/null | head -1 | tr -d '\\\"'); "
+    "    fi; "
+    "    [ -n \"$P\" ] || P=18080; "
+    "  elif ps -eo comm= 2>/dev/null | grep -q -x -e 'tf-dsv41-lanes' -e 'tf-dsv41-layer'; then "
+    "    KIND=strixfold-rank1; P=0; "
+    "  fi; "
+    "fi; "
+    "echo \"KIND=${KIND}\"; echo \"PORT=${P:-0}\"; "
+    "if [ -n \"$P\" ] && [ \"$P\" != 0 ]; then "
+    "echo '===M==='; curl -s --max-time 4 http://127.0.0.1:${P}/metrics 2>/dev/null "
+    "| grep -E '^(llamacpp:|tensorfold:)' | head -400; "
+    "echo '===S==='; if [ \"$KIND\" = llama ]; then "
+    "curl -s --max-time 4 http://127.0.0.1:${P}/slots 2>/dev/null | head -c 1200; fi; "
+    "echo '===H==='; curl -s --max-time 4 http://127.0.0.1:${P}/health 2>/dev/null | head -c 1200; "
     "fi"
 )
 
 
 def probe_metrics(st: str) -> dict:
-    """单站引擎指标: 内层端口 + Prometheus /metrics + /slots。
+    """单站引擎指标: 内层端口 + Prometheus /metrics + /slots/health。
 
-    返回 {reachable, port, metrics:{name:value}, n_slots, slots_busy, ctx}。
-    引擎未运行时 port=0, 其余为空 —— 调用方据此显示"未加载"。
+    返回 {reachable, port, engine, metrics:{name:value}, n_slots, slots_busy,
+          slots_known, ctx, health}。
+    engine ∈ {llama, strixfold, strixfold-rank1}；StrixFold rank1 无本地 API（port=0）。
+    StrixFold 无 /slots（404）⇒ slots_known=False / slots_busy=None（不伪造 0）。
     """
-    d = {"station": st, "reachable": False, "port": 0,
-         "metrics": {}, "n_slots": 0, "slots_busy": 0, "ctx": 0}
+    d = {"station": st, "reachable": False, "port": 0, "engine": "",
+         "metrics": {}, "n_slots": 0, "slots_busy": 0, "slots_known": True,
+         "ctx": 0, "health": {}}
     ok, out = ssh_run(st, _METRICS_CMD, timeout=30)
     if not ok:
         return d
     d["reachable"] = True
-    head, _, rest = out.partition("===M===")
+    head, _, body = out.partition("===M===")
     for line in head.splitlines():
-        if line.startswith("PORT="):
+        if line.startswith("KIND="):
+            d["engine"] = line.split("=", 1)[1].strip()
+        elif line.startswith("PORT="):
             try:
                 d["port"] = int(line.split("=", 1)[1].strip())
             except ValueError:
                 d["port"] = 0
     if not d["port"]:
+        if d["engine"] == "llama":
+            d["engine"] = ""
         return d
-    m_part, _, s_part = rest.partition("===S===")
+    m_part, _, rest = body.partition("===S===")
+    s_part, _, h_part = rest.partition("===H===")
     for line in m_part.splitlines():
         line = line.strip()
-        if not line.startswith("llamacpp:"):
+        if line.startswith("llamacpp:"):
+            pref = "llamacpp:"
+        elif line.startswith("tensorfold:"):
+            pref = "tensorfold:"
+        else:
             continue
         key, _, val = line.partition(" ")
+        key = key[len(pref):].strip()
+        if pref == "tensorfold:" and "{" in key:
+            base = key.split("{", 1)[0]
+            if base.endswith("_bucket"):
+                continue
+            key = base
         try:
-            d["metrics"][key.replace("llamacpp:", "").strip()] = float(val.strip())
+            d["metrics"][key] = float(val.strip())
         except ValueError:
             pass
+    if d["engine"] == "strixfold":
+        d["slots_known"] = False
+        d["slots_busy"] = None
+        d["n_slots"] = None
+        try:
+            h = json.loads(h_part.strip()) if h_part.strip() else {}
+        except Exception:
+            h = {}
+        if isinstance(h, dict):
+            d["health"] = {k: h.get(k) for k in
+                           ("status", "model", "context_length", "max_batch_size") if k in h}
+            try:
+                if h.get("context_length"):
+                    d["ctx"] = int(h["context_length"])
+            except (TypeError, ValueError):
+                pass
+        return d
     try:
         slots = json.loads(s_part.strip()) if s_part.strip() else []
     except Exception:
@@ -371,7 +424,9 @@ FRAME_CMD = (
     "echo '[vllm]'; pgrep -f '[v]llm.entrypoint' >/dev/null && echo running; "
     "echo '[litellm]'; systemctl is-active litellm 2>/dev/null; "
     "echo '[opencode]'; pgrep -f '[o]pencode' >/dev/null && echo running; "
-    "echo '[claude]'; pgrep -f '[c]laude-code' >/dev/null && echo running")
+    "echo '[claude]'; pgrep -f '[c]laude-code' >/dev/null && echo running; "
+    # ★ 2026-12-16: StrixFold pair 进程（A rank0=tensorfold-nati / B rank1=tf-dsv41-lanes）
+    "echo '[strixfold]'; ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes >/dev/null && echo running")
 
 
 def probe_frames(st: str) -> dict:
@@ -477,7 +532,17 @@ def cmd_status(html: bool, frames: bool = False, all_planes: bool = False) -> in
     for st in ("A", "B", "C"):
         s = d["stations"].get(st, {})
         print(f"── {st} 站 ({STATIONS[st]['host']}) ──")
-        print(f"  llama :{STATION_PORT.get(st, 8080)} : {s.get('llama', '?')}")
+        sf = s.get("strixfold") or {}
+        if sf.get("role"):
+            # 2026-12-16 (ADR-0019 B-2): StrixFold 端口/角色单列，不再按 llama:8080 展示
+            if sf.get("role") == "rank0":
+                state = "READY" if sf.get("ready") else "rank1 未就绪/API 未响应"
+                print(f"  引擎          : StrixFold rank0 :18080 : {state}")
+            else:
+                print(f"  引擎          : StrixFold rank1 (pair 由 A 站 :18080 服务；"
+                      f"本机 :18084 隧道)")
+        else:
+            print(f"  llama :{STATION_PORT.get(st, 8080)} : {s.get('llama', '?')}")
         print(f"  加载实例      : {s.get('loaded', '?')}")
         print()
     for st in ("A", "B", "C"):
@@ -519,7 +584,7 @@ def cmd_frames() -> int:
     for st in ("A", "B", "C"):
         f = fd.get(st, {})
         print(f"── {st} 站 ({STATIONS[st]['host']}) ──")
-        for name in ("llama", "unsloth", "vllm", "litellm", "opencode", "claude"):
+        for name in ("llama", "unsloth", "vllm", "litellm", "opencode", "claude", "strixfold"):
             status, detail = f.get("frames", {}).get(name, ("Unknown", ""))
             print(f"    {name:10s} : {status:8s}{('  ' + detail) if detail else ''}")
         print()
@@ -1074,7 +1139,258 @@ def _load_container_model(alias: str, station: str, keep: bool = False) -> int:
     ok_l, lowered = ssh_run(station, f"docker logs {name} 2>&1 | grep -i 'LOWERING THE POOL' | tail -3")
     if ok_l and lowered.strip():
         print(f"[cluster] ⚠ 池被自动下调 (内存余量不足, 见 ADR-0014 A3):\n{lowered.strip()}")
-    print(f"[cluster] READY ✓ ({alias} 由 halogen 容器服务; 回退用 load {alias} --backend unsloth)")
+    fb = spec.get("fallback_alias")
+    tip = (f"回退用 load {fb} --backend halogen" if fb
+           else f"回退用 load {alias} --backend unsloth")
+    print(f"[cluster] READY ✓ ({alias} 由 halogen 容器服务; {tip})")
+    return 0
+
+
+# ── StrixFold 双机 pair 编排（2026-12-16, ADR-0018 D1/D3）──────────────────
+# 形态：A=rank0（API 127.0.0.1:18080）/ B=rank1 + 控制站；B 站 first_light.sh 起两 rank。
+# 与 CONTAINER_MODELS / DS4_PP_MODELS 同构：别名精确命中 STRIXFOLD_MODELS 后走专用编排；
+# 不新增并列脚本，所有动作经 cluster.py 入口，执行面复用 /opt/strixfold 的站上运行时。
+def _strixfold_key(alias: str):
+    """别名 → STRIXFOLD_MODELS 键（精确匹配，忽略大小写）；非 pair ⇒ None。"""
+    if not alias:
+        return None
+    low = str(alias).strip().lower()
+    for k in (STRIXFOLD_MODELS or {}):
+        if k.lower() == low:
+            return k
+    return None
+
+
+def _strixfold_node_stations() -> set:
+    """pair 节点站集合（A/B）；无配置时为空集（fail-closed 由调用方判）。"""
+    out = set()
+    for spec in (STRIXFOLD_MODELS or {}).values():
+        for k in ("rank0", "rank1"):
+            if spec.get(k):
+                out.add(spec[k])
+    return out
+
+
+def _strixfold_proc_state(spec: dict):
+    """探测 pair 两站进程 comm → (state|None, detail)。state={station: set(comm)}。"""
+    state = {}
+    for st in (spec.get("rank0"), spec.get("rank1")):
+        if not st:
+            return None, "配方缺 rank0/rank1"
+        ok, txt = ssh_run(
+            st, "ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes | sort -u")
+        if not ok:
+            return None, f"{st} ssh: {(txt or '').strip()[:120]}"
+        state[st] = {x.strip() for x in (txt or "").splitlines() if x.strip()}
+    return state, ""
+
+
+def _strixfold_running_any(spec: dict):
+    """(ok, running, state_or_detail)。ok=False ⇒ 判不了（不得当 not-running）。"""
+    state, detail = _strixfold_proc_state(spec)
+    if state is None:
+        return False, False, detail
+    return True, any(bool(v) for v in state.values()), state
+
+
+def strixfold_pair_status() -> dict:
+    """只读：当前运行中的 StrixFold pair 角色表 → {station: {key, role, control}}。
+
+    B-2 观测用：ttl status/Web 显示 pair 由人工/cluster.py 管理（ADR-0019 D5/B-4 只读）。
+    """
+    out = {}
+    for key, spec in (STRIXFOLD_MODELS or {}).items():
+        ok, running, state = _strixfold_running_any(spec)
+        if not ok or not running:
+            continue
+        for st, comms in (state or {}).items():
+            if not comms:
+                continue
+            role = ("rank0" if "tensorfold-nati" in comms else
+                    ("rank1" if "tf-dsv41-lanes" in comms else "?"))
+            out[st] = {"key": key, "role": role,
+                       "control": spec.get("control") or spec.get("rank1")}
+    return out
+
+
+def _strixfold_first_light_cmd(spec: dict, action: str) -> str:
+    tool = str(spec.get("tools", "")).rstrip("/") + "/first_light.sh"
+    return f"TF_SERVE_CONF={sh_single_quote(spec.get('conf', ''))} {sh_single_quote(tool)} {action}"
+
+
+def _strixfold_health(spec: dict):
+    """rank0 /health → (ok_and_matches, health_dict|None, detail)."""
+    ok, out = ssh_run(
+        spec.get("rank0", "A"),
+        f"curl -s --max-time 5 {spec.get('health_url', '')} 2>/dev/null")
+    if not ok or not (out or "").strip():
+        return False, None, (out or "no response").strip()[:120]
+    try:
+        h = json.loads(out.strip())
+    except ValueError:
+        return False, None, "invalid health json"
+    mid = str(spec.get("model_id") or "")
+    mids = list(h.get("model_ids") or [])
+    model_ok = (h.get("model") == mid) or (mid and mid in mids)
+    return (h.get("status") == "ok" and model_ok), h, ""
+
+
+def _strixfold_preflight(spec: dict) -> list:
+    """只读预检 → problems（空=通过）；任何 pin/路径不符都 fail-closed。"""
+    problems = []
+    conf = str(spec.get("conf", ""))
+    deploy_json = str(spec.get("deploy_dir", "")).rstrip("/") + "/DEPLOY.json"
+    bundle_manifest = str(spec.get("bundle", "")).rstrip("/") + "/inputs_manifest.json"
+    vision_sums = str(spec.get("vision_dir", "")).rstrip("/") + "/SHA256SUMS"
+    for st in (spec.get("rank0"), spec.get("rank1")):
+        if not st:
+            problems.append("配方缺 rank0/rank1")
+            continue
+        tool = str(spec.get("tools", "")).rstrip("/") + (
+            "/serve-rank0.sh" if st == spec.get("rank0") else "/serve-rank1.sh")
+        paths = [conf, deploy_json, bundle_manifest, str(spec.get("engram_dir", "")),
+                 vision_sums, tool]
+        cmd = ("for x in " + " ".join(sh_single_quote(p) for p in paths) + "; do "
+               "[ -e \"$x\" ] || { echo MISS:$x; exit 0; }; done; echo OK")
+        ok, out = ssh_run(st, cmd, timeout=15)
+        if not ok:
+            problems.append(f"{st} 站不可达/预检失败: {(out or '').strip()[:120]}")
+            continue
+        if "OK" not in (out or ""):
+            miss = [ln for ln in (out or "").splitlines() if ln.startswith("MISS:")]
+            problems.append(f"{st} 站缺文件: {miss or (out or '').strip()[:120]}")
+            continue
+        ok, hs = ssh_run(st, f"sha256sum {sh_single_quote(conf)} 2>/dev/null | cut -d' ' -f1")
+        got, want = (hs or "").strip(), str(spec.get("conf_sha256") or "")
+        if not ok or (want and got != want):
+            problems.append(f"{st} 站 conf sha 不符: 期望 {want[:16]}… 实际 {got[:16] or '取不到'}")
+        ok, cs = ssh_run(
+            st,
+            f"""python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('commit',''))" """
+            f"{sh_single_quote(deploy_json)}")
+        gotc, wantc = (cs or "").strip(), str(spec.get("deploy_commit") or "")
+        if not ok or (wantc and gotc != wantc):
+            problems.append(f"{st} 站 deploy commit 不符: 期望 {wantc} 实际 {gotc or '取不到'}")
+        ok, bs = ssh_run(
+            st, f"sha256sum {sh_single_quote(bundle_manifest)} 2>/dev/null | cut -d' ' -f1")
+        gotb, wantb = (bs or "").strip(), str(spec.get("bundle_sha256") or "")
+        if not ok or (wantb and gotb != wantb):
+            problems.append(f"{st} 站 bundle manifest sha 不符: 期望 {wantb[:16]}… 实际 {gotb[:16] or '取不到'}")
+    ctrl = spec.get("control") or spec.get("rank1")
+    ok, out = ssh_run(
+        ctrl,
+        f"test -f {sh_single_quote(conf)} && test -x "
+        f"{sh_single_quote(str(spec.get('tools', '')).rstrip('/') + '/first_light.sh')} && echo OK")
+    if not ok or "OK" not in (out or ""):
+        problems.append(f"{ctrl} 站 first_light.sh 不可执行或 conf 缺失")
+    return problems
+
+
+def _strixfold_stop_if_running(spec: dict):
+    """停 pair（幂等）：无进程直接返回 not-running；有则 B 站 first_light.sh down 并复核。"""
+    ok, running, state = _strixfold_running_any(spec)
+    if not ok:
+        return False, f"无法判定进程状态: {state}"
+    if not running:
+        return True, "not-running"
+    ctrl = spec.get("control") or spec.get("rank1")
+    ok, out = ssh_run(
+        ctrl, _strixfold_first_light_cmd(spec, "down"),
+        timeout=int(spec.get("stop_timeout_s", 120)), strict=True)
+    ok2, running2, state2 = _strixfold_running_any(spec)
+    if not ok2:
+        return False, f"down 后探测失败: {state2}"
+    if running2:
+        return False, f"down 后进程仍存活: {state2} ({str(out or '')[:120]})"
+    okh, _h, _hd = _strixfold_health(spec)
+    if okh:
+        return False, "down 后 rank0 /health 仍返回 ok"
+    if not ok:
+        return False, f"down 失败: {str(out or '').strip()[:200]}"
+    return True, (out or "stopped").strip()
+
+
+def _guard_strixfold_conflict(station: str, alias: str = None, keep: bool = False) -> int:
+    """非 StrixFold 模型加载到 pair 节点（A/B）前的双向互斥。
+
+    返回 0=继续；3=`--keep` 与 pair 冲突（拒绝，不杀 pair）；1=判不了或停 pair 失败。
+    """
+    if station not in _strixfold_node_stations():
+        return 0
+    for key, spec in (STRIXFOLD_MODELS or {}).items():
+        ok, running, state = _strixfold_running_any(spec)
+        if not ok:
+            print(f"[cluster] ⚠ 无法判定 {station} 站是否运行 StrixFold pair（{state}）"
+                  f" ⇒ 中止 (fail-closed)")
+            return 1
+        if not running:
+            continue
+        if keep:
+            print(f"[cluster] ⛔ {station} 站有 StrixFold pair 在跑（{key}，占 A+B）；"
+                  f"--keep 不允许叠加，先 `cluster.py unload --alias {key}` (exit 3)")
+            return 3
+        print(f"[cluster] {station} 站上有 StrixFold pair（{key}）在跑 ⇒ 先停 pair（A+B）"
+              f"再加载 '{alias}' ...")
+        ok2, detail = _strixfold_stop_if_running(spec)
+        if not ok2:
+            print(f"[cluster] 停止 StrixFold pair 失败 ⇒ 中止: {detail}")
+            return 1
+        print(f"[cluster] StrixFold pair 已停止 ({str(detail)[:120]})")
+    return 0
+
+
+def _load_strixfold(key: str, backend: str = None, engine: str = None,
+                    worker: str = None, port: int = None, keep: bool = False) -> int:
+    """StrixFold 双机 pair 加载编排（ADR-0018 D1/D3）。"""
+    spec = STRIXFOLD_MODELS[key]
+    if backend not in (None, spec.get("backend")):
+        print(f"[cluster] '{key}' 只能走 --backend {spec.get('backend')}（无单机回退路径）(exit 1)")
+        return 1
+    if keep:
+        print(f"[cluster] --keep 不支持 StrixFold pair（{key} 占 A+B 双机资源；先 unload）(exit 1)")
+        return 1
+    if engine or worker or port is not None:
+        print("[cluster] --engine/--worker/--port 对 StrixFold pair 无意义，已拒绝 (exit 1)")
+        return 1
+    r0, r1 = spec.get("rank0"), spec.get("rank1")
+    ctrl = spec.get("control") or r1
+    print(f"[cluster] == StrixFold 双机 pair 加载编排: {key} @ rank0={r0} / rank1={r1} (控制站 {ctrl}) ==")
+    print("[cluster] [0/4] 只读预检（两站路径/conf sha/deploy commit/bundle sha）...")
+    probs = _strixfold_preflight(spec)
+    if probs:
+        for p in probs:
+            print(f"[cluster]    ✕ {p}")
+        print("[cluster] PREFLIGHT 失败 ⇒ 未触碰任何旧服务。")
+        return 1
+    print("[cluster] PREFLIGHT ok")
+    print("[cluster] [1/4] 停止既有 pair（若在跑）...")
+    ok, detail = _strixfold_stop_if_running(spec)
+    if not ok:
+        print(f"[cluster]    停止旧 pair 失败 ⇒ 中止: {detail}")
+        return 1
+    print(f"[cluster]    旧 pair: {detail}")
+    for st in (r0, r1):
+        r = reclaim_and_unload(st, None)
+        if not r["ok"]:
+            print(f"[cluster] {st} 站回收/卸载失败 ⇒ 中止: {r['steps']}")
+            return 1
+        print(f"[cluster] {st} 站既有引擎/容器已回收")
+    print(f"[cluster] [2/4] 启动 pair（{ctrl} 站 first_light.sh up）...")
+    rc = ssh_stream(ctrl, _strixfold_first_light_cmd(spec, "up"))
+    if rc != 0:
+        print(f"[cluster] first_light up 失败 (rc={rc}) ⇒ 兜底停 pair")
+        _strixfold_stop_if_running(spec)
+        return 1
+    print("[cluster] [3/4] 核验 rank0 /health ...")
+    good, h, hd = _strixfold_health(spec)
+    if not good:
+        print(f"[cluster] /health 核验失败 ({hd}) ⇒ 停 pair")
+        _strixfold_stop_if_running(spec)
+        return 1
+    print(f"[cluster] /health ok: model={h.get('model')} "
+          f"context_length={h.get('context_length')} max_batch_size={h.get('max_batch_size')}")
+    print(f"[cluster] [4/4] READY ✓ ({key} 由 StrixFold pair 服务: rank0={r0} API :{spec.get('port')}, "
+          f"rank1={r1}; 收尾用 cluster.py unload)")
     return 0
 
 
@@ -1357,7 +1673,7 @@ def cmd_load(alias: str, backend: str = None, engine: str = None, worker: str = 
             print(f"[cluster] 非法 --port {port}（需 1-65535 的整数）(exit 1)")
             return 1
     if engine is not None and not _engine_ok(engine):
-        print(f"[cluster] 非法 --engine '{engine}' (仅允许 字母/数字/./_/-; 例: glm5next-20260928) (exit 1)")
+        print(f"[cluster] 非法 --engine '{engine}' (仅允许 字母/数字/./_/-; 例: v0.7.0-620d2225) (exit 1)")
         return 1
     if worker is not None and worker not in RPC_WORKER_IPS:
         print(f"[cluster] 非法 --worker '{worker}'. 可选: {', '.join(sorted(RPC_WORKER_IPS))} (exit 1)")
@@ -1382,12 +1698,34 @@ def cmd_load(alias: str, backend: str = None, engine: str = None, worker: str = 
         print(f"[cluster] --keep 暂不支持 RPC 双机类 ({', '.join(sorted(RPC_MODELS))})："
               f"head/worker 的 GTT 同池竞争未算清 (O-179 D-2) (exit 1)")
         return 1
+    # ★ 2026-12-16: 矛盾参数组合必须在**任何守卫/回收前**拒绝（否则 StrixFold/worker 守卫
+    #   可能先停掉对端服务才报参数错 —— 单测实测副作用）。
+    if is_rpc and backend and backend != "llama-rpc" and worker:
+        print(f"[cluster] --worker '{worker}' 与 --backend {backend} (强制单机) 矛盾 (exit 1)")
+        return 1
     # ★ O-178/O-175：反向冲突预检 —— 目标站若正给**别的**模型当 RPC worker，加载会
     #   （经 reclaim_and_unload ⇒ infer-unload）停掉那个 worker，对面 head 直接 ABORT。
     #   放在所有分派之前：容器化/按站路由/RPC 三条路都会先回收该站。
     _guard = _guard_worker_conflict(station or DEFAULT_STATION, matched, force)
     if _guard:
         return _guard
+    # ★ 2026-12-16 (ADR-0018 D3): StrixFold 双机 pair —— 必须在 keep 容量门 / 容器 /
+    #   C 站分支之前分派（与 CONTAINER_MODELS 同构；别名精确匹配）。
+    _sf_key = _strixfold_key(matched)
+    if _sf_key:
+        if how == "station":
+            print(f"[cluster] 按站路由: {alias} -> {station} 站；但 {_sf_key} 是 A+B 双机 pair，忽略单站语义")
+        return _load_strixfold(_sf_key, backend=backend, engine=engine, worker=worker,
+                               port=port, keep=keep)
+    if backend == "strixfold":
+        print(f"[cluster] '{matched}' 不在 STRIXFOLD_MODELS 中（已登记: "
+              f"{', '.join(sorted(STRIXFOLD_MODELS))}）(exit 1)")
+        return 1
+    # ★ 2026-12-16 (ADR-0018 D3): 非 pair 模型加载到 A/B 前处理 StrixFold 互斥
+    #   （--keep ⇒ 拒绝 exit 3；默认 ⇒ 自动停 pair；判不了/停失败 ⇒ 中止）。
+    _sfg = _guard_strixfold_conflict(station or DEFAULT_STATION, matched, keep)
+    if _sfg:
+        return _sfg
     # ★ O-179 P0：容量门只在 --keep 时判（默认路径会先清空该站，读数会是卸载前的假阴性）。
     if keep:
         _cap = _guard_capacity(station or DEFAULT_STATION, matched)
@@ -1821,6 +2159,22 @@ def cmd_load_on(station: str, alias: str, backend: str = None, port: int = None,
         if not (1 <= port <= 65535):
             print(f"[cluster] 非法 --port {port}（需 1-65535 的整数）(exit 1)")
             return 1
+    # ★ 2026-12-16 (ADR-0018 D3): StrixFold 双机 pair（别名精确命中）—— A/B 均可发起，C 拒绝。
+    _sf_key = _strixfold_key(alias)
+    if _sf_key:
+        spec = STRIXFOLD_MODELS[_sf_key]
+        if station not in (spec.get("rank0"), spec.get("rank1")):
+            print(f"[cluster] '{_sf_key}' 是 A+B 双机 pair，不能在 {station} 站加载 (exit 1)")
+            return 1
+        return _load_strixfold(_sf_key, backend=backend, engine=engine, port=port, keep=keep)
+    if backend == "strixfold":
+        print(f"[cluster] '{alias}' 不在 STRIXFOLD_MODELS 中（已登记: "
+              f"{', '.join(sorted(STRIXFOLD_MODELS))}）(exit 1)")
+        return 1
+    # 非 pair 模型加载到 A/B 前处理 StrixFold 互斥（同 cmd_load）
+    _sfg = _guard_strixfold_conflict(station, alias, keep)
+    if _sfg:
+        return _sfg
     # 容器化模型 (CONTAINER_MODELS): 与 cmd_load 同一分派判据 (显式别的后端 ⇒ 保留回退路径)。
     if alias in CONTAINER_MODELS and backend in (None, CONTAINER_MODELS[alias]["backend"]):
         return _load_container_model(alias, station)
@@ -1856,10 +2210,32 @@ def cmd_unload_on(station: str, alias: str = None) -> int:
     """只卸载**指定站** (web 按站操作; 三站并行卸载仍用 cmd_unload)。
 
     `alias` 非 None ⇒ 只卸该别名（O-179 P1）；None ⇒ 整站清空（旧语义）。
+    ★ 2026-12-16 (ADR-0018 D3): StrixFold pair 跨 A+B：`--alias <pair>` 或对 pair 节点
+      整站卸载（alias=None）都要经 B 站 `first_light.sh down` 停整对（停一端必须停整对）。
     """
     if station not in STATIONS:
         print(f"[cluster] 未知站 '{station}'")
         return 1
+    _sf_key = _strixfold_key(alias) if alias else None
+    if _sf_key:
+        spec = STRIXFOLD_MODELS[_sf_key]
+        if station not in (spec.get("rank0"), spec.get("rank1")):
+            print(f"[cluster] {station} 站无 StrixFold pair {_sf_key}（pair 在 "
+                  f"{spec.get('rank0')}+{spec.get('rank1')}）")
+            return 0
+        print(f"[cluster] {station} 站卸载 StrixFold pair {_sf_key} (A+B) ...")
+        ok, detail = _strixfold_stop_if_running(spec)
+        print(f"[cluster] StrixFold pair: {'OK' if ok else 'FAIL'} ({str(detail)[:200]})")
+        return 0 if ok else 1
+    if alias is None:
+        for _k, _spec in (STRIXFOLD_MODELS or {}).items():
+            if station not in (_spec.get("rank0"), _spec.get("rank1")):
+                continue
+            ok, detail = _strixfold_stop_if_running(_spec)
+            print(f"[cluster] {station} 站 StrixFold pair {_k}: "
+                  f"{'OK' if ok else 'FAIL'} ({str(detail)[:160]})")
+            if not ok:
+                return 1
     # ★ 容器**必须先回收** —— 否则 infer-unload 的 wait_gtt 会因容器仍持 ~90 GB GTT
     #   在站上白等满 180 s (90×2s) 才 WARN。
     _r = reclaim_and_unload(station, alias)
@@ -1873,7 +2249,24 @@ def cmd_unload(alias: str = None) -> int:
     """三站并行卸载。★ 单站连不上**只记该站失败** —— 不吞掉其余站的结论, 也不让整条命令崩。
 
     `alias` 非 None ⇒ 三站都只卸这个别名（`cluster.py unload --alias <alias>`，O-179 P1）。
+    ★ 2026-12-16 (ADR-0018 D3): pair 别名→经 B 站 first_light.sh down 停整对；无 alias
+      （三站全清空）时若 pair 在跑也先停 pair，再接既有三站回收。
     """
+    if alias is not None:
+        _sf_key = _strixfold_key(alias)
+        if _sf_key:
+            spec = STRIXFOLD_MODELS[_sf_key]
+            print(f"[cluster] 卸载 StrixFold pair {_sf_key} (A+B) ...")
+            ok, detail = _strixfold_stop_if_running(spec)
+            print(f"[cluster] StrixFold pair {_sf_key}: {'OK' if ok else 'FAIL'} ({str(detail)[:200]})")
+            return 0 if ok else 1
+    pair_rc = 0
+    if alias is None:
+        for _k, _spec in (STRIXFOLD_MODELS or {}).items():
+            ok, detail = _strixfold_stop_if_running(_spec)
+            print(f"[cluster] StrixFold pair {_k}: {'OK' if ok else 'FAIL'} ({str(detail)[:160]})")
+            if not ok:
+                pair_rc = 1
     results = {}
     threads = []
 
@@ -1906,10 +2299,91 @@ def cmd_unload(alias: str = None) -> int:
         else:
             print(f"[cluster] {st} 站 回收+卸载: FAIL ({r})")
             rc = 1
-    return rc
+    return 1 if (pair_rc or rc) else 0
 
 
 # ── estimate (事前预估) ─────────────────────────────────
+def _cmd_estimate_strixfold(key: str, spec: dict, ctx=None, npar=None, station_opt=None) -> int:
+    """StrixFold pair 的固定预算事前预估（ADR-0019 B-2；非 GGUF 元数据口径）。
+
+    预算口径：现役 1M/4 流实测 GTT 113.4GB≈106.45 GiB/站（device_memory_bytes），
+    以 106.5 GiB 计 + 8 GiB 垫（与 serve_idle 的 PEAK_GIB+8 同口径）⇒ 每站阈值 114.5 GiB。
+    """
+    need_gib = 106.5
+    pad_gib = 8
+    threshold = need_gib + pad_gib
+    nodes = [x for x in (spec.get("rank0"), spec.get("rank1")) if x]
+    print(f"[cluster] 路由: {key} -> StrixFold {('+'.join(nodes))} pair（固定预算; 非 GGUF 元数据）")
+    if station_opt:
+        print(f"[cluster] 注: --station {station_opt} 不影响 pair —— 1214 必须同时占 A+B")
+    if ctx or npar:
+        print("[cluster] 注: StrixFold 为固定配方（CONTEXT/STREAMS 见 conf），--ctx/--parallel 不参与固定预算")
+    ok_run, running, state = _strixfold_running_any(spec)
+    print(f"\n=== 事前预估: {key} @ StrixFold A+B pair ===")
+    print(f"  形态      : A=rank0 / B=rank1 双机 TP2；API 127.0.0.1:{spec.get('port', 18080)}"
+          f"（仅 loopback；agent 访问面 127.0.0.1:18084）")
+    print(f"  固定预算  : 每站 {need_gib} GiB (现役 1M/4 流实测 GTT≈106.45 GiB) "
+          f"+ {pad_gib} GiB 垫 = {threshold} GiB")
+    if not ok_run:
+        print("  运行态    : 无法判定（ssh 探测失败）")
+        print(f"  结论      : 【UNKNOWN】")
+        print("    ✗ 探测 A/B 进程失败，无法判断当前是否运行/余量是否足够")
+        return 3
+    print(f"  运行态    : {'运行中（pair 已占 A+B）' if running else '未加载'}")
+    mems = {}
+    for st in nodes:
+        m = _station_mem(st)
+        if m:
+            mems[st] = m
+    for st in nodes:
+        m = mems.get(st)
+        if m:
+            print(f"  站上内存  : {st} total {round(float(m.get('total') or 0), 2)} / "
+                  f"used {round(float(m.get('used') or 0), 2)} / "
+                  f"avail {round(float(m.get('avail') or 0), 2)} GiB"
+                  + (f" / 已有 llama RSS {round(float(m.get('existing_rss') or 0), 2)}"
+                     if m.get("existing_rss") else ""))
+        else:
+            print(f"  站上内存  : {st} (取不到)")
+    if running:
+        print("  结论      : 【FITS】（当前正在运行；固定预算口径 —— pair 已合法占 A+B，无需再次加载）")
+        print("    · 若要加载其它模型: 先 `cluster.py unload --alias deepseek-v4-flash-1214`"
+              "（cluster.py 互斥会自动先停 pair）")
+        return 0
+    if len(mems) < len(nodes):
+        print("  结论      : 【UNKNOWN】")
+        print("    ✗ 至少一站内存读数缺失 —— fail-closed，不按 FITS 放行")
+        return 3
+    bad = []
+    tight = []
+    for st in nodes:
+        av = float(mems[st].get("avail") or 0)
+        if av < need_gib:
+            bad.append(f"{st} 站 avail {av} GiB < 需求 {need_gib} GiB")
+        elif av < threshold:
+            tight.append(f"{st} 站 avail {av} GiB < {need_gib}+{pad_gib}={threshold} GiB")
+    if bad:
+        verdict = "NO_FIT"
+        reasons = bad + tight
+        advice = ["先卸载 A/B 既有引擎/容器（或降低占用来腾出内存）再 load pair"]
+    elif tight:
+        verdict = "TIGHT"
+        reasons = tight
+        advice = ["余量紧（低于 8 GiB 垫）；建议卸载 A/B 其它引擎/容器后加载"]
+    else:
+        verdict = "FITS"
+        reasons = []
+        advice = []
+    print(f"  结论      : 【{verdict}】")
+    for x in reasons:
+        print(f"    ✗ {x}")
+    for x in advice:
+        print(f"    → {x}")
+    print("    · 说明: 1214 为双机 TP2 固定配方（无 GGUF 元数据推导）；"
+          "加载前 `serve_idle` 另行检查两站进程与 MemAvailable")
+    return 0 if verdict in ("FITS", "TIGHT") else 3
+
+
 def cmd_estimate(argv) -> int:
     """cluster.py estimate <alias> [--station A|B|C] [--ctx N] [--parallel N] [--ctk X --ctv Y]"""
     if not argv:
@@ -1934,6 +2408,10 @@ def cmd_estimate(argv) -> int:
         if a == "--ctv" and i + 1 < len(argv):
             ctv = argv[i + 1]; i += 2; continue
         i += 1
+    sf_key = _strixfold_key(alias)
+    if sf_key:
+        return _cmd_estimate_strixfold(sf_key, STRIXFOLD_MODELS[sf_key], ctx=ctx, npar=npar,
+                                       station_opt=station)
     if not station:
         try:
             station, matched, is_rpc, how = resolve_alias(alias)

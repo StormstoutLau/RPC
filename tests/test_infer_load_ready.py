@@ -57,7 +57,9 @@ def main() -> int:
     # 只看代码行：注释里会引用「裸 curl + $?」这个反模式作为说明，不该算违规。
     un_code = "\n".join(l for l in un_block.splitlines() if not l.lstrip().startswith("#"))
     port_block = slice_between(src, "for i in $(seq 1 40); do", "\n  done")
-    health_block = slice_between(src, "for i in $(seq 1 120); do", "\n  done")
+    # 2026-12-16: 健康循环预算已由 120→300（2026-12-10 b13099 冷加载 7m58s 实测）；
+    # 且 systemd 路径同样是 seq 1 300，故用前方注释锚点唯一定位两条循环。
+    health_block = slice_between(src, "# 等就绪: /v1/models", "\n  done")
 
     need("unsloth 启动后保存 pid（UN_PID=$!）",
          "UN_PID=$!" in src,
@@ -93,7 +95,7 @@ def main() -> int:
          "早退只是快路，慢路（真慢启动）不能删")
 
     # ---- [7] systemd ----
-    sd_block = slice_between(src, "for i in $(seq 1 300); do", "\ndone")
+    sd_block = slice_between(src, "# ---- [7] 健康检查", "\ndone")
     need("[7] 健康循环用 systemctl is-failed 判单元已 failed",
          "systemctl is-failed" in sd_block and "llama-server@${ALIAS}" in sd_block,
          "只 curl /health ⇒ 单元 exit 127 也要空等 15min（G1 实测）")

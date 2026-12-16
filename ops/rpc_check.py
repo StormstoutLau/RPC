@@ -63,9 +63,10 @@ from rpc_stations import (
     _health_probe, _is_loopback_addr, _lanip_via_usb4, _local_lan_ip, _net_doc,
     _parse_health_sections, _parse_lanip, _parse_sections, _plugin_diff, _plugin_items,
     _plugin_scope, _plugin_src_names, _plugins_doc, _port_entries, _scopes, _ssh_g_hostname,
-    check_aliases, check_backend, check_engine, check_gates, check_halogen_assets, check_impact,
-    check_models, check_plugins, check_ports, check_stations, check_usb4, classify_engine_band,
-    classify_engine_occupant, pick_lan_addr, tb_pci_of, usb4_pick_iface, validate_lan_addr,
+    check_aliases, check_backend, check_engine, check_engine_manifest, check_gates,
+    check_halogen_assets, check_impact, check_models, check_plugins, check_ports,
+    check_stations, check_strixfold, check_usb4, classify_engine_band, classify_engine_occupant,
+    pick_lan_addr, tb_pci_of, usb4_pick_iface, validate_lan_addr,
 )
 
 # ── review-p2-split 8B-2：rpc_d6.py ─────────────────────────────
@@ -104,7 +105,7 @@ from rpc_docs import (
     check_spec_untested, check_adr, DOC_STATUS_INV, DOC_STATUS_DIRS, DOC_STATUS_HEAD,
     _DOC_FM_RE, _DOC_BODY_RE, _DOC_NORM, _doc_token, _doc_raw_token, _parse_template_vocab,
     _vocab_tokens, load_kind_vocab, _doc_kind, scan_doc_status, validate_doc_status,
-    check_doc_status, MD_TABLES_INV, _md_cols, _md_is_sep, _md_is_fence, md_table_scan,
+    check_doc_status, check_doc_frontmatter, check_research_index, check_doc_index, MD_TABLES_INV, _md_cols, _md_is_sep, _md_is_fence, md_table_scan,
     _md_line_hash, check_md_tables, DET_NOISE_INV, _DET_SAMPLES, det_manifest_diff,
     det_scan_noise, _det_walk_na, check_determinism, DERIVED_VIEW, check_derived_view,
     EXEC_TRACE_SECTIONS, check_executor_trace,

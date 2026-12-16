@@ -1,0 +1,11 @@
+[Unit]
+Description=StrixFold 1214 agent access relay (127.0.0.1:18084 -> 127.0.0.1:18080, socket-activated)
+Requires=strixfold-relay.socket
+After=strixfold-relay.socket
+
+[Service]
+User=scott-lau
+Group=scott-lau
+ExecStart=/lib/systemd/systemd-socket-proxyd --exit-idle-time=30s 127.0.0.1:18080
+PrivateTmp=yes
+NoNewPrivileges=yes

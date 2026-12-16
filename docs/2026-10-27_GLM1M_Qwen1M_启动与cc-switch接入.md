@@ -4,7 +4,7 @@
 > **类型**: 运维执行记录（H 类 · 阶段依据）
 > **范围**: ① A+B 以 1M ctx 启动 GLM-5.3-Flash；② C 站以 1M ctx 启动 halogen qwen3.8-flash-next；③ 在主控 cc-switch 写入两条本地 provider + 两条 SSH 隧道，供 Claude Code / Claude Desktop 使用。
 > **状态**: 已执行并复验。**未修改仓库代码**；站上 conf 与 cc-switch DB 已变更，仓库侧台账/手册已同步。
-> **关联**: [params-ledger §1.4](../spec/infer-load/params-ledger.md) · [手册 §3.3 / §3.4](三机推理集群使用手册.md) · [cc-switch 既有做法 §11.4](2026-10-20_p019独立复验_异基座模型配置分析.md)
+> **关联**: [params-ledger §1.4](../spec/infer-load/params-ledger.md) · [手册 §3.3 / §3.4](三机推理集群使用手册.md) · [cc-switch 既有做法 §11.4](2026-10-20_p019独立复验_异基座模型配置分析.md) · **后续（C 站 1M 正式配方 + 隧道排查）** → [2026-11-18 落档](2026-11-18_cc-switch连接C站halogen不可用排查与1M配方落档.md)
 
 ---
 
@@ -121,14 +121,15 @@ HALOGEN_KV8=1
 - **未设为默认**（延续 2026-10-25 的做法：切换由用户在 cc-switch 中执行）。
 - 认证 token 为占位串 `local-glm` / `local-halogen` / `local-ds4`（引擎都不校验 key）。
 - DB 备份：`~/.cc-switch/cc-switch.db.bak-20261027-glm1m-qwen1m`（写入 GLM/Qwen 前）、`cc-switch.db.bak-20261027-ds4`（写入 Claude Code DS4 前）、`cc-switch.db.bak-20261027-ds4-desktop`（写入 Desktop DS4 前）；`PRAGMA integrity_check = ok`。
-- ⚠ **B 站 18081 当前实际服务是 DS4**：旧 `GLM-5.3-Flash 1M (A+B)`（Claude Code 与 Desktop 两条）仍指向同一地址，标签与实际模型不符；当前正确入口是新增的 **DS4 V4-Flash 1M (A+B)**。GLM 重载后可切回旧条目，或删除旧条目。
+- ⚠ **B 站 18081 的指向在 2026-11-09 已改变**：B 站 halogen 从 stock v2 切到**无审查 abliterated 1M**（见 §6），因此 18081 当前实际服务 = 无审查 Qwen3.8 1M；旧 `GLM-5.3-Flash 1M (A+B)` 与 `DS4 V4-Flash 1M (A+B)` 两条标签均已过期，正确入口是新增的 **`Halogen Qwen3.8-Abliterated 1M (B)`**。
 
 ### 4.2 隧道
 
 | 本机端口 | 目标 | 用途 |
 |---|---|---|
-| `127.0.0.1:18081` | B 站 `127.0.0.1:8080` | GLM 1M |
-| `127.0.0.1:18082` | C 站 `127.0.0.1:8080` | qwen 1M |
+| `127.0.0.1:18081` | B 站 `127.0.0.1:8080` | 2026-11-09 起 = 无审查 Qwen3.8 **1M** |
+| `127.0.0.1:18082` | C 站 `127.0.0.1:8080` | qwen 1M（stock） |
+| `127.0.0.1:18083` | A 站 `127.0.0.1:8080` | 无审查 Qwen3.8 **1M**（2026-11-09 新增） |
 
 常驻方式（**免管理员**）：
 
@@ -161,7 +162,9 @@ HALOGEN_KV8=1
 1. **`estimate` 的口径不是 RPC 切分口径**：它以「单站承载全部 146.1G 权重」计算 ⇒ 1M 报 `NO_FIT`；实际 RPC 把权重分到 B+A，且 `N_CPU_MOE=8` 释放 GTT 后装得下。**判断 RPC 类不能只看 estimate 的 NO_FIT**。
 2. **1M 的第一约束是 GTT，不是模型原生 ctx**：GLM 原生支持 1M；失败来自 worker Vulkan 预分配。
 3. **`N_CPU_MOE` 是 1M 的隐性前置**：回 65536 时可改回 0，恢复约 +22% decode。
-4. **C 站 1M 是运行时能力档**：仓库配方仍 262k；要长期 1M 需显式写入配方（本轮刻意不做，避免短文本质量风险成为默认）。
+4. **C 站 1M 已立正式配方（2026-11-18）**：`CONTAINER_MODELS["qwen3.8-flash-next-1m"]`（C 站路由 `qwen3.8-flash-next-1m-c`），
+   权重同 stock v2，env = `HALOGEN_CTX=1048576` / `ROPE_YARN=4` / `KV8=1` / `KV_SLOTS=4` / `MAX_TOK=16384`；
+   默认 262k 配方保持不变（避免短文本质量风险成为默认）。
 5. **cc-switch 写入纪律**：先备份 DB；app 未运行时写入；provider 不设默认；隧道是 Base URL 可达性的前提。
 6. **无管理员权限**：计划任务路走不通；用户启动目录是可用的替代。
 7. **层切分不均是 1M 的真正瓶颈**：B 站 GTT 121.3G vs A 站 79.4G（A 还余 46.4G）；`N_CPU_MOE` 只是把压力从 GTT 换到系统内存，不是根因。优化方案见 §6；**2026-10-27 已用 `--tensor-split 0.60,0.40` 解决（§6.7）**。
@@ -319,3 +322,138 @@ EXTRA_FLAGS="-fa on --metrics --tensor-split 0.55,0.45"
 - 速度 13.8 t/s 明显高于台账旧基线 6.3 t/s（小 prompt 口径，非长文/思考预算）。
 - cc-switch 已追加 **Claude Code + Claude Desktop 各一条 DS4 provider**（`DS4 V4-Flash 1M (A+B)` · 18081 · `local-ds4`）；旧 GLM provider 仍指向 18081，当前会实际命中 DS4，标签待 GLM 重载时恢复或删除。
 - 回退：恢复 `bak-ctx32768-20261027` 并重载；或 `cluster.py unload`。
+
+---
+
+## 10. 无审查 Qwen3.8-Flash 1M（A / B，2026-11-09）
+
+> 用户要求：A 站先起无审查版并 1M；随后 B 站同样切换，并让 B 站 claude code 用上。两站均已完成并复验。
+
+### 10.1 服务形态（两站一致）
+
+| 站 | 容器 | checkpoint | ctx | 端口 |
+|---|---|---|---|---|
+| A | `halogen`（0.18.18） | `qwen38-flash-next-v2-abliterated.hgn`（r2，88,737,777,792 B，SHA256 `7bbac319…`） | **1048576**（YaRN 4x + int8 KV） | `127.0.0.1:8080` / `8731` |
+| B | `halogen`（0.18.18） | 同上（B 站原件，A 站为雷电链路拷贝，SHA 一致） | **1048576**（YaRN 4x + int8 KV） | `127.0.0.1:8080` / `8731` |
+
+启动 env（只列与 stock 配方的差异）：
+
+```
+HALOGEN_CHECKPOINT=/abl/qwen38-flash-next-v2-abliterated.hgn
+HALOGEN_NGRAM_TABLE=/ngram/qwen38-flash-next-ngram.hgn
+HALOGEN_CTX=1048576
+HALOGEN_ROPE_YARN=4
+HALOGEN_KV8=1
+HALOGEN_KV_SLOTS=1
+```
+
+> **2026-11-13 更新**：上面最后一行已作废 —— 三站配方正式统一为 **`HALOGEN_KV_SLOTS=4`**（含 stock 与无审查 1M），A/B/C 运行态均已是 4 槽；依据见 [多并发实测](research/2026-11-12_halogen多并发_第二容器可行性实测.md) 与手册 §3.4。
+
+- `/health` 复核（两站逐字一致）：`context=1048576` · `kv_pool_positions=1048576` · `kv_cache=int8` · `checkpoint_format=hgn` · `drafter_weights_loaded=true`
+- 1M 档自适应：`max_tok` 由 32768 降为 **16384**（启动日志逐字：a larger prefill arena leaves a 1M KV cache no room to stay resident）
+- 内存：权重 pinned 62.11 GiB；47.7 GiB ngram 表**不驻留内存**（按需读文件缓存），两站均未触发 `LOWERING THE POOL`
+- 回滚（任一站）：`docker rm -f halogen && docker rename halogen-stock-backup halogen && docker start halogen`
+
+### 10.2 B 站无审查模型：主控站调用方式
+
+**方式一：cc-switch（推荐）**
+
+| 项 | 值 |
+|---|---|
+| provider 名 | **`Halogen Qwen3.8-Abliterated 1M (B)`**（app_type=`claude`） |
+| Base URL | `http://127.0.0.1:18081` |
+| 隧道 | `ssh -N -L 127.0.0.1:18081:127.0.0.1:8080 scott-lau@192.168.10.32`（已在开机脚本常驻） |
+| 模型名 | `qwen3.8-flash-next`（引擎不校验） |
+| 上下文 | provider env 带 `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000` |
+
+用法：重启 cc-switch → Claude 页切到该 provider → claude code 直连 B 站无审查 1M。
+
+> ⚠ 18081 上原有 `GLM-5.3-Flash 1M (A+B)` / `DS4 V4-Flash 1M (A+B)` 两条标签已过期（实际都指 B 站 8080），不要再按旧标签判断模型。
+
+**方式二：直连（不经 cc-switch）**
+
+```bash
+ssh -N -L 127.0.0.1:18084:127.0.0.1:8080 scott-lau@192.168.10.32
+curl http://127.0.0.1:18084/v1/messages \
+  -H 'content-type: application/json' \
+  -d '{"model":"qwen3.8-flash-next","max_tokens":64,
+       "messages":[{"role":"user","content":"hi"}]}'
+```
+
+**实测（2026-11-09，主控 → 18081）**：`POST /v1/messages` → HTTP 200，`model=halogen-qwen3.8-flash-next`、`type=message`。
+
+### 10.3 B 站无审查模型：B 站 claude code 调用方式
+
+B 站本机 `~/.claude/settings.json`（备份 `settings.json.bak-20261109-abl1m`）：
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8731",
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384"
+  },
+  "apiKeyHelper": "/home/scott-lau/.config/rpc/claude-key.sh",
+  "modelOverrides": {
+    "claude-opus-4-6": "main",
+    "claude-sonnet-4-6": "main",
+    "claude-haiku-4-5": "main"
+  }
+}
+```
+
+- **端点**：`127.0.0.1:8731`（容器 API 端口，与 8080 同一服务）
+- **上下文**：1000000；**输出**：16384（与 1M 档 `max_tok` 对齐，避免超限 400）
+- **模型名**：opus/sonnet/haiku 全部 override 成未识别的 `main` ⇒ `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 才生效（已识别模型名会硬用 200k 假设）
+- **密钥**：`apiKeyHelper` 读 `~/.config/rpc/unsloth.key`（halogen 不校验）
+- **实测**：`cd /tmp && echo "只回复：OK" | claude -p --output-format text` → 输出 `OK`
+- **回退**：`cp ~/.claude/settings.json.bak-20261109-abl1m ~/.claude/settings.json`
+
+### 10.4 主控 Claude Code CLI / 桌面版切到无审查档（2026-11-12 核查）
+
+**现状（读 `~/.cc-switch/live-state.json` + `cc-switch.db`，E1）**
+
+| 客户端 | mode / attached | proxy_route | 实际后端 |
+|---|---|---|---|
+| Claude Code **CLI** | proxy / true | `860f43e5…` = **Halogen Qwen3.8-Abliterated 1M (A)** | **A 站 18083 → 无审查 1M** ✅ 已在用 |
+| **桌面版** | proxy / true | `f52a5c03…` = **Halogen Qwen3.8 1M (C)** | C 站 18082 → **stock 1M**（不是无审查） |
+
+- CLI 的 contract 已带 `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000`；桌面版没有该变量，1M 靠 provider meta 的 `supports1m: true`。
+- cc-switch 本地代理端口 = `127.0.0.1:15721`（`proxy_config` 实测，claude 与 claude-desktop 共用）。
+- 隧道 18081（B 站）/ 18083（A 站）已在开机脚本常驻，**不需要新增隧道**。
+
+**CLI 侧（已就绪）**
+
+- 切到 A 站无审查：Claude 页选 **`Halogen Qwen3.8-Abliterated 1M (A)`**（`860f43e5…`，18083）——当前即此。
+- 切到 B 站无审查：选 **`Halogen Qwen3.8-Abliterated 1M (B)`**（`386de073…`，18081）。
+- 两条 provider 均带 `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000`，无需再改 settings。
+
+**桌面版侧（需要新增，当前没有无审查条目）**
+
+1. 在 `cc-switch.db` 的 `providers` 表新增两条 `app_type='claude-desktop'`，`category='custom'`、`provider_type=NULL`：
+   - A：`settings_config = {"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:18083","ANTHROPIC_AUTH_TOKEN":"local-halogen-abl"}}`
+   - B：同形，URL 换 `18081`
+2. `meta` 必须与现有桌面版条目同构（缺 `claudeDesktopMode` 会被当成直连）：
+
+```json
+{"claudeDesktopMode":"proxy",
+ "claudeDesktopModelRoutes":{
+   "claude-opus-5":{"model":"qwen3.8-flash-next","labelOverride":"qwen3.8-abl 1M","supports1m":true},
+   "claude-sonnet-5":{"model":"qwen3.8-flash-next","labelOverride":"qwen3.8-abl 1M","supports1m":true},
+   "claude-haiku-4-5":{"model":"qwen3.8-flash-next","labelOverride":"qwen3.8-abl 1M","supports1m":true},
+   "claude-fable-5":{"model":"qwen3.8-flash-next","labelOverride":"qwen3.8-abl 1M","supports1m":true}},
+ "apiFormat":"anthropic"}
+```
+
+3. **必须退出 cc-switch 再写库**（运行中可能覆盖）；写入前备份 `cc-switch.db.bak-<日期>-desktop-abl`，写后 `pragma integrity_check`。
+4. 重启 cc-switch → 桌面版供应商列表出现两条 → 切到目标站 → **重启桌面版**（proxy 模式需重新 attach，`live-state.json` 的 `claude-desktop.proxy_route` 应变为新 id）。
+5. 验证：桌面版发一句话，对应站 `/health` 应为 `engine=0.19.1` + `context=1048576`；或用 `proxy_request_logs` 查最近请求的 `provider_id`。
+
+**已知风险**
+
+- 桌面版无 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`，1M 完全依赖 `supports1m`；**若 meta 漏了它，会退回 200k 假设**。
+- 无审查档的工具参数边界（`</parameter>`）只在 claude code 链路验证 12/12；桌面版未复测，写含该标记的文件仍建议 heredoc。
+- 18081 旧标签 `GLM-5.3-Flash 1M (A+B)` / `DS4 V4-Flash 1M (A+B)` 仍指向它，已过期（见 §4.1 的 ⚠）。
+- 回滚 = UI 切回 `Halogen Qwen3.8 1M (C)` 或 `Claude Desktop Official`。
+

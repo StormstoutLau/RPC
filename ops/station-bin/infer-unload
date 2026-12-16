@@ -1,5 +1,5 @@
 #!/bin/bash
-# infer-unload — 停两站全部推理实例 (systemd llama + vllm + unsloth + ds4) + RPC worker, 等 GTT 释放
+# infer-unload — 停两站全部推理实例 (systemd llama + vllm + unsloth) + RPC worker, 等 GTT 释放
 set -euo pipefail
 log() { echo "[infer-unload] $(date '+%H:%M:%S') $*"; }
 
@@ -35,7 +35,7 @@ fi
 # 用法: `infer-unload <alias>` 只停这一个别名；无参数 = 全站清空（旧语义，逐字保留在下面）。
 # 为什么必须单列一条路: 老实现只会 `systemctl stop 'llama-server@*'` —— 一个通配就把同站
 # 其它模型一起杀了，"单站多模型共存"根本立不住。
-# ★ 2026-10-29 二修：旧版 alias 模式**一律不 pkill**（理由"unsloth/vllm/ds4 没有 alias 归属"），
+# ★ 2026-10-29 二修：旧版 alias 模式**一律不 pkill**（理由"unsloth/vllm 没有 alias 归属"），
 #   代价是 `unload --alias gpt-oss-20b` **什么也没停** —— studio 仍占着端口与显存，只能手工 kill。
 #   现在归属判据有了：每个别名 conf 有 `MODEL_PATH`，而进程 argv 里带的正是同一个路径
 #   （`unsloth studio run --model <path>` / `llama-server -m <path>`）⇒ 按"命令行是否含本模型
@@ -48,9 +48,9 @@ if [ -n "$ALIAS" ]; then
   # ① systemd 单元（llama 系；rpc-server 为 RPC worker 形态）
   sudo systemctl stop "llama-server@${ALIAS}" 2>/dev/null || true
   sudo systemctl stop "rpc-server@${ALIAS}" 2>/dev/null || true
-  # ② 非 systemd 形态：按 **MODEL_PATH** 认领（unsloth studio / 手起 llama-server / ds4）
+  # ② 非 systemd 形态：按 **MODEL_PATH** 认领（unsloth studio / 手起 llama-server）
   _mp=""
-  for _c in "/etc/llama-instances/${ALIAS}.env" "/etc/ds4-instances/${ALIAS}.env"; do
+  for _c in "/etc/llama-instances/${ALIAS}.env"; do
     if [ -f "$_c" ]; then
       _mp=$(sed -n 's/^MODEL_PATH=//p' "$_c" 2>/dev/null | tail -1 | tr -d '"' || true)
       [ -n "$_mp" ] && break
@@ -58,8 +58,7 @@ if [ -n "$ALIAS" ]; then
   done
   if [ -n "$_mp" ]; then
     _hits=""
-    for _p in $( { pgrep -f '[u]nsloth studio run' || true; pgrep -f '[l]lama-server' || true; \
-                   pgrep -f '[d]s4-server' || true; pgrep -f '[d]s4 .*--role' || true; } \
+    for _p in $( { pgrep -f '[u]nsloth studio run' || true; pgrep -f '[l]lama-server' || true; } \
                  | sort -u || true); do
       _cmd=$(tr '\0' ' ' < "/proc/${_p}/cmdline" 2>/dev/null || true)
       case "$_cmd" in
@@ -73,7 +72,7 @@ if [ -n "$ALIAS" ]; then
         kill -9 "$_p" 2>/dev/null || true
       done
     else
-      log "未发现该模型的非 systemd 实例（unsloth / 手起 llama-server / ds4）"
+      log "未发现该模型的非 systemd 实例（unsloth / 手起 llama-server）"
     fi
   else
     log "WARN: 未取到 ${ALIAS} 的 MODEL_PATH —— 只停了 systemd 单元；非 systemd 形态未动（不猜、不越界）"
@@ -91,7 +90,7 @@ if [ -n "$ALIAS" ]; then
       rm -f "$_err"
     done
   fi
-  log "alias 模式: 未做 unsloth/vllm/ds4 的**全量**清扫（只按本模型路径认领）"
+  log "alias 模式: 未做 unsloth/vllm 的**全量**清扫（只按本模型路径认领）"
   exit 0
 fi
 
@@ -101,13 +100,9 @@ sudo systemctl stop 'llama-server@*' 2>/dev/null || true
 log "停 B 站 unsloth 实例..."
 pkill -9 -f "[u]nsloth studio run" 2>/dev/null || true
 pkill -9 -x llama-server 2>/dev/null || true
-# 停 ds4 (DwarfStar) 实例 —— 幂等, 防护性字符类 [d] 避免 pkill 自匹配自身命令行:
-#   · ds4-server: 单机 / coordinator 形态   · ds4 主程序 + --role: worker 形态
-#   ★ worker 模式必须是 '[d]s4 .*--role' (非 '[d]s4 --role') —— 真实命令行 'ds4 --rocm --role worker'
-#     中间夹 '--rocm', 连续子串 '[d]s4 --role' 永不命中 (2026-09-28 实测假阴性)。
-log "停 ds4 (DwarfStar) 实例..."
-pkill -9 -f '[d]s4-server' 2>/dev/null || true
-pkill -9 -f '[d]s4 .*--role' 2>/dev/null || true
+# ★ 2026-12-14: **ds4 (DwarfStar) 已从本集群移除**（三站无 `ds4` 可执行件、无 `/opt/*dwarf*|ds4*`、
+#   无 `/etc/ds4-instances/`；实测 `command -v ds4` 三站均空）⇒ 原「停 ds4 实例」段（pkill
+#   `[d]s4-server` / `[d]s4 .*--role`）与其在各处的提及一并删除，避免每次 unload 都打印不存在的步骤。
 if pgrep -f 'vllm.entrypoint[s]' >/dev/null 2>&1; then
   log "停 vLLM..."
   pkill -f 'vllm.entrypoint[s]' 2>/dev/null || true

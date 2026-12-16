@@ -21,6 +21,9 @@
 |----------|------|
 | MiniMax-M2.7 全部（基线/量化/性能/反馈/契合）| MODEL-SOURCING 附录 A + C.1 + D |
 | Qwen3.8-Flash-Next 全部（基线/量化/性能/反馈/契合）| MODEL-SOURCING 附录 B + C.2 + D |
+| Qwen4-35B-A3B 量化规格 / 更高精度 / ngram / 1M 能力 | MODEL-SOURCING 附录 J + results-ledger Qwen4 小节 |
+| MiniMax-M3 双机 RPC 可行性（UD-IQ4_XS / Q3 / IQ3） | MODEL-SOURCING 附录 K |
+| MiniMax-M2.7 引擎升级 A/B（Vulkan 32k/128k + HIP 32k） | MODEL-SOURCING 附录 L（含 L.5.1 HIP 补测）+ results-ledger M2.7 小节 + docs 2026-12-10 操作记录 |
 | V4-Flash / GLM-5.3-Flash / Nemotron 选型 | MODEL-SOURCING 正文 §3-6 + FRAMEWORK-SURVEY §2-4 |
 | M2.7 vs Q3.8F 谁做单站主力 | MODEL-SOURCING 附录 D.3（结论：Q3.8F 首选）|
 | 单站能装哪些模型 | MODEL-SOURCING 附录 E.1 |

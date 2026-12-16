@@ -9,14 +9,17 @@
     reqlog -h
 
 设计要点 (为什么是"采样式"而不是"逐请求日志"):
-  · llama.cpp 原生 `/metrics` 是 **Prometheus 累计计数器** (tokens_predicted_total 等),
-    没有"逐请求"的接口; 而 `/slots` 只给当前槽位状态。
-    逐请求时延只能去解析 server 日志文本 —— 那既脆又依赖 unsloth studio 的日志格式,
+  · llama.cpp / StrixFold 原生 `/metrics` 都是 **Prometheus 累计计数器**,
+    没有"逐请求"的接口; 而 `/slots` 只给当前槽位状态 (StrixFold 无 /slots)。
+    逐请求时延只能去解析 server 日志文本 —— 那既脆又依赖日志格式,
     且会随上游输出变化而失效。故取**采样差分**: 两行相减得到该区间的 token 增量与
     区间平均吞吐 (Δtoken/Δt), 这才是**能自证**的口径。
   · 刻意**不伪造"请求数"**: llama.cpp 未暴露 requests 计数器。若某版本出现真正的
     requests counter, 本脚本会自动差分它 (见 _COUNTERS/_REQ_KEYS); 没有就不写该字段,
     由主控侧显示 n/a —— 宁可缺字段, 也不拿 decode 批次数冒名顶替。
+    ★ StrixFold `/metrics` 有 `request_latency_seconds_count` (完成请求数) 与
+      `mtp_drafted_total`/`mtp_accepted_total` → 记 `d_requests` 与 MTP 字段，并标注 engine。
+  · StrixFold rank1 (`tf-dsv41-lanes`) 无本地 HTTP API → 不写样本（指标由 A 站 rank0 采集）。
   · **引擎未运行时不写盘**: 零自加载方针下"没有引擎"是常态, 写空样本只会污染统计。
   · 计数器在引擎重启后归零 → 检测到负增量即标 `restart=true` 并只记增量起点,
     绝不把负值混进聚合。
@@ -46,21 +49,65 @@ REQ_KEYS = ("requests_total", "request_total", "n_requests_total")
 GAUGES = ("prompt_tokens_seconds", "predicted_tokens_seconds",
           "requests_processing", "requests_deferred")
 
+# ── StrixFold 1214 (tensorfold) metrics 映射 (ADR-0019 B-2) ──────────────────
+# 源指标名 → reqlog 统一记录名 (保持 d_<name> 口径与 llama 聚合同源)
+SF_COUNTER_MAP = (
+    ("prompt_tokens_total", "prompt_tokens_total"),
+    ("generation_tokens_total", "tokens_predicted_total"),
+    ("request_prefill_seconds_sum", "prompt_seconds_total"),
+    ("request_decode_seconds_sum", "tokens_predicted_seconds_total"),
+    ("request_latency_seconds_count", "requests"),         # 完成请求数（非 llama n/a 口径）
+    ("decode_rounds_total", "n_decode_total"),
+    ("mtp_drafted_total", "mtp_drafted_total"),
+    ("mtp_accepted_total", "mtp_accepted_total"),
+)
+SF_GAUGES = (
+    ("requests_running", "requests_processing"),
+    ("requests_waiting", "requests_deferred"),
+    ("generation_tokens_running", "generation_tokens_running"),
+    ("kv_cache_usage_ratio", "kv_cache_usage_ratio"),
+    ("device_memory_bytes", "device_memory_bytes"),
+)
 
-def _inner_port() -> int:
-    """找 llama-server 的内层端口 (unsloth studio 对外 8080 不透传原生端点)。"""
+
+def _detect_engine():
+    """返回 (engine, port): engine ∈ {'llama','strixfold','strixfold-rank1',None}。"""
     try:
         out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True,
                              timeout=15).stdout
     except Exception:
-        return 0
-    for line in out.splitlines():
-        if "llama-server" not in line or "grep" in line:
-            continue
-        m = re.search(r"--port\s+(\d+)", line)
-        if m:
-            return int(m.group(1))
-    return 0
+        return None, 0
+    lines = [ln for ln in out.splitlines() if "grep" not in ln]
+    for line in lines:
+        if "llama-server" in line:
+            m = re.search(r"--port\s+(\d+)", line)
+            if m:
+                return "llama", int(m.group(1))
+    for line in lines:
+        if "tensorfold-native" in line and " serve" in line:
+            m = re.search(r"--port\s+(\d+)", line)
+            port = int(m.group(1)) if m else 0
+            if not port:
+                try:
+                    with open("/etc/strixfold/pair-1214.conf", encoding="utf-8") as fh:
+                        for ln in fh:
+                            mm = re.match(r"^\s*SERVE_PORT\s*=\s*[\"']?(\d+)", ln)
+                            if mm:
+                                port = int(mm.group(1))
+                                break
+                except OSError:
+                    pass
+            return "strixfold", port or 18080
+    for line in lines:
+        if "tf-dsv41-lanes" in line or "tf-dsv41-layer" in line:
+            return "strixfold-rank1", 0
+    return None, 0
+
+
+def _inner_port() -> int:
+    """向后兼容：仅返回可采样的 HTTP 端口（StrixFold rank1 返回 0）。"""
+    eng, port = _detect_engine()
+    return port if eng in ("llama", "strixfold") else 0
 
 
 def _curl(url: str, timeout: int = 5) -> str:
@@ -87,6 +134,36 @@ def _metrics(port: int) -> dict:
     return d
 
 
+def _metrics_strixfold(port: int) -> dict:
+    """解析 tensorfold Prometheus 文本: 去 tensorfold: 前缀/标签，跳过 histogram _bucket。"""
+    out, d = _curl(f"http://127.0.0.1:{port}/metrics"), {}
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("tensorfold:") or line.startswith("#"):
+            continue
+        key, _, val = line.partition(" ")
+        key = key[len("tensorfold:"):].strip()
+        if "{" in key:
+            base = key.split("{", 1)[0]
+            if base.endswith("_bucket"):
+                continue
+            key = base
+        try:
+            d[key] = float(val.strip())
+        except ValueError:
+            continue
+    return d
+
+
+def _health(port: int) -> dict:
+    raw = _curl(f"http://127.0.0.1:{port}/health", timeout=5)
+    try:
+        d = json.loads(raw) if raw.strip() else {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 def _slots(port: int) -> dict:
     try:
         raw = _curl(f"http://127.0.0.1:{port}/slots", timeout=6)
@@ -111,43 +188,84 @@ def _last(path: str) -> dict:
 
 
 def sample(path: str) -> int:
-    port = _inner_port()
-    if not port:
+    engine, port = _detect_engine()
+    if engine == "strixfold-rank1":
+        print("(StrixFold rank1 无本地 API —— 指标由 A 站 rank0 采集, 未写样本)")
+        return 0
+    if not engine or not port:
         print("(无引擎在运行, 未写样本) —— 零自加载方针下属正常")
         return 0
-    met = _metrics(port)
-    if not met:
-        print(f"(引擎在 :{port} 但 /metrics 无输出 —— conf 是否带 --metrics?)")
-        return 1
+    if engine == "strixfold":
+        met = _metrics_strixfold(port)
+        if not met:
+            print(f"(引擎在 :{port} 但 /metrics 无输出 —— 是否 StrixFold 服务未就绪?)")
+            return 1
+    else:
+        met = _metrics(port)
+        if not met:
+            print(f"(引擎在 :{port} 但 /metrics 无输出 —— conf 是否带 --metrics?)")
+            return 1
+
     now = int(time.time())
     prev = _last(path)
-    dt = (now - int(prev.get("t") or 0)) if prev else None
+    prev_engine = (prev.get("engine") or "llama") if prev else None
+    same = bool(prev and prev_engine == engine and prev.get("port") == port)
+    dt = (now - int(prev.get("t") or 0)) if same else None
     rec = {"t": now, "iso": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
-           "port": port, "dt_s": round(dt, 1) if dt else None}
+           "port": port, "engine": engine, "dt_s": round(dt, 1) if dt else None}
 
     restart = False
-    for k in COUNTERS:
-        if k not in met:
-            continue
-        if prev and k in (prev.get("raw") or {}):
-            d = met[k] - float(prev["raw"][k])
-            if d < 0:
-                restart = True
-                d = met[k]          # 计数器归零: 本区间从 0 起算
-        else:
-            d = met[k]
-        rec["d_" + k] = d
-    for k in REQ_KEYS:
-        if k in met:
-            if prev and k in (prev.get("raw") or {}):
-                dd = met[k] - float(prev["raw"][k])
-                rec["d_requests"] = met[k] if dd < 0 else dd
+    if engine == "strixfold":
+        prev_raw = (prev.get("raw") or {}) if same else {}
+        for src, dst in SF_COUNTER_MAP:
+            if src not in met:
+                continue
+            if same and src in prev_raw:
+                d = met[src] - float(prev_raw[src])
+                if d < 0:
+                    restart = True
+                    d = met[src]
             else:
-                rec["d_requests"] = met[k]
-            break
-    for k in GAUGES:
-        if k in met:
-            rec[k] = round(met[k], 2)
+                d = met[src]
+            rec["d_" + dst] = d
+        for src, dst in SF_GAUGES:
+            if src in met:
+                rec[dst] = round(met[src], 2)
+        if "d_mtp_drafted_total" in rec and rec["d_mtp_drafted_total"] > 0:
+            rec["mtp_accept_ratio"] = round(
+                rec.get("d_mtp_accepted_total", 0) / rec["d_mtp_drafted_total"], 3)
+        h = _health(port)
+        if h.get("context_length"):
+            rec["ctx"] = h["context_length"]
+        if h.get("max_batch_size"):
+            rec["max_batch_size"] = h["max_batch_size"]
+        rec["slots_known"] = False
+    else:
+        prev_raw = (prev.get("raw") or {}) if same else {}
+        for k in COUNTERS:
+            if k not in met:
+                continue
+            if same and k in prev_raw:
+                d = met[k] - float(prev_raw[k])
+                if d < 0:
+                    restart = True
+                    d = met[k]
+            else:
+                d = met[k]
+            rec["d_" + k] = d
+        for k in REQ_KEYS:
+            if k in met:
+                if same and k in prev_raw:
+                    dd = met[k] - float(prev_raw[k])
+                    rec["d_requests"] = met[k] if dd < 0 else dd
+                else:
+                    rec["d_requests"] = met[k]
+                break
+        for k in GAUGES:
+            if k in met:
+                rec[k] = round(met[k], 2)
+        rec.update(_slots(port))
+        rec["slots_known"] = True
 
     # 派生吞吐两个口径, **必须分清**(混用即口径漂移):
     #   引擎耗时口径 p_tps/g_tps = Δtoken / Δ引擎耗时  ← 与 API timings、llama-bench 可比, **主口径**
@@ -163,19 +281,25 @@ def sample(path: str) -> int:
         if dt and dt > 0:
             rec[tag + "_tps_wall"] = round(dtok / dt, 1)
             rec[tag + "_busy"] = round(dsec / dt, 3)
-    rec.update(_slots(port))
     rec["restart"] = restart
     rec["raw"] = met                    # 原始计数器全量留存 → 未知/新指标不丢
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"已采样 :{port} Δt={rec['dt_s']}s "
+    extra = ""
+    if engine == "strixfold":
+        extra = (f" | 请求 {rec.get('d_requests', '-')} "
+                 f"MTP {rec.get('d_mtp_accepted_total', 0):.0f}/{rec.get('d_mtp_drafted_total', 0):.0f}")
+        if rec.get("mtp_accept_ratio") is not None:
+            extra += f" ({rec['mtp_accept_ratio'] * 100:.0f}%)"
+    dt_disp = f"{rec['dt_s']}s" if rec.get("dt_s") is not None else "-"
+    print(f"已采样 :{port} [{engine}] Δt={dt_disp} "
           f"p_tok={rec.get('d_prompt_tokens_total', '-')} "
           f"g_tok={rec.get('d_tokens_predicted_total', '-')} | "
           f"引擎耗时口径 p={rec.get('p_tps', '-')} g={rec.get('g_tps', '-')} t/s | "
           f"墙钟口径 p={rec.get('p_tps_wall', '-')} g={rec.get('g_tps_wall', '-')} t/s "
-          f"(忙 {rec.get('g_busy', '-')})"
+          f"(忙 {rec.get('g_busy', '-')}){extra}"
           + ("  [检测到引擎重启]" if restart else ""))
     return 0
 

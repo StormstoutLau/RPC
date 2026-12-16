@@ -305,7 +305,13 @@ PROVIDERS_PROBE = (
     "printf '\\n### mem\\n'; "
     "ls -la ~/.local/share/opencode/memory.db* 2>/dev/null | awk '{print $5\"\\t\"$NF}'; "
     "echo -n 'MEMORY.md lines: '; wc -l < ~/.local/share/opencode/memories/MEMORY.md 2>/dev/null || echo '—'; "
-    "echo -n 'summary lines: '; wc -l < ~/.local/share/opencode/memories/memory_summary.md 2>/dev/null || echo '—'"
+    "echo -n 'summary lines: '; wc -l < ~/.local/share/opencode/memories/memory_summary.md 2>/dev/null || echo '—'; "
+    # 2026-12-16 (ADR-0019 D1/D3/B-1): StrixFold 18084 访问面 + claude-1214 wrapper 观测
+    "printf '\\n### tunnel\\n'; "
+    "printf 'listen18084='; ss -ltn 2>/dev/null | awk '$4==\"127.0.0.1:18084\"{n++} END{print n+0}'; "
+    "printf 'health18084='; curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18084/health 2>/dev/null; echo; "
+    "printf '\\n### wrapper\\n'; "
+    "if [ -x /usr/local/bin/claude-1214 ]; then echo present; sha256sum /usr/local/bin/claude-1214 | cut -c1-16; else echo absent; fi"
 )
 
 
@@ -388,6 +394,16 @@ def probe_providers(st: str) -> dict:
         res["claude"] = {"error": f"parse: {type(e).__name__}"}
     res["hermes"] = (blocks.get("hermes", ["absent"]) or ["absent"])[0].strip()
     res["mem"] = blocks.get("mem") or []   # 记忆协同层 (memory.db + MEMORY.md), 2026-09-16
+    # 2026-12-16 (ADR-0019 B-1): 18084 访问面健康 + claude-1214 wrapper 指纹
+    tw = {}
+    for line in blocks.get("tunnel", []) or []:
+        if "=" in line:
+            k, v = line.split("=", 1)
+            tw[k.strip()] = v.strip()
+    res["tunnel"] = {"listen": tw.get("listen18084", "?"), "health": tw.get("health18084", "?")}
+    wl = [x.strip() for x in (blocks.get("wrapper") or []) if x.strip()]
+    res["wrapper"] = {"present": bool(wl and wl[0] == "present"),
+                      "sha16": (wl[1] if len(wl) > 1 else "")}
     return res
 
 
@@ -424,6 +440,11 @@ def cmd_providers() -> int:
                   f"env token {cl.get('token_form')}{flag}; modelOverrides {cl.get('overrides')}"
                   f"; baseURL {bu}{g}")
         print(f"    hermes   : config.yaml {d.get('hermes')}")
+        tw = d.get("tunnel") or {}
+        wr = d.get("wrapper") or {}
+        wr_s = (f"present {wr.get('sha16', '')}" if wr.get("present") else "absent")
+        print(f"    strixfold: tunnel :18084 listen={tw.get('listen', '?')} "
+              f"health={tw.get('health', '?')}; wrapper claude-1214 {wr_s}")
         # 记忆协同层 (2026-09-16)
         mem = d.get("mem") or []
         if mem:
@@ -449,3 +470,371 @@ def cmd_providers() -> int:
             if only:
                 print(f"[providers] {st} 站独有 provider: {', '.join(sorted(only))}")
     return 0
+
+# ── Agent 默认模型切换（Web 统一管理；2026-12-16）─────────────────────────────
+# 三站 opencode 默认模型（~/.config/opencode/opencode.jsonc 的顶层 "model"）。
+# 写操作只改顶层 model 字段（保留注释/其余内容/权限），并自动同步
+# inventory/agent-runtime.yaml 的 opencode.sha256.<站> 基线；Claude Code 入口
+# 只读展示（默认 halogen 8731 / `claude-1214` 显式 wrapper，不改 settings.json）。
+AGENT_MODEL_DEFAULT = "opencode/nemotron-3-ultra-free"
+_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$")
+_ACTIVE_LOCAL_MODELS = (
+    ("main", "本地当前加载 (local/main)", "跟随 :8080 当前引擎（Qwen halogen / GLM RPC / 单站）"),
+    ("qwen3.8-flash-next", "本地 Qwen3.8-Flash-Next (local/qwen3.8-flash-next)", ":8080 需已加载 Qwen halogen"),
+    ("m27-q4ks", "本地 MiniMax m27-q4ks (local/m27-q4ks)", ":8080 需已加载 m27（单站 llama）"),
+)
+
+_AGENT_MODELS_PY = r"""
+import hashlib, json, os, re
+p = os.path.expanduser("~/.config/opencode/opencode.jsonc")
+res = {"file": p, "ok": False}
+try:
+    raw = open(p, encoding="utf-8").read()
+    res["sha256"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    clean = "\n".join("" if re.match(r"^\s*//", ln) else ln for ln in raw.splitlines())
+    d = json.loads(clean)
+    res["ok"] = True
+    res["model"] = d.get("model") or ""
+    providers = {}
+    for name, cfg in (d.get("provider") or {}).items():
+        if not isinstance(cfg, dict):
+            continue
+        opts = cfg.get("options") or {}
+        mods = {}
+        for mid, mv in (cfg.get("models") or {}).items():
+            if isinstance(mv, dict):
+                lim = mv.get("limit") or {}
+                mods[mid] = {"name": mv.get("name") or mid,
+                             "context": lim.get("context"), "output": lim.get("output")}
+        providers[name] = {"baseURL": opts.get("baseURL"), "models": mods}
+    res["providers"] = providers
+except Exception as e:
+    res["error"] = f"{type(e).__name__}: {e}"
+try:
+    cp = os.path.expanduser("~/.claude/settings.json")
+    craw = open(cp, "rb").read()
+    cd = json.loads(craw.decode("utf-8"))
+    env = cd.get("env") or {}
+    res["claude"] = {
+        "model": cd.get("model"), "base_url": env.get("ANTHROPIC_BASE_URL"),
+        "max_ctx": env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
+        "max_out": env.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"),
+        "wrapper": os.path.exists("/usr/local/bin/claude-1214"),
+        "sha256": hashlib.sha256(craw).hexdigest(),
+    }
+except Exception as e:
+    res["claude"] = {"error": f"{type(e).__name__}: {e}"}
+print(json.dumps(res, ensure_ascii=False))
+"""
+
+_AGENT_MODELS_CMD = (
+    "printf 'local_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
+    "http://127.0.0.1:8080/health 2>/dev/null; echo; "
+    "printf 'strixfold_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
+    "http://127.0.0.1:18084/health 2>/dev/null; echo; "
+    "python3 - <<'AGENT_MODELS_PY'\n" + _AGENT_MODELS_PY + "\nAGENT_MODELS_PY"
+)
+
+_AGENT_MODEL_SET_PY = r"""
+import hashlib, json, os, re, stat, tempfile
+new_model = os.environ["AGENT_MODEL"]
+p = os.path.expanduser("~/.config/opencode/opencode.jsonc")
+raw = open(p, encoding="utf-8").read()
+clean = "\n".join("" if re.match(r"^\s*//", ln) else ln for ln in raw.splitlines())
+json.loads(clean)
+pat = re.compile(r'(^[ \t]*"model"[ \t]*:[ \t]*)"([^"\n]*)"', re.M)
+m = pat.search(raw)
+if not m:
+    raise SystemExit("top-level model line not found")
+new_raw = raw[:m.start(2)] + new_model + raw[m.end(2):]
+clean2 = "\n".join("" if re.match(r"^\s*//", ln) else ln for ln in new_raw.splitlines())
+d2 = json.loads(clean2)
+if d2.get("model") != new_model:
+    raise SystemExit("validation failed: model not top-level")
+st = os.stat(p)
+fd, tmp = tempfile.mkstemp(prefix=".opencode.jsonc.tmp", dir=os.path.dirname(p))
+with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+    fh.write(new_raw)
+os.chmod(tmp, stat.S_IMODE(st.st_mode))
+os.replace(tmp, p)
+print(json.dumps({"ok": True, "sha256": hashlib.sha256(new_raw.encode("utf-8")).hexdigest(),
+                  "model": new_model, "changed": new_raw != raw}))
+"""
+
+
+def _ar_path():
+    """inventory/agent-runtime.yaml 路径（按模块 __file__ 解析，便于单测替换）。"""
+    return Path(__file__).resolve().parent.parent / "inventory" / "agent-runtime.yaml"
+
+
+def claude_profiles() -> dict:
+    """Claude Code 入口 profile 真值（inventory/agent-runtime.yaml 的 claude.profiles）。"""
+    import yaml
+    try:
+        doc = yaml.safe_load(_ar_path().read_text(encoding="utf-8")) or {}
+        raw = (doc.get("claude") or {}).get("profiles") or {}
+    except Exception:
+        raw = {}
+    out = {}
+    for pid, p in raw.items():
+        if isinstance(p, dict):
+            out[str(pid)] = {
+                "id": str(pid),
+                "label": str(p.get("label") or pid),
+                "base_url": str(p.get("base_url") or ""),
+                "context_tokens": p.get("context_tokens"),
+                "output_tokens": p.get("output_tokens"),
+                "hint": str(p.get("hint") or ""),
+            }
+    return out
+
+
+def _profile_value(v, station: str) -> str:
+    if isinstance(v, dict):
+        v = v.get(station)
+    return "" if v is None else str(v)
+
+
+def _agent_model_options(d):
+    """把探测结果转成前端选项列表（只列当前活跃模型，不列已退役 local 别名）。"""
+    opts, seen = [], set()
+
+    def add(mid, label, group, hint=""):
+        if mid and mid not in seen:
+            seen.add(mid)
+            opts.append({"id": mid, "label": label, "group": group, "hint": hint})
+
+    add(AGENT_MODEL_DEFAULT, "OpenCode 免费默认（云端）", "cloud", "免费档；轻任务/非敏感")
+    provs = d.get("providers") or {}
+    local = (provs.get("local") or {}).get("models") or {}
+    for mid, label, hint in _ACTIVE_LOCAL_MODELS:
+        if mid in local:
+            add("local/" + mid, label, "local", hint)
+    for mid in sorted(((provs.get("strixfold") or {}).get("models") or {})):
+        add("strixfold/" + mid, f"StrixFold 1214 (strixfold/{mid})", "pair",
+            "需 1214 pair 运行中且 18084 health=200")
+    for mid, mv in ((provs.get("openrouter") or {}).get("models") or {}).items():
+        name = (mv or {}).get("name") or mid
+        add("openrouter/" + mid, f"OpenRouter · {name}", "cloud", "云端（出网；按 key/额度）")
+    cur = str(d.get("model") or "")
+    if cur and cur not in seen:
+        add(cur, f"当前值 ({cur})", "current", "配置内当前值")
+    return opts
+
+
+def probe_agent_models(st: str) -> dict:
+    """只读：单站 opencode 默认模型/可用选项/健康 + Claude Code 入口（不输出密钥）。"""
+    res = {"station": st, "reachable": False, "ok": False, "model": "",
+           "options": [], "providers": {}, "sha256": "", "health": {}, "claude": {}}
+    ok, out = ssh_run(st, _AGENT_MODELS_CMD, timeout=25)
+    if not ok:
+        return res
+    res["reachable"] = True
+    health, data = {}, None
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s.startswith("local_health="):
+            health["local"] = s.split("=", 1)[1].strip()
+        elif s.startswith("strixfold_health="):
+            health["strixfold"] = s.split("=", 1)[1].strip()
+        elif s.startswith("{"):
+            try:
+                data = json.loads(s)
+            except ValueError:
+                pass
+    res["health"] = health
+    if not data:
+        res["error"] = "probe output parse failed"
+        return res
+    res["ok"] = bool(data.get("ok"))
+    res["error"] = data.get("error", "")
+    res["model"] = str(data.get("model") or "")
+    res["sha256"] = str(data.get("sha256") or "")
+    res["providers"] = data.get("providers") or {}
+    res["claude"] = data.get("claude") or {}
+    res["options"] = _agent_model_options(data)
+    profs = claude_profiles()
+    cur_base = str((res["claude"] or {}).get("base_url") or "")
+    res["claude_profiles"] = [
+        {"id": pid, "label": p["label"], "hint": p["hint"], "active": p["base_url"] == cur_base}
+        for pid, p in profs.items()
+    ]
+    res["claude_profile"] = next(
+        (pid for pid, p in profs.items() if p["base_url"] == cur_base), "")
+    return res
+
+
+_SECTION_SHA_KEY = {"opencode": r"^\s+sha256:\s*$", "claude": r"^\s+settings_sha256:\s*$"}
+
+
+def _update_runtime_sha(section: str, station: str, new_sha: str) -> bool:
+    st = str(station).upper()
+    if st not in ("A", "B", "C"):
+        raise ValueError(f"未知站 {station}")
+    if not re.match(r"^[0-9a-f]{64}$", str(new_sha or "")):
+        raise ValueError("sha256 格式非法")
+    path = _ar_path()
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    in_sec = in_sha = updated = False
+    sha_re = _SECTION_SHA_KEY[section]
+    for i, ln in enumerate(lines):
+        if re.match(r"^" + re.escape(section) + r":\s*$", ln):
+            in_sec, in_sha = True, False
+            continue
+        if not in_sec:
+            continue
+        if ln and not ln.startswith((" ", "\t", "#")):
+            break
+        if re.match(sha_re, ln):
+            in_sha = True
+            continue
+        if in_sha:
+            m = re.match(r"^(\s+)([ABC]):\s*[0-9a-fA-F]{64}(\s*(?:#.*)?)$", ln.rstrip("\r\n"))
+            if m:
+                if m.group(2) == st:
+                    eol = "\r\n" if ln.endswith("\r\n") else ("\n" if ln.endswith("\n") else "")
+                    lines[i] = f"{m.group(1)}{st}: {new_sha}{m.group(3)}{eol}"
+                    updated = True
+                    break
+            elif ln.strip() and not ln.lstrip().startswith("#"):
+                break
+    if not updated:
+        raise ValueError(f"inventory/agent-runtime.yaml 找不到 {section}.sha 映射的 {st} 行")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(lines), encoding="utf-8", newline="")
+    tmp.replace(path)
+    return True
+
+
+def update_opencode_sha_baseline(station: str, new_sha: str) -> bool:
+    """把 inventory/agent-runtime.yaml 的 opencode.sha256.<站> 更新为 new_sha（保留注释）。"""
+    return _update_runtime_sha("opencode", station, new_sha)
+
+
+def update_claude_sha_baseline(station: str, new_sha: str) -> bool:
+    """把 inventory/agent-runtime.yaml 的 claude.settings_sha256.<站> 更新为 new_sha。"""
+    return _update_runtime_sha("claude", station, new_sha)
+
+
+def switch_opencode_model(station: str, model: str) -> dict:
+    """切换单站 opencode 默认模型（校验选项 → 原子改配置 → 同步 sha 基线）。"""
+    st = str(station or "").upper()
+    if st not in STATIONS:
+        return {"ok": False, "error": "station 必须是 A/B/C"}
+    model = str(model or "").strip()
+    if not _AGENT_MODEL_RE.match(model):
+        return {"ok": False, "error": f"非法模型名: {model!r}"}
+    probe = probe_agent_models(st)
+    if not probe.get("reachable"):
+        return {"ok": False, "error": f"{st} 站不可达"}
+    if not probe.get("ok"):
+        return {"ok": False, "error": f"{st} 站 opencode 配置解析失败: {probe.get('error')}"}
+    allowed = {o["id"] for o in (probe.get("options") or [])}
+    if model not in allowed and model != probe.get("model"):
+        return {"ok": False, "error": f"模型 {model!r} 不在允许列表（{', '.join(sorted(allowed))}）"}
+    cmd = ("AGENT_MODEL='" + model + "' python3 - <<'AGENT_SET_PY'\n"
+           + _AGENT_MODEL_SET_PY + "\nAGENT_SET_PY")
+    ok, out = ssh_run(st, cmd, timeout=25)
+    data = None
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s.startswith("{"):
+            try:
+                data = json.loads(s)
+            except ValueError:
+                pass
+    if not ok or not data or not data.get("ok"):
+        return {"ok": False, "error": f"{st} 站写配置失败: {(out or '').strip()[:200]}"}
+    sha = str(data.get("sha256") or "")
+    try:
+        update_opencode_sha_baseline(st, sha)
+        base_ok, base_err = True, ""
+    except Exception as e:
+        base_ok, base_err = False, f"{type(e).__name__}: {e}"
+    msg = (f"[{st}] opencode 默认模型 → {model} ({'已变更' if data.get('changed') else '无变化'})"
+           f" · sha {sha[:12]}… · 基线{'已同步' if base_ok else '同步失败: ' + base_err}")
+    return {"ok": base_ok, "station": st, "model": model, "sha256": sha,
+            "changed": bool(data.get("changed")), "baseline_updated": base_ok,
+            "log": msg}
+
+
+_CLAUDE_SET_PY = r"""
+import hashlib, json, os, stat, tempfile
+p = os.path.expanduser("~/.claude/settings.json")
+raw = open(p, encoding="utf-8").read()
+d = json.loads(raw)
+env = d.setdefault("env", {})
+new = {
+    "ANTHROPIC_BASE_URL": os.environ["CLAUDE_BASE_URL"],
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": os.environ["CLAUDE_CTX"],
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": os.environ["CLAUDE_OUT"],
+}
+changed = any(str(env.get(k)) != v for k, v in new.items())
+if changed:
+    env.update(new)
+    new_raw = json.dumps(d, ensure_ascii=False, indent=2)
+    if raw.endswith("\n"):
+        new_raw += "\n"
+    d2 = json.loads(new_raw)
+    if (d2.get("env") or {}).get("ANTHROPIC_BASE_URL") != new["ANTHROPIC_BASE_URL"]:
+        raise SystemExit("validation failed")
+    st = os.stat(p)
+    fd, tmp = tempfile.mkstemp(prefix=".claude-settings.tmp", dir=os.path.dirname(p))
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        fh.write(new_raw)
+    os.chmod(tmp, stat.S_IMODE(st.st_mode))
+    os.replace(tmp, p)
+else:
+    new_raw = raw
+print(json.dumps({"ok": True, "sha256": hashlib.sha256(new_raw.encode("utf-8")).hexdigest(),
+                  "changed": changed, "base_url": new["ANTHROPIC_BASE_URL"]}))
+"""
+
+
+def switch_claude_profile(station: str, profile: str) -> dict:
+    """切换单站 Claude Code 默认入口（仅改 settings.json env 三项 + 同步逐站 sha 基线）。"""
+    st = str(station or "").upper()
+    pid = str(profile or "").strip()
+    if st not in STATIONS:
+        return {"ok": False, "error": "station 必须是 A/B/C"}
+    profs = claude_profiles()
+    if pid not in profs:
+        return {"ok": False, "error": f"未知 Claude 入口: {pid!r}（可选: {', '.join(sorted(profs))}）"}
+    p = profs[pid]
+    base_url = p["base_url"]
+    ctx = _profile_value(p["context_tokens"], st)
+    out_v = _profile_value(p["output_tokens"], st)
+    if (not re.match(r"^https?://[A-Za-z0-9.:/_-]{1,120}$", base_url)
+            or not re.match(r"^\d{1,8}$", ctx) or not re.match(r"^\d{1,8}$", out_v)):
+        return {"ok": False, "error": f"Claude profile {pid!r} 定义非法"}
+    probe = probe_agent_models(st)
+    if not probe.get("reachable"):
+        return {"ok": False, "error": f"{st} 站不可达"}
+    cl = probe.get("claude") or {}
+    if cl.get("error"):
+        return {"ok": False, "error": f"{st} 站 claude settings 解析失败: {cl['error']}"}
+    cmd = ("CLAUDE_BASE_URL='" + base_url + "' CLAUDE_CTX='" + ctx + "' CLAUDE_OUT='" + out_v + "' "
+           "python3 - <<'CLAUDE_SET_PY'\n" + _CLAUDE_SET_PY + "\nCLAUDE_SET_PY")
+    ok, out = ssh_run(st, cmd, timeout=25)
+    data = None
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s.startswith("{"):
+            try:
+                data = json.loads(s)
+            except ValueError:
+                pass
+    if not ok or not data or not data.get("ok"):
+        return {"ok": False, "error": f"{st} 站写 claude settings 失败: {(out or '').strip()[:200]}"}
+    sha = str(data.get("sha256") or "")
+    try:
+        update_claude_sha_baseline(st, sha)
+        base_ok, base_err = True, ""
+    except Exception as e:
+        base_ok, base_err = False, f"{type(e).__name__}: {e}"
+    msg = (f"[{st}] Claude Code 入口 → {pid}（{p['label']} · {base_url} · ctx {ctx}/{out_v}）"
+           f" · {'已变更' if data.get('changed') else '无变化'} · sha {sha[:12]}…"
+           f" · 基线{'已同步' if base_ok else '同步失败: ' + base_err}")
+    return {"ok": base_ok, "station": st, "profile": pid, "base_url": base_url,
+            "sha256": sha, "changed": bool(data.get("changed")),
+            "baseline_updated": base_ok, "log": msg}

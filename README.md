@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11-3776AB.svg)](https://www.python.org/)
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE.svg)](https://learn.microsoft.com/powershell/)
-[![Engine](https://img.shields.io/badge/engine-llama.cpp-000000.svg)](https://github.com/ggml-org/llama.cpp)
+[![Engine](https://img.shields.io/badge/engine-halogen%20%7C%20StrixFold%20%7C%20llama.cpp-000000.svg)](docs/三机推理集群使用手册.md)
 [![Backend](https://img.shields.io/badge/backend-ROCm%20%7C%20Vulkan-ED1C24.svg)](adr/ADR-0004-统一管理入口为唯一管理面.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2B%20Strix%20Halo-0078D6.svg)](#三机推理集群)
 [![Privacy](https://img.shields.io/badge/privacy-local--first-success.svg)](#设计原则)
@@ -27,8 +27,10 @@
 
 `RPC` is a **single-operator** framework that runs a **three-node local LLM inference cluster**
 (AMD Ryzen AI Max+ 395 / Strix Halo / `gfx1151`, **128 GB unified memory per node**) over a
-**USB4 triangle ring**, and layers a **spec-driven agent protocol** on top of it. Everything here is
-built to answer one question: *how do you know that what you produced is real?*
+**USB4 A–B dual-link fabric** (C is LAN-only today; the triangle ring is **reversible** — manually
+re-cable for large-file sync or three-node TP/tensor-parallel experiments; see `inventory/net.yaml`),
+and layers a **spec-driven agent protocol** on top of it. Everything here is built to answer one question:
+*how do you know that what you produced is real?*
 
 It has three layers, each with a single source of truth:
 
@@ -36,14 +38,13 @@ It has three layers, each with a single source of truth:
 |---|---|---|
 | Engine | `ops/cluster.py` (ADR-0004) | Load / unload / route / versions / containers across stations |
 | Agent (D6) | `ops/station-bin/agent-cli.ps1` | Task cards → dispatch → collect → verify (7 command faces) |
-| Gates | `ops/rpc_check.py` via `ops/rpc.ps1 check` | ~50 assertions, run as **pre-commit / pre-push** hooks |
+| Gates | `ops/rpc_check.py` via `ops/rpc.ps1 check` | Assertions (see `check -List`; count not hardcoded here), run as **pre-commit / pre-push** hooks |
 
 ### At a glance
 
-- **3 nodes**, USB4 triangle (A↔B, B↔C, C↔A), MTU 9000, one `/24` per segment.
-- **Engine:** llama.cpp (Vulkan + RPC) for distributed inference; single-node **HIP (ROCm)** locally.
-  Distributed split is **`-sm layer`** — tensor split (`-sm tensor`) is a **no-go** on this fabric.
-- **Zero self-loading:** nothing starts on boot; engines are loaded explicitly.
+- **3 nodes**, current USB4 **A↔B dual-link** (`10.10.10.0/24` + `10.10.13.0/24`, MTU 1500, Gen3 40G); C is LAN-only (`192.168.10.37`). **The triangle ring is not irreversible** — for large-file sync or three-node TP/tensor-parallel larger-model experiments, re-cable manually and restore the three-segment truth in [inventory/net.yaml](inventory/net.yaml) (+ routes/nodes.env).
+- **Engines (current):** **halogen container (`0.20.7`/`0.23.4`, `.hgn`)** is the single-node main path for Qwen (Qwen3.8-Flash-Next, Qwen4-35B-A3B); **StrixFold 1214** A+B pair carries DeepSeek-V4.1-Flash-1214 (`dsv41`, API `18080` / agent `18084`); **llama.cpp RPC (Vulkan)** now serves **only `glm-5.3-flash`** (head B + worker A); llama.cpp single-node HIP remains secondary/compat (`m27-q4ks`); vLLM/LiteLLM are retired. Distributed layer split on llama RPC is `-sm layer` — `-sm tensor` is no-go on that fabric (three-node TP experiments require switching back to the ring).
+- **Zero self-loading:** nothing auto-loads on boot in principle; engines are loaded explicitly via `cluster.py` (currently C halogen is resident and the A+B 1214 pair is loaded).
 - **Agent protocol (D6/D7):** 7 command faces, carried by **three envelopes**
   (`TaskContract` / `RunReport` / `Verdict`) and a **D7 six-phase** lifecycle.
 - **Sensitivity routing:** `local-only` cards are hard-routed away from any egress model.
@@ -58,7 +59,7 @@ flowchart TB
         W["ops/station-bin/agent-cli.ps1<br/>D6 派发 · 7 命令面"]
         G["ops/rpc_check.py<br/>门禁 · pre-commit / pre-push"]
     end
-    subgraph Cluster["三机推理集群 · USB4 三角环"]
+    subgraph Cluster["三机推理集群 · USB4 A-B 双缆 / C LAN"]
         A["A 站 · Strix Halo · 128 GB UMA · RPC worker"]
         B["B 站 · Strix Halo · 128 GB UMA · master"]
         C["C 站 · Strix Halo · 128 GB UMA"]
@@ -69,9 +70,9 @@ flowchart TB
     W --> A
     W --> B
     W --> C
-    A --- B
-    B --- C
-    C --- A
+    A === B
+    A -. LAN .- C
+    B -. LAN .- C
 ```
 
 ### Design principles
@@ -89,7 +90,7 @@ flowchart TB
 | `ops/` | Control face (`cluster.py`), gates (`rpc_check.py`), wrapper (`station-bin/agent-cli.ps1`) |
 | `inventory/` | Machine-readable sources of truth (`*.yaml` — ports, models, projects, memory-gates, …) |
 | `spec/` | Design docs per subsystem (D6 agent standard, infer-load, rpc-optimization, upstream-tracker, …) |
-| `adr/` | Architecture Decision Records (ADR-0001 … ADR-0014) |
+| `adr/` | Architecture Decision Records (ADR-0001 … ADR-0019) |
 | `docs/` | Operator manual, dev logs, research notes |
 | `tests/` | Python test suite (one entry point) + offline PowerShell golden fixture |
 | `inbox/` | Cross-project intake area (task packages, state machine) |
@@ -103,9 +104,11 @@ ops\rpc.ps1 check -Quick
 ops\rpc.ps1 check -List                 # list all assertions + their remediation hints
 
 # Cluster: load / inspect / unload an engine across the stations
-python ops\cluster.py load <alias> --sm layer
+python ops\cluster.py load qwen3.8-flash-next-c   # single-node main: Qwen halogen (A/B/C)
+python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair (occupies A+B)
+python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC: GLM-5.3-Flash only
 python ops\cluster.py versions
-python ops\cluster.py unload
+python ops\cluster.py unload --alias deepseek-v4-flash-1214
 
 # Agent: dispatch a task card to a station, then review it (advisory)
 ops\station-bin\agent-cli.ps1 task   <proj> --card <task.md>
@@ -122,12 +125,18 @@ rather than trusting declared strings.
 
 ### Status & honest scope
 
-- **Active**, single-operator, ~14 ADRs and a large spec/decision record. Open items are enumerated in a
+- **Active**, single-operator, **19 ADRs** and a large spec/decision record. Open items are enumerated in a
   single ledger — see [OPEN-ISSUES.md](spec/d6-agent-standard/OPEN-ISSUES.md); counts are never duplicated
   in prose (read the ledger, don't read a summary of it).
-- **Not** a product or a library: it is an operator's toolchain, tuned for one specific three-node ring.
-- Limits are documented as limits: tensor-parallel across the ring is a **no-go**; some upstream model
-  architectures are not yet supported by the engine (tracked in `spec/upstream-tracker/TRACKER.md`).
+- **Not** a product or a library: it is an operator's toolchain, tuned for one specific three-node cluster.
+- Limits are documented as limits: tensor-parallel across the current dual-link A–B fabric is a **no-go**
+  (not irreversible: re-cable to the triangle ring for three-node TP / large-file sync experiments — see
+  [inventory/net.yaml](inventory/net.yaml) and the operator manual). Retired models (Nemotron / GPT-OSS /
+  Qwen3.8-27B-MTP / DeepSeek-V4-Flash-0731) have no hot copies — see [inventory/models.yaml](inventory/models.yaml).
+- **Known current boundary:** llama.cpp RPC serves only GLM-5.3-Flash (A/B); the 1M GLM path was moved to
+  mainline shards/engine as recorded in [TRACKER](spec/upstream-tracker/TRACKER.md) (historical 512k Vulkan
+  single-allocation note kept in `archive/` cold docs). StrixFold 1214 has no prefix cache and no auto-restart;
+  see the [StrixFold 1214 runbook](docs/2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md).
 
 ### Start here
 
@@ -147,7 +156,7 @@ MIT © 2026 StormstoutLau — see [LICENSE](LICENSE).
 
 ### 概览
 
-`RPC` 是一套**单人维护**的框架：在 **USB4 三角环**上运行一个**三机本地大模型推理集群**
+`RPC` 是一套**单人维护**的框架：在 **USB4 A-B 双缆**（C 站当前仅 LAN/单机；**环网并非不可逆** —— 大文件同步或三站 TP 张量并行加载更大模型试验可手动切回三角环，见 `inventory/net.yaml`）上运行一个**三机本地大模型推理集群**
 （AMD Ryzen AI Max+ 395 / Strix Halo / `gfx1151`，**每站 128 GB 统一内存**），并在其上叠加一层
 **spec 驱动的 Agent 协议**。它的一切都围绕一个问题：*你凭什么知道你产出的东西是真的？*
 
@@ -157,14 +166,13 @@ MIT © 2026 StormstoutLau — see [LICENSE](LICENSE).
 |---|---|---|
 | 引擎层 | `ops/cluster.py`（ADR-0004） | 跨站加载 / 卸载 / 路由 / 版本 / 容器 |
 | Agent 层（D6） | `ops/station-bin/agent-cli.ps1` | 任务卡 → 派发 → 回收 → 复核（7 个命令面） |
-| 门禁层 | `ops/rpc_check.py`（经 `ops\rpc.ps1 check`） | ~50 项断言，作为 **pre-commit / pre-push** 钩子运行 |
+| 门禁层 | `ops/rpc_check.py`（经 `ops\rpc.ps1 check`） | 断言集（项数以 `check -List` 当场自报为准，不在散文写死），作为 **pre-commit / pre-push** 钩子运行 |
 
 ### 一屏
 
-- **三站**：USB4 三角环（A↔B、B↔C、C↔A），MTU 9000，每段独占一个 `/24`。
-- **引擎**：分布式走 llama.cpp（Vulkan + RPC）；单机走 **HIP（ROCm）**。
-  分布式切分**只走 `-sm layer`** —— 张量切分（`-sm tensor`）在本链路是 **No-Go**。
-- **零自加载**：开机不启任何推理服务，引擎一律显式加载。
+- **三站**：USB4 现为 **A↔B 双缆**（`10.10.10.0/24` + `10.10.13.0/24`，MTU 1500，Gen3 40G）；C 仅 LAN（`192.168.10.37`）。**三角环并非不可逆** —— 大文件同步或三站 TP 张量并行加载更大模型试验时，可手动重接三根线并恢复 [inventory/net.yaml](inventory/net.yaml) 三段真值（+ 路由/`nodes.env`）。
+- **引擎（当前）**：**halogen 容器（`0.20.7`/`0.23.4`，`.hgn`）** 是单站主力（Qwen3.8-Flash-Next、Qwen4-35B-A3B）；**StrixFold 1214** A+B pair 承载 DeepSeek-V4.1-Flash-1214（`dsv41`，API `18080`/agent `18084`）；**llama.cpp RPC** 当前**仅跑 `glm-5.3-flash`**（head B + worker A）；llama.cpp 单站 HIP 为次要/兼容（`m27-q4ks`）；vLLM/LiteLLM 已退役。llama RPC 分布式切分仅 `-sm layer`，`-sm tensor` 在本链路 No-Go（三站 TP 试验需切回环网）。
+- **零自加载**：开机不自动加载推理服务，引擎由 `cluster.py` 显式管理（当前 C 站 halogen 常驻、A+B 1214 pair 已加载）。
 - **Agent 协议（D6/D7）**：7 个命令面，由**三信封**（`TaskContract` / `RunReport` / `Verdict`）
   与 **D7 六相**生命周期承载。
 - **敏感路由**：`local-only` 的卡被硬路由挡在任何出网模型之外。
@@ -179,7 +187,7 @@ flowchart TB
         W["ops/station-bin/agent-cli.ps1<br/>D6 派发 · 7 命令面"]
         G["ops/rpc_check.py<br/>门禁 · pre-commit / pre-push"]
     end
-    subgraph Cluster["三机推理集群 · USB4 三角环"]
+    subgraph Cluster["三机推理集群 · USB4 A-B 双缆 / C LAN"]
         A["A 站 · Strix Halo · 128 GB UMA · RPC worker"]
         B["B 站 · Strix Halo · 128 GB UMA · master"]
         C["C 站 · Strix Halo · 128 GB UMA"]
@@ -190,9 +198,9 @@ flowchart TB
     W --> A
     W --> B
     W --> C
-    A --- B
-    B --- C
-    C --- A
+    A === B
+    A -. LAN .- C
+    B -. LAN .- C
 ```
 
 ### 设计原则
@@ -210,7 +218,7 @@ flowchart TB
 | `ops/` | 控制面（`cluster.py`）、门禁（`rpc_check.py`）、派发壳（`station-bin/agent-cli.ps1`） |
 | `inventory/` | 机读真值（`*.yaml` —— 端口、模型、项目注册表、记忆门禁 …） |
 | `spec/` | 各子系统设计（D6 agent 标准、infer-load、rpc-optimization、upstream-tracker …） |
-| `adr/` | 架构决策记录（ADR-0001 … ADR-0014） |
+| `adr/` | 架构决策记录（ADR-0001 … ADR-0019） |
 | `docs/` | 操作手册、开发日志、调研笔记 |
 | `tests/` | Python 测试套件（统一入口）+ PowerShell 离线黄金夹具 |
 | `inbox/` | 跨项目受理区（任务转运包、状态机） |
@@ -224,9 +232,11 @@ ops\rpc.ps1 check -Quick
 ops\rpc.ps1 check -List                 # 列全部断言 + 各自的处置建议
 
 # 集群：跨站加载 / 查态 / 卸载
-python ops\cluster.py load <alias> --sm layer
+python ops\cluster.py load qwen3.8-flash-next-c   # 单站主力 Qwen halogen（A/B/C 可加载）
+python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair（占满 A+B）
+python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC 仅 GLM-5.3-Flash
 python ops\cluster.py versions
-python ops\cluster.py unload
+python ops\cluster.py unload --alias deepseek-v4-flash-1214
 
 # Agent：把任务卡派发到某站，再复核（advisory）
 ops\station-bin\agent-cli.ps1 task   <proj> --card <task.md>
@@ -242,12 +252,12 @@ ops\station-bin\agent-cli.ps1 review <proj> -Card <task.md> -Model <judge-alias>
 
 ### 状态与诚实射程
 
-- **活跃中**，单人维护，约 14 份 ADR 与大量 spec/决策记录。未决项**只在一处枚举** ——
+- **活跃中**，单人维护，**19 份 ADR** 与大量 spec/决策记录。未决项**只在一处枚举** ——
   见 [OPEN-ISSUES.md](spec/d6-agent-standard/OPEN-ISSUES.md)；**计数不在散文里重复**
   （要读就读台账本身，别读它的摘要）。
-- **不是**产品、也不是库：它是一位运维者的工具链，针对这一套特定的三机环调优。
-- 边界如实写在文档里：跨环张量并行是 **No-Go**；部分上游模型架构引擎尚未支持
-  （跟踪见 `spec/upstream-tracker/TRACKER.md`）。
+- **不是**产品、也不是库：它是一位运维者的工具链，针对这一套特定三机集群调优。
+- 边界如实写在文档里：跨当前 A-B 双缆的张量并行是 **No-Go**；但**并非不可逆** —— 大文件同步或三站 TP/张量并行更大模型试验时可手动切回三角环（见 [inventory/net.yaml](inventory/net.yaml) 与手册 §1.1）。已退役模型（Nemotron / GPT-OSS / Qwen3.8-27B-MTP / DeepSeek-V4-Flash-0731）无热副本，见 [inventory/models.yaml](inventory/models.yaml)。
+- **当前边界**：llama.cpp RPC 仅跑 `glm-5.3-flash`（A/B）；GLM 1M 已回归 mainline 分片/引擎（历史 512k Vulkan 单次分配说明留档于冷档/TRACKER）。StrixFold 1214 无前缀缓存、无自动重启，详见 [StrixFold 1214 运行手册](docs/2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md)。
 
 ### 从这里开始
 

@@ -13,7 +13,7 @@
 > ★ **2026-11-02 11:33 已按方案乙执行**（放行 `Write` / `Edit` + 重启桥接 + 更新 ADR-0015），详见 §6.1。以下四句描述的是**变更前**的定性。
 
 1. ★★ **飞书的「无 write」不是故障，是配置的直接必然**：cc-connect 拉起的 claude 进程 argv 明写 `--permission-mode dontAsk` + `--allowedTools Read,Grep,Glob,Bash`，白名单里**没有 `Write` / `Edit`**（E2）。
-2. ★★ **B 站 `~/.claude/settings.json` 没有 `permissions` 段、没有 `defaultMode`、也没有 `settings.local.json`**（E2，全文 34 行已读）⇒ 交互式走默认模式（写操作弹批准，人能批）；`-p` / 桥接无人可批 ⇒ 拒写。后者与 `O-42` 同源。
+2. ★★ **B 站 `~/.claude/settings.json` 没有 `permissions` 段、没有 `defaultMode`、也没有 `settings.local.json`**（E2，全文 34 行已读）⇒ 交互式走默认模式（写操作弹批准，人能批）；`-p` / 桥接无人可批 ⇒ 拒写。后者与 `O-42` 同源。★ **2026-11-04 就地更正**：agent-runtime 真值落地时实读，该文件**有** `permissions.allow`（`WebFetch` + `mcp__fetch__fetch` / `mcp__paper-search` / `mcp__MCP_DOCKER`，无 `deny` / `defaultMode`）；本条当时的「没有」已过期（文件在期间被更新），以 [agent-runtime.yaml](../inventory/agent-runtime.yaml) 与 `stations` (k) 为准。
 3. ★★ **与 halogen 无关**：工具调用在 Claude Code 客户端执行，引擎只做推理；`ANTHROPIC_BASE_URL=127.0.0.1:8731` 只决定模型入口。
 4. ★★ **与「插件管理」同族、但不同维度**：`inventory/plugins.yaml` 管「装了什么」（三维在 B 站实测全绿），权限面管「能做什么」—— 后者**没有任何真值条目、没有任何门禁断言**，这才是缺口。
 
@@ -76,7 +76,7 @@ claude --output-format stream-json --input-format stream-json
 | 候选根因 | 判定 | 依据 |
 |---|---|---|
 | halogen 引擎 | **不是** | 工具由客户端执行；引擎只回模型 token。`8731` 只决定模型入口 |
-| `settings.json` 权限模式 | **不是** | 该文件无 `permissions` / `defaultMode`（§1.1）⇒ 它不可能造成桥接会话的拒写 |
+| `settings.json` 权限模式 | **不是** | 该文件无 `permissions` / `defaultMode`（§1.1）⇒ 它不可能造成桥接会话的拒写。★ **2026-11-04 更正**：现已有 `permissions.allow`（4 项，含 3 条 `mcp__*`），但无默认模式 ⇒ 「无 write」归因不变；该面已进 [agent-runtime.yaml](../inventory/agent-runtime.yaml) 真值 |
 | claude 版本 / 认证 | **不是** | `2.1.258` 正常；桥接端到端有 `turn complete` 记录 |
 | **cc-connect 的 argv** | ★ **是** | `--permission-mode dontAsk` + 白名单不含 `Write`/`Edit`（§1.2 / §1.3） |
 

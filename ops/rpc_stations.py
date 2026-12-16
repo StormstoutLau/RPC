@@ -195,6 +195,25 @@ def _plugins_doc():
     return yaml.safe_load(INVENTORY_PLUGINS.read_text(encoding="utf-8")) or {}
 
 
+# ── agent 运行面真值（MCP / settings 权限 / 桥接，O-188，2026-11-04）──────────
+# 为什么不塞进 plugins.yaml：那边的口径是「版本 / 插件集合 / 技能」三维；MCP server、
+#   settings.json 的 permissions、桥接白名单是**运行面**的另三个轴，混进去会让 (h) 语义不清。
+# 为什么必须单独立真值：`~/.claude.json` 的 `mcpServers` 此前**无任何断言**；
+#   更要命的是 `settings.json` 的 `permissions` —— 三站逐字节同构时，**一起加
+#   `defaultMode: bypassPermissions` 或 `allow: ["mcp__*"]` 仍让 (a) 的 sha256 全绿**。
+#   本表把"改得一致"与"改得对"分开判。
+# 权威源仍在站上；本文件是对账基线，改站上配置必须同步改它，否则门禁红。
+INVENTORY_AGENT_RUNTIME = INVENTORY_DIR / "agent-runtime.yaml"
+
+
+def _agent_runtime_doc():
+    """读 inventory/agent-runtime.yaml。缺失返回 {}; **解析失败抛异常**(同 ports)。"""
+    if not INVENTORY_AGENT_RUNTIME.is_file():
+        return {}
+    import yaml
+    return yaml.safe_load(INVENTORY_AGENT_RUNTIME.read_text(encoding="utf-8")) or {}
+
+
 def _plugin_items(doc):
     """{id: item}。"""
     out = {}
@@ -552,10 +571,174 @@ def check_halogen_assets(ctx):
             pre = cluster.preflight_container(alias, st)
             if not pre["ok"]:
                 detail.append(f"{st} 站 {alias}: " + "; ".join(pre["problems"]))
-    note = f"容器资产预检 {n} 站例" + (f"（{len(warn)} 站例跳过）" if warn else "")
+
+    # ── 运行态核对 (2026-11-09): 在跑容器的 checkpoint / env 必须能对上已登记配方 ──
+    # 为什么必须单列: `preflight_container` 只看**配方声明的资产在不在盘上**, 看不见
+    #   "站上实际跑的是哪份 checkpoint" —— 手工 `docker run` 换了权重(如无审查档)时,
+    #   资产全在、镜像 digest 也对, 旧门禁**全绿**。本段补的就是这个盲点:
+    #   ① 运行中 HALOGEN_CHECKPOINT 必须命中某个 CONTAINER_MODELS 配方 (否则 = 未纳管);
+    #   ② 该配方声明的每一项 env 必须在容器里逐字一致 (抓"手工起容器漏了 1M 三件套");
+    #   ③ 该站必须在 inventory 的 stations 里声明 (抓"在没登记的站上起容器")。
+    # 容器不存在 ⇒ 跳过, 不判 (同"未部署不假红"); 解析失败 ⇒ WARN, 不静默。
+    names = sorted({s["name"] for s in cluster.CONTAINER_MODELS.values()})
+    rt_n = 0
+    for st in ("A", "B", "C"):
+        for name in names:
+            ok_c, out_c = cluster.ssh_run(
+                st, f"docker inspect {name} --format '{{{{json .Config.Env}}}}' 2>/dev/null || true",
+                strict=True)
+            lines = [x for x in (out_c or "").strip().splitlines() if x.strip()]
+            if not ok_c or not lines:         # 该站没起容器 ⇒ 跳过（不判红）
+                continue
+            try:
+                env_list = json.loads(lines[-1])
+                env = dict(x.split("=", 1) for x in env_list if "=" in x)
+            except Exception as e:
+                warn.append(f"{st} 站运行态 env 解析失败 ({name}): {type(e).__name__}: {str(e)[:60]}")
+                continue
+            cp = env.get("HALOGEN_CHECKPOINT")
+            hit = [a for a, s in cluster.CONTAINER_MODELS.items() if s.get("checkpoint") == cp]
+            if not hit:
+                detail.append(f"{st} 站运行中容器 {name} 的 checkpoint {cp!r} 不属于任何 "
+                              f"CONTAINER_MODELS 配方（手工容器/未纳管）")
+                continue
+            alias_rt = hit[0]
+            spec = cluster.CONTAINER_MODELS[alias_rt]
+            for kv in (spec.get("env") or []):
+                k, _, v = kv.partition("=")
+                if env.get(k) != v:
+                    detail.append(f"{st} 站运行中 {alias_rt} 的 {k}：期望 {v!r}，实际 {env.get(k)!r}")
+            if st not in declared.get(alias_rt, []):
+                detail.append(f"{st} 站正在运行 {alias_rt}，但 inventory/models.yaml "
+                              f"未声明该站在 stations（运行态未登记）")
+            rt_n += 1
+
+    note = (f"容器资产预检 {n} 站例 · 运行态 {rt_n} 站"
+            + (f"（{len(warn)} 站例跳过）" if warn else ""))
     if detail:
         return ("FAIL", note, detail)
     if warn:                                  # 跳过信息必须可见，不得静默丢在局部变量里
+        return ("WARN", note, warn)
+    return ("PASS", note, [])
+
+
+def check_strixfold(ctx):
+    """StrixFold 双机 pair 配方/路径/pin 核对（ADR-0018 阶段 A；只读，非 quick）。
+
+    核对：两站 conf sha256 == STRIXFOLD_MODELS.conf_sha256；deploy DEPLOY.json commit 匹配；
+    bundle inputs_manifest.json sha256 匹配；关键路径在位（deploy tools / bundle / engram /
+    vision sidecar）；若 pair 在跑，则 A 站 /health model/status 正确且两站进程各就位。
+    站不可达 ⇒ 跳过并记 WARN（与 halogen-assets 同纪律，不对掉线站假红）。
+    """
+    sys.path.insert(0, str(ROOT / "ops"))
+    try:
+        import cluster
+    except Exception as e:
+        return ("WARN", f"无法导入 cluster.py ({type(e).__name__}: {e})", [])
+    specs = getattr(cluster, "STRIXFOLD_MODELS", None) or {}
+    if not specs:
+        return ("WARN", "STRIXFOLD_MODELS 为空/未定义 —— 无判据对象", [])
+    q = lambda s: "'" + str(s).replace("'", "'\\''") + "'"
+    detail, warn, n = [], [], 0
+    for alias, spec in sorted(specs.items()):
+        nodes = [x for x in (spec.get("rank0"), spec.get("rank1")) if x]
+        ctrl = spec.get("control") or spec.get("rank1")
+        conf = str(spec.get("conf", ""))
+        deploy_dir = str(spec.get("deploy_dir", "")).rstrip("/")
+        tools = str(spec.get("tools", "")).rstrip("/")
+        bundle = str(spec.get("bundle", "")).rstrip("/")
+        for label, path in (("deploy_dir", deploy_dir), ("tools", tools),
+                            ("bundle", bundle), ("engram", spec.get("engram_dir")),
+                            ("vision", spec.get("vision_dir"))):
+            if not path:
+                detail.append(f"{alias}: STRIXFOLD_MODELS 缺 {label}")
+        for st in dict.fromkeys([x for x in nodes + [ctrl] if x]):
+            ok, out = cluster.ssh_run(st, "true", timeout=10, strict=True)
+            if not ok:
+                warn.append(f"{st} 站不可达，跳过 {alias} 核对: {str(out)[:80]}")
+                continue
+            n += 1
+            okp, outp = cluster.ssh_run(
+                st,
+                f"for x in {q(conf)} {q(deploy_dir + '/DEPLOY.json')} "
+                f"{q(bundle + '/inputs_manifest.json')} {q(spec.get('engram_dir', ''))} "
+                f"{q(str(spec.get('vision_dir', '')).rstrip('/') + '/SHA256SUMS')} "
+                f"{q(tools + '/first_light.sh')}; do [ -e \"$x\" ] || echo MISS:$x; done",
+                timeout=20)
+            ml = [x for x in (outp or "").splitlines() if x.startswith("MISS:")]
+            if not okp:
+                detail.append(f"{st} 站 {alias} 路径探测失败: {str(outp)[:100]}")
+            elif ml:
+                detail.append(f"{st} 站 {alias} 缺路径: {', '.join(x[5:] for x in ml)}")
+            ok, hs = cluster.ssh_run(st, f"sha256sum {q(conf)} 2>/dev/null | cut -d' ' -f1")
+            got, want = (hs or "").strip(), str(spec.get("conf_sha256") or "")
+            if not ok or (want and got != want):
+                detail.append(f"{st} 站 {alias} conf sha 不符: 期望 {want[:16]}… 实际 {got[:16] or '取不到'}")
+            ok, cs = cluster.ssh_run(
+                st, f"""python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('commit',''))" """
+                    f"{q(deploy_dir + '/DEPLOY.json')}")
+            gotc, wantc = (cs or "").strip(), str(spec.get("deploy_commit") or "")
+            if not ok or (wantc and gotc != wantc):
+                detail.append(f"{st} 站 {alias} deploy commit 不符: 期望 {wantc} 实际 {gotc or '取不到'}")
+            ok, bs = cluster.ssh_run(
+                st, f"sha256sum {q(bundle + '/inputs_manifest.json')} 2>/dev/null | cut -d' ' -f1")
+            gotb, wantb = (bs or "").strip(), str(spec.get("bundle_sha256") or "")
+            if not ok or (wantb and gotb != wantb):
+                detail.append(f"{st} 站 {alias} bundle manifest sha 不符: 期望 {wantb[:16]}… 实际 {gotb[:16] or '取不到'}")
+        # 运行态（仅当 A 站 health 返回正确模型/状态时核对；零自加载 ⇒ 未运行不算故障）
+        if nodes:
+            okh, oh = cluster.ssh_run(
+                spec.get("rank0"), f"curl -s --max-time 5 {spec.get('health_url', '')}")
+            running = False
+            if okh and (oh or "").strip():
+                try:
+                    hj = json.loads((oh or "").strip())
+                except ValueError:
+                    hj = None
+                if isinstance(hj, dict) and hj.get("status") == "ok":
+                    mid = str(spec.get("model_id") or "")
+                    mids = list(hj.get("model_ids") or [])
+                    if hj.get("model") == mid or mid in mids:
+                        running = True
+                    else:
+                        detail.append(f"{alias}: A 站 18080 /health 模型不符（期望 {mid}，实际 {hj.get('model')}）")
+            if running:
+                for st, comm in ((spec.get("rank0"), "tensorfold-nati"),
+                                 (spec.get("rank1"), "tf-dsv41-lanes")):
+                    ok, ps = cluster.ssh_run(
+                        st, "ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes | sort -u")
+                    if not ok or comm not in (ps or ""):
+                        detail.append(f"{st} 站 {alias} 运行态缺进程 {comm}: {(ps or '').strip()[:80]}")
+    # 2026-12-16 (ADR-0019 D1/D2/B-1): 三站 18084 访问面基线 —— 仅 loopback 监听 + 单元 active/enabled
+    for st in ("A", "B", "C"):
+        unit = "strixfold-relay.socket" if st == "A" else "strixfold-tunnel.service"
+        ok, out = cluster.ssh_run(
+            st,
+            f"ss -ltn 2>/dev/null | awk '$4 ~ /:18084$/ {{print $4}}' | tr '\\n' ','; echo; "
+            f"systemctl is-active {unit} 2>/dev/null || true; "
+            f"systemctl is-enabled {unit} 2>/dev/null || true",
+            timeout=15)
+        if not ok:
+            warn.append(f"{st} 站访问面 18084 探测失败: {str(out)[:80]}")
+            continue
+        lines = [x.strip() for x in (out or "").splitlines() if x.strip()]
+        binds = [x for x in (lines[0].split(",") if lines else []) if x]
+        if not binds:
+            detail.append(f"{st} 站 18084 访问面未监听（{unit} 缺失或未启动）")
+        else:
+            bad_bind = [b for b in binds if b != "127.0.0.1:18084"]
+            if bad_bind:
+                detail.append(f"{st} 站 18084 暴露面超预期（应仅 127.0.0.1）: {', '.join(bad_bind)}")
+        active = lines[1] if len(lines) > 1 else ""
+        enabled = lines[2] if len(lines) > 2 else ""
+        if active != "active":
+            detail.append(f"{st} 站 {unit} 非 active（实际 {active or '取不到'}）")
+        if enabled != "enabled":
+            detail.append(f"{st} 站 {unit} 非 enabled（实际 {enabled or '取不到'}）")
+    note = f"StrixFold 配方/路径/pin: {len(specs)} 模型 · 核对 {n} 站例 · 访问面 18084 三站"
+    if detail:
+        return ("FAIL", note, detail)
+    if warn:
         return ("WARN", note, warn)
     return ("PASS", note, [])
 
@@ -688,6 +871,27 @@ STATION_CMD = (
     "| awk -v pg=$(ps -o pgid= -p $$ | tr -d ' ') '$2!=pg { $2=\"\"; print }' "
     "| grep -e agent-cli-task -e agent-stage- -e _oc_session_meta -e _p3_run -e _station_ready -e _slot_gate "
     "| head -20; "
+    # (j) MCP server 真值（2026-11-04）—— 只取 `.mcpServers` 的 name/type/command/args，**剔除 env**
+    #   （env 可能含 token，不该进日志/上下文）。JSON 一行交门禁侧解析；采集与判定分工同 [plug]。
+    #   ⚠ jq 失败/文件缺失 ⇒ 输出 `{}` ⇒ 门禁侧报「未取证」，**不静默通过**。
+    "printf '\\n[mcp]\\n'; jq -c '.mcpServers | map_values(del(.env))' ~/.claude.json 2>/dev/null "
+    "|| echo '{}'; "
+    # (k) 飞书桥接权限面——**只取白名单/mode/work_dir**，不打印 config 其余内容（可能含 app secret）。
+    #   unit 不存在（A/C）⇒ `unit=absent`，门禁侧跳过该站（基线只登记 B）。
+    #   进程过滤按 **comm** 而不是 args：`ps` 会看到本条探针自身的命令行（含 "claude" 字样）
+    #   ⇒ 按 args grep 必自匹配（同 [orph2] 的教训，纪律 12）。
+    "printf '\\n[bcfg]\\n'; BU=$(systemctl show rpc-bridge -p ExecStart 2>/dev/null); "
+    "if [ -n \"$BU\" ]; then echo unit=present; "
+    "BC=$(printf '%s' \"$BU\" | grep -o '/[^ ]*config.toml' | head -1); echo \"conf=$BC\"; "
+    "if [ -n \"$BC\" ]; then grep -E "
+    "'^(allowed_tools|disallowed_tools|permission_mode|reset_on_idle_mins|work_dir|mode)' "
+    "\"$BC\" 2>/dev/null; fi; else echo unit=absent; fi; "
+    # (l) claude settings.json 的权限面（2026-11-04）—— 只取 `.permissions`，不含 env/凭据。
+    #   `.permissions // {}` ⇒ 无该键时输出 `{}`（门禁侧按"空权限"对账）。
+    "printf '\\n[perm]\\n'; jq -c '.permissions // {}' ~/.claude/settings.json 2>/dev/null "
+    "|| echo '{}'; "
+    "printf '\\n[bproc]\\n'; ps -eo pid=,ppid=,comm=,args= 2>/dev/null "
+    "| awk '$3 ~ /^(cc-connect|claude)$/' | head -6; "
 )
 # 刻意不取 infer-list: (1) 它自身约 10s+, 三站并行也要 30s+ (实测全量从 31s 涨到 60s);
 # (2) 判定"别名在该站是否可用"本来就该看 conf —— infer-load 读的正是
@@ -928,6 +1132,246 @@ def _is_loopback_addr(a):
     return s.startswith("127.") or s in ("::1", "[::1]", "localhost")
 
 
+# ── MCP 真值 / 桥接权限面判据（纯函数，便于正反注入；2026-11-04）──────────────
+def _parse_mcp_facts(raw):
+    """站上 `[mcp]` 段的一行 JSON → {name: {...}}。空/坏 ⇒ None（判不了 ≠ 通过）。"""
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    try:
+        data = json.loads(txt.splitlines()[0])
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_perm_facts(raw):
+    """站上 `[perm]` 段的一行 JSON（settings.json 的 `.permissions`）→ dict；坏 ⇒ None。"""
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    try:
+        data = json.loads(txt.splitlines()[0])
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_bridge_facts(cfg_raw, proc_raw):
+    """把 `[bcfg]` / `[bproc]` 两段解析成 dict；没有 `unit=` 行 ⇒ None。
+
+    `[bcfg]` 行形态：`unit=present|absent` / `conf=<path>` / `allowed_tools = [...]`
+    （TOML 数组与 JSON 数组字面同形，故可直接 `json.loads`；解析失败记 None＝缺键）。
+    """
+    facts = {"unit": None, "conf": "", "proc": []}
+    for line in (cfg_raw or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("unit="):
+            facts["unit"] = s.split("=", 1)[1].strip()
+            continue
+        if s.startswith("conf="):
+            facts["conf"] = s.split("=", 1)[1].strip()
+            continue
+        if "=" in s:
+            k = s.split("=", 1)[0].strip()
+            if k in ("allowed_tools", "disallowed_tools", "permission_mode", "reset_on_idle_mins",
+                     "work_dir", "mode"):
+                v = s.split("=", 1)[1].strip()
+                if v.startswith("["):
+                    try:
+                        facts[k] = json.loads(v)
+                    except Exception:
+                        facts[k] = None
+                else:
+                    facts[k] = v.strip('"')
+    for line in (proc_raw or "").splitlines():
+        f = line.split(None, 3)
+        if len(f) >= 3 and f[0].isdigit():
+            facts["proc"].append({"pid": f[0], "ppid": f[1], "comm": f[2],
+                                  "args": f[3] if len(f) > 3 else ""})
+    return facts if facts["unit"] is not None else None
+
+
+def validate_mcp_truth(doc, station, facts):
+    """单站 MCP 集合 ↔ inventory/agent-runtime.yaml 的 `stations` 段。返回 (d, w, i, n)。
+
+    判据只比 **name / type / command**（刻意不比 args：fetch 的 UA 等调参会变，
+    逐字比对必误报；要防的是「同名不同入口」，例：paper-search 三站分别为
+    Docker 网关 / `~/.local/bin` / 专用 venv）。
+    """
+    detail, warn, info = [], [], []
+    exp = ((doc.get("stations") or {}).get(station) or {})
+    if facts is None:
+        return [], [f"{station} 站无法读取 ~/.claude.json 的 mcpServers —— MCP 面未取证"], [], 0
+    if not exp:
+        return [], [f"inventory/agent-runtime.yaml 未登记 {station} 站的 MCP 基线 —— 判不了 ≠ 通过"], [], 0
+    checked = len(exp)
+    for name, meta in sorted(exp.items()):
+        meta = meta if isinstance(meta, dict) else {}
+        got = facts.get(name)
+        if got is None:
+            detail.append(f"{station} 站缺少已登记 MCP server {name!r} —— 站上被删或 inventory 过期")
+            continue
+        got = got if isinstance(got, dict) else {}
+        etype = str(meta.get("type") or "stdio")
+        gtype = str(got.get("type") or "stdio")
+        if gtype != etype:
+            detail.append(f"{station} 站 MCP {name!r} 传输类型 {gtype} ≠ 基线 {etype}")
+        ecmd, gcmd = meta.get("command"), got.get("command")
+        if ecmd and str(gcmd or "") != str(ecmd):
+            detail.append(f"{station} 站 MCP {name!r} command {gcmd or '(空)'} ≠ 基线 {ecmd}")
+    extra = sorted(set(facts) - set(exp))
+    if extra:
+        detail.append(f"{station} 站有未登记 MCP server: {', '.join(extra)} —— "
+                      f"新装/新加必须先登记 inventory/agent-runtime.yaml")
+    if not detail:
+        info.append(f"{station} 站 MCP {checked} 项与基线一致: {', '.join(sorted(exp))}")
+    return detail, warn, info, checked
+
+
+def validate_settings_permissions(doc, station, facts):
+    """单站 `settings.json` 的 `.permissions` ↔ `claude.settings_permissions`。
+
+    为什么这条**不能**只靠 (a) 的 sha256：三站逐字节同构时，**一起**加
+    `defaultMode: bypassPermissions` 或 `allow: ["mcp__*"]` 仍然全绿 ⇒ 必须判语义。
+    期望 `defaultMode: null` 表示该键**必须不存在**；出现任何未登记键（如 `ask`）即 FAIL。
+    """
+    exp = ((doc.get("claude") or {}).get("settings_permissions") or {})
+    if not exp:
+        return [], [f"inventory/agent-runtime.yaml 未登记 claude.settings_permissions —— "
+                    f"判不了 ≠ 通过"], [], 0
+    if facts is None:
+        return [], [f"{station} 站无法读取 settings.json 的 permissions —— 权限面未取证"], [], 0
+    detail, info = [], []
+    exp_allow = sorted(str(x) for x in (exp.get("allow") or []))
+    got_allow = sorted(str(x) for x in (facts.get("allow") or []))
+    if got_allow != exp_allow:
+        detail.append(f"{station} 站 permissions.allow = {got_allow} ≠ 基线 {exp_allow} "
+                      f"（改 settings.json 须同步 inventory/agent-runtime.yaml）")
+    exp_deny = sorted(str(x) for x in (exp.get("deny") or []))
+    got_deny = sorted(str(x) for x in (facts.get("deny") or []))
+    if got_deny != exp_deny:
+        detail.append(f"{station} 站 permissions.deny = {got_deny} ≠ 基线 {exp_deny}")
+    exp_mode = exp.get("defaultMode")
+    got_mode = facts.get("defaultMode")
+    if exp_mode is None:
+        if got_mode is not None:
+            detail.append(f"{station} 站 permissions.defaultMode = {got_mode!r}，基线为**未声明** "
+                          f"—— 新增默认模式会改全局行为（例 bypassPermissions）")
+    elif str(got_mode) != str(exp_mode):
+        detail.append(f"{station} 站 permissions.defaultMode = {got_mode!r} ≠ 基线 {exp_mode!r}")
+    extra = sorted(set(facts) - {"allow", "deny", "defaultMode"})
+    if extra:
+        detail.append(f"{station} 站 permissions 有未登记键 {extra} —— 新权限面必须先登记再启用")
+    if not detail:
+        info.append(f"{station} 站 settings permissions 与基线一致"
+                    f"（allow {len(exp_allow)} 项 · deny {len(exp_deny)} · defaultMode 未声明）")
+    return detail, [], info, 1
+
+
+def _mcp_rule_server(rule):
+    """`mcp__fetch__fetch` → `fetch`；`mcp__paper-search` → `paper-search`。非法形态返回空串。"""
+    parts = str(rule or "").split("__")
+    return parts[1] if len(parts) >= 2 and parts[1] else ""
+
+
+def validate_bridge_truth(doc, station, facts, settings_facts=None):
+    """单站飞书桥接权限面 ↔ inventory/agent-runtime.yaml 的 `bridge` 段。
+
+    判据四半：① config 的 `work_dir` / `mode` / 两套白名单必须与基线一致；
+    ② ★ **settings 层的 MCP 放行必须被 `disallowed_tools` 覆盖** —— `--allowedTools` 只加白、
+    不排除，settings 的 `permissions.allow` 里若有 `mcp__*`，单靠桥接白名单**不能**保证 deny；
+    ③ 有会话时用运行中 argv 交叉复核；④ 空闲时如实报「runtime argv 未取证」。
+    """
+    br = doc.get("bridge") or {}
+    if not br or str(br.get("station")) != station:
+        return [], [], [], 0
+    detail, info = [], []
+    if facts is None:
+        return [], [f"{station} 站桥接采集段缺失 —— 权限面未取证（判不了 ≠ 通过）"], [], 0
+    if str(facts.get("unit")) != "present":
+        return ([f"{station} 站 {br.get('unit')} unit 不存在 —— 服务被删/改名/换机，"
+                 f"桥接权限面无法对账"], [], [], 1)
+    conf = str(facts.get("conf") or "")
+    if conf != str(br.get("config")):
+        detail.append(f"{station} 站桥接 config 路径 {conf or '(空)'} ≠ 基线 {br.get('config')}")
+    for key in ("work_dir", "mode"):
+        exp, got = br.get(key), facts.get(key)
+        if got is None:
+            detail.append(f"{station} 站 config 缺 {key}（基线 {exp}）—— 缺键等于把默认值交给 cc-connect")
+        elif str(got) != str(exp):
+            detail.append(f"{station} 站桥接 {key} = {got} ≠ 基线 {exp}")
+
+    def _cmp(key):
+        exp = [str(x) for x in (br.get(key) or [])]
+        got = facts.get(key)
+        if got is None:
+            detail.append(f"{station} 站 config 缺或不可解析 {key}（基线 {exp}）—— "
+                          f"缺键等于把默认值交给 cc-connect")
+        elif sorted(str(x) for x in got) != sorted(exp):
+            detail.append(f"{station} 站桥接 {key} = {got} ≠ 基线 {exp} "
+                          f"（改配置须同步 inventory/agent-runtime.yaml + ADR-0015）")
+
+    _cmp("allowed_tools")
+    _cmp("disallowed_tools")
+    policy = str((br.get("mcp") or {}).get("policy") or "deny")
+    why = str((br.get("mcp") or {}).get("why") or "—")
+    allowed = [str(x) for x in (facts.get("allowed_tools") or [])]
+    wild = [t for t in allowed if t.startswith("mcp__")]
+    if policy == "deny" and wild:
+        detail.append(f"{station} 站桥接 allowed_tools 含 MCP 项 {wild}，但基线策略 = deny（{why}）"
+                      f" —— 确需放行只能按 mcp__server__tool 具体名，并同步 ADR-0015")
+    elif policy != "deny" and wild:
+        info.append(f"{station} 站桥接放行 MCP 项 {wild}（已登记策略 = {policy}）")
+
+    # ★ settings 层放行 vs 桥接排除：只统计**本站在装的** server（settings.json 三站同构，
+    #   会带着本站不存在的 server 条目）。MCP_DOCKER 不在 B 站 ⇒ 不要求 deny。
+    if settings_facts:
+        present = set(((doc.get("stations") or {}).get(station) or {}))
+        dis = {str(x) for x in (facts.get("disallowed_tools") or [])}
+        for rule in (settings_facts.get("allow") or []):
+            rule = str(rule)
+            if not rule.startswith("mcp__"):
+                continue
+            srv = _mcp_rule_server(rule)
+            if not srv or srv not in present:
+                continue
+            if f"mcp__{srv}" not in dis and rule not in dis:
+                detail.append(f"{station} 站 settings allow 放行了 {rule}，但桥接 disallowed_tools "
+                              f"未覆盖 mcp__{srv} ⇒ **MCP deny 不成立**"
+                              f"（--allowedTools 只加白、不排除）")
+
+    procs = facts.get("proc") or []
+    ccp = next((p for p in procs if p.get("comm") == "cc-connect"), None)
+    child = next((p for p in procs if p.get("comm") == "claude"
+                  and ccp and p.get("ppid") == ccp.get("pid")), None)
+    if child:
+        args = child.get("args") or ""
+        at = re.search(r"--allowedTools\s+([^\s]+)", args)
+        if at:
+            got = [x for x in at.group(1).split(",") if x]
+            exp = [str(x) for x in (br.get("allowed_tools") or [])]
+            if sorted(got) != sorted(exp):
+                detail.append(f"{station} 站运行时 argv --allowedTools = {got} ≠ 基线 {exp}"
+                              f"（配置改了但进程未重启时，argv 才是事实）")
+            wild2 = [t for t in got if t.startswith("mcp__")]
+            if policy == "deny" and wild2:
+                detail.append(f"{station} 站运行时 argv 含 MCP 项 {wild2}，违反 deny 策略")
+        mt = re.search(r"--permission-mode\s+([^\s]+)", args)
+        if mt and str(mt.group(1)) != str(br.get("mode")):
+            detail.append(f"{station} 站运行时 --permission-mode = {mt.group(1)} "
+                          f"≠ 基线 {br.get('mode')}")
+        info.append(f"{station} 站桥接运行时 argv 已复核（claude pid {child.get('pid')}）")
+    else:
+        info.append(f"{station} 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证")
+    if not detail:
+        info.append(f"{station} 站桥接权限面与基线一致"
+                    f"（work_dir/mode/白名单 + MCP 策略 {policy}）")
+    return detail, [], info, 1
+
+
 def check_stations(ctx):
     sys.path.insert(0, str(ROOT / "ops"))
     try:
@@ -949,12 +1393,40 @@ def check_stations(ctx):
     unreachable = [st for st, v in live.items() if not v]
     reach = [st for st in ("A", "B", "C") if live.get(st)]
 
-    # (a) agent 配置 sha256 三站一致
+    # (a) agent 配置指纹
+    #     · `~/.claude/settings.json`：按 inventory/agent-runtime.yaml 的 **per-station sha256** 对账
+    #       （2026-11-17 改）—— 该文件的 `env` 本就按用途分站（A/C = 1M 档、B = 120k 档），
+    #       旧判据"三站必须逐字节一致"会把**有意分站**判成漂移。语义面仍由 (k)/(l) 判。
+    #     · `~/.config/opencode/opencode.jsonc`：2026-12-16 起 **逐站 sha256**（Web 可逐站切模型）。
+    ar_doc = _agent_runtime_doc() or {}
+    exp_sha = ((ar_doc.get("claude") or {}).get("settings_sha256") or {})
+    exp_oc = ((ar_doc.get("opencode") or {}).get("sha256") or "")
     for i, path in enumerate(WATCHED):
         vals = {st: (live[st].get("cfg", "").splitlines()[i:i + 1] or ["(缺失)"])[0]
                 for st in reach}
         row = f"{path}  " + " ".join(f"{st}={v}" for st, v in sorted(vals.items()))
-        if len(set(vals.values())) > 1:
+        if path == "~/.claude/settings.json" and exp_sha:
+            # 站上采的是 sha256 **前缀**（16 hex，见 STATION_CMD 的 [cfg] 段），真值存完整 64 位；
+            # 故按「完整值 startswith 采样值」比较，避免为了对齐格式把真值截断。
+            bad = [f"{st}={v} ≠ 基线 {exp_sha.get(st, '(未登记)')}"
+                   for st, v in sorted(vals.items())
+                   if not (v and str(exp_sha.get(st) or "").startswith(v))]
+            if bad:
+                detail.append(f"与 inventory 期望不符: {path}  " + " ".join(bad)
+                              + " —— 改站上 settings.json 须同步 inventory/agent-runtime.yaml")
+            else:
+                info.append(f"与 inventory 期望一致: {row}")
+        elif path == "~/.config/opencode/opencode.jsonc" and exp_oc:
+            # 逐站 sha256 映射（兼容旧版全局标量）
+            base_of = (lambda s: str(exp_oc.get(s) or "")) if isinstance(exp_oc, dict) else (lambda s: str(exp_oc))
+            bad = [f"{st}={v} ≠ 基线 {base_of(st)[:16]}…" for st, v in sorted(vals.items())
+                   if not (v and base_of(st).startswith(v))]
+            if bad:
+                detail.append(f"与 inventory 期望不符: {path}  " + " ".join(bad)
+                              + " —— 改站上 opencode.jsonc 须同步 inventory/agent-runtime.yaml")
+            else:
+                info.append(f"与 inventory 期望一致: {row}")
+        elif len(set(vals.values())) > 1:
             detail.append(f"三站不一致: {row}")
         else:
             info.append(f"三站一致: {row}")
@@ -1286,6 +1758,50 @@ def check_stations(ctx):
                     detail.append(f"{st} 站 {iid} ({it.get('purpose', '?')}) "
                                   f"实得 {got!r} · 基线 {it.get('expect')!r} · 差异 {diff[1]}")
 
+    # (j) MCP server 真值（2026-11-04）—— 见 inventory/agent-runtime.yaml 的 `stations` 段。
+    #   为什么必须有：`mcpServers` 在 `~/.claude.json`，而 (a) 只比 WATCHED 的两份文件
+    #   ⇒ 「装/删/改一个 MCP server」此前**完全不可见**（donsetch 评估稿 §4 的缺口）。
+    #   判据只比 name/type/command（不比 args，避免调参噪声）。
+    mcp_checked = perm_checked = bridge_checked = 0
+    try:
+        rdoc = _agent_runtime_doc()
+    except Exception as e:
+        rdoc = None
+        detail.append(f"inventory/agent-runtime.yaml 解析失败, 运行面对账无法进行 —— "
+                      f"{type(e).__name__}: {str(e)[:160]}")
+    if rdoc == {}:
+        warn.append("inventory/agent-runtime.yaml 缺失或为空 —— agent 运行面无基线（判不了 ≠ 通过）")
+    elif rdoc is not None:
+        for st in reach:
+            d, w, i, n = validate_mcp_truth(rdoc, st, _parse_mcp_facts(live[st].get("mcp")))
+            detail += d
+            warn += w
+            info += i
+            mcp_checked += n
+
+        # (k) settings.json 权限面（2026-11-04）—— **三站同构 ≠ 改得对**：
+        #   (a) 的 sha256 只能证明"三站一样"，不能证明"默认模式/白名单没被一起放宽"。
+        perm_facts = {}
+        for st in reach:
+            pf = _parse_perm_facts(live[st].get("perm"))
+            perm_facts[st] = pf
+            d, w, i, n = validate_settings_permissions(rdoc, st, pf)
+            detail += d
+            warn += w
+            info += i
+            perm_checked += n
+
+        # (l) 飞书桥接权限面（2026-11-04）—— 见 inventory/agent-runtime.yaml 的 `bridge` 段。
+        #   除了 config 的 work_dir/mode/白名单，还判 **settings 层 MCP 放行是否被 disallowed 覆盖**
+        #   （--allowedTools 只加白不排除）；有会话时用运行中 argv 复核，空闲时如实报「未取证」。
+        for st in reach:
+            facts = _parse_bridge_facts(live[st].get("bcfg"), live[st].get("bproc"))
+            d, w, i, n = validate_bridge_truth(rdoc, st, facts, perm_facts.get(st))
+            detail += d
+            warn += w
+            info += i
+            bridge_checked += n
+
     # (h) LAN 地址对账 (ADR-0006 v1.1 · D6, 2026-09-29) —— 两个面：
     #     ① master 侧**名字绑定**（`ssh -G <别名>` == net.yaml 的 ip；D1 的资产，纯本地展开）；
     #     ② ★ **站上实况**（站上 `ip -4 -o addr` 的 LAN 地址 == net.yaml 的 ip；D6 新增）。
@@ -1395,6 +1911,7 @@ def check_stations(ctx):
             f"/weight{sum(1 for st in reach for _ in (live[st].get('mpath') or '').splitlines())}"
             f"/orph{orphan_checked}"
             f"/orphx{orph2_checked}"
+            f"/mcp{mcp_checked}/perm{perm_checked}/bridge{bridge_checked}"
             # ★ O-70 (2026-09-26): 把**第二类的 stale 条数**也放进 note —— 此前 note 只有 `orphx`
             #   （= 探针**见到几行**，与年龄无关），而"有几条超阈值"只在 >0 时才出现在 info 里
             #   ⇒ 采样时无法**直接读**这个数（只能靠"info 里有没有那行"，脆弱）。
@@ -1422,9 +1939,8 @@ def check_stations(ctx):
 # 否则 3 项 × 3 站 = 9 次往返, 门禁会慢到没人愿意跑。缓存只活在本进程内,
 # 故 `--only` 单跑某项时同样只需 1 次/站。
 INVENTORY_NET = INVENTORY_DIR / "net.yaml"
-# 三段全部端点地址: 采集侧盲发 ping, 由门禁侧判定"哪些必须通"
-NET_ENDS = ("10.10.10.1", "10.10.10.2", "10.10.11.1",
-            "10.10.11.3", "10.10.12.1", "10.10.12.3")
+NET_ENDS = ("10.10.10.1", "10.10.10.2", "10.10.11.1", "10.10.11.3",
+            "10.10.12.1", "10.10.12.3", "10.10.13.1", "10.10.13.2")
 # ★ 2026-10-29（O-181）：补 **8731** —— halogen 的**原生 API 面**。A/B 两站只发布 8731
 #   （刻意不占 8080，给将来的 deepseek head 让位），旧列表看不见它 ⇒ 容器内进程被误判成
 #   「无引擎端口在听、却占 63G RSS」的残留。8731 的宿主占用者是 `docker-proxy`，
@@ -1449,12 +1965,14 @@ ENGINE_PORTS = ("8080", "8081", "8731", "18080", "18081", "50052")
 # ⚠ fail-closed：取不到 ⇒ `unknown`（**绝不**把"读不出"当 `none`）；`listening=True` 却说
 #   `none`（LISTEN 段与占用者取数矛盾）⇒ 也记 `unknown`。
 _OCCUPANT_KINDS = (("opt-vulkan", "/opt/llama.cpp/"),  # /opt/llama.cpp/（Vulkan 分布式路径 · ★ 当前基线）
-                   ("opt-variant", "llama.cpp-"),      # /opt/llama.cpp-<变体>/（GLM 等特性分支）
+                   ("opt-variant", "llama.cpp-"),      # /opt/llama.cpp-v<变体>/（GLM 等特性分支）
                    ("studio", "unsloth"),              # studio 启动器（cmdline 含 `unsloth studio run`）
                    # ★ 2026-10-21 (ADR-0014 D7): halogen 容器把 8080 发布到宿主 ⇒ 宿主监听者
                    #   是 docker 的 **userland proxy**，不是引擎进程本身（实测 B 站:
                    #   `127.0.0.1:8080 users:(("docker-proxy",pid=…))`，容器内引擎叫 flash_serve）。
-                   ("docker-publish", "docker-proxy"))
+                   ("docker-publish", "docker-proxy"),
+                   # ★ 2026-12-16 (ADR-0018 D3): StrixFold rank0 原生进程（A 站 18080）
+                   ("strixfold", "tensorfold-native"))
 # ⚠⚠ **顺序承重（2026-10-05 活体检查抓到）**：`/opt/llama.cpp` 是 **symlink → `/opt/llama.cpp-master-<hash>`**
 #   ⇒ 若按 `readlink -f` 的 **exe** 分类，**当前基线**会撞上 `llama.cpp-` 而被误标 `opt-variant`。
 #   故：① **opt-vulkan 必须排在 opt-variant 之前**；② 分类用的 blob **含 cmdline**（cmdline 保留
@@ -1486,7 +2004,7 @@ def classify_engine_occupant(path, listening=False, cmdline=""):
 
 # ★★ O-146 乙′（2026-10-05）：**允许出现的占用者形态**（有限已知集，NIST SP 800-167 白名单同构）。
 #   ⚠ 刻意**不**含"哪一站该跑哪个" —— 那正是被否的甲案（期望随外部消费者时变）。
-_OCCUPANT_OK = ("studio", "opt-vulkan", "opt-variant", "docker-publish")
+_OCCUPANT_OK = ("studio", "opt-vulkan", "opt-variant", "docker-publish", "strixfold")
 
 
 def _engine_api_ports():
@@ -1586,7 +2104,13 @@ def classify_engine_band(has_ports, rss_mb, n_proc=None):
 #   错的是**仓库工作树**: 已把这 2 件归一为 LF。改这几个件时务必确认行尾是 LF。
 STATION_BINS = ("infer-load", "infer-unload", "infer-list", "llama-serve-instance",
                 "rpc-serve-instance", "cluster-ttl", "load-mem-gate", "wait-gtt-release",
-                "load-gate", "model-locate.sh", "conf-lib.sh", "conf-get")
+                "load-gate", "model-locate.sh", "conf-lib.sh", "conf-get",
+                # 2026-12-14 (O-196): 拉起前内存预检（由 llama-serve-instance 调用；三站同构）
+                "llama-mem-precheck",
+                # 2026-12-16 (ADR-0019 B-2): 站上采样器（支持 llama + StrixFold tensorfold 指标）
+                "reqlog",
+                # 2026-12-16 (ADR-0019 D3/B-1): Claude Code 显式 opt-in 1214 wrapper
+                "claude-1214")
 
 _HEALTH_CMD = (
     "echo '===ADDR==='; ip -o -4 addr show 2>/dev/null "
@@ -1605,7 +2129,9 @@ _HEALTH_CMD = (
     "echo '===PROC==='; ps -eo rss,etimes,comm 2>/dev/null "
     # ★ flash_serve = halogen 容器的推理进程 (2026-10-21 实测 B 站: host 侧可见, RSS ~77G);
     #   不纳入则"有端口 + 无 llama 系进程"会把它误判成"端口被占" (classify_engine_band)。
-    "| grep -E 'llama-server|ggml-rpc-server|llama-cli|flash_serve' | grep -v grep "
+    # ★ 2026-12-16: tensorfold-nati = StrixFold rank0(A)；rank1 tf-dsv41-lanes 刻意不纳入本统计
+    #   (B 无监听口，纳入会假 WARN；pair 状态由 strixfold 断言核对)
+    "| grep -E 'llama-server|ggml-rpc-server|llama-cli|flash_serve|tensorfold-nati' | grep -v grep "
     "| awk '{s+=$1; n++; if (n==1 || $2+0<m) m=$2+0} "
     "END {printf \"rss_mb=%d\\n\", s/1024; printf \"etimes_min_s=%d\\n\", m; "
     "printf \"n_proc=%d\\n\", n}'; "
@@ -1635,7 +2161,9 @@ _HEALTH_CMD = (
     "echo '===IMG==='; for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do "
     "i=$(docker inspect --format '{{.Config.Image}}' \"$c\" 2>/dev/null); "
     "d=$(docker inspect --format '{{.RepoDigests}}' \"$i\" 2>/dev/null); "
-    "printf '%s|%s|%s\\n' \"$c\" \"$i\" \"$d\"; done"
+    "printf '%s|%s|%s\\n' \"$c\" \"$i\" \"$d\"; done; "
+    # 2026-12-16: StrixFold pair 进程态（供 check_gates 判 pair 占 A+B 时余量判据不适用）
+    "echo '===STRIX==='; ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes | sort -u"
 )
 
 _HEALTH_CACHE = {}
@@ -1651,7 +2179,7 @@ def _health_probe(st: str) -> dict:
         return _HEALTH_CACHE[st]
     d = {"station": st, "reachable": False, "addr": {}, "link": {}, "route": {},
          "ping": {}, "rss_mb": None, "listen": [], "occupant": {}, "occupant_cmd": {},
-         "mem": {}, "binmd5": {}, "containers": [], "raw": ""}
+         "mem": {}, "binmd5": {}, "containers": [], "strix_procs": [], "raw": ""}
     sys.path.insert(0, str(ROOT / "ops"))
     try:
         import cluster
@@ -1721,6 +2249,8 @@ def _health_probe(st: str) -> dict:
         p = line.strip().split("|", 2)
         if len(p) == 3 and p[0]:
             d["containers"].append({"name": p[0], "image": p[1], "digests": p[2]})
+    # ★ 2026-12-16 (gates 修复): StrixFold pair 进程（tensorfold-nati / tf-dsv41-lanes）
+    d["strix_procs"] = [x.strip() for x in sec.get("STRIX", []) if x.strip()]
     _HEALTH_CACHE[st] = d
     return d
 
@@ -1788,7 +2318,7 @@ def usb4_pick_iface(link_map, end):
 
 
 def check_usb4(ctx):
-    """USB4 三角环链路: 地址/MTU/接口状态 + 六向直连 + 主备回程路由 + 跨段生效性。"""
+    """USB4 链路: 地址/MTU/接口状态 + 直连 ping + 主备路由/跨段(若登记; 现金 A-B 双缆、C 仅 LAN)。"""
     if not INVENTORY_NET.is_file():
         return "WARN", "inventory/net.yaml 缺失 (链路真值未建)", []
     try:
@@ -1896,7 +2426,8 @@ def check_usb4(ctx):
 
     note = (f"链路: 可达 {len(reach)}/3 站 · 地址 {n_addr} 端 · 连通 {n_ping} 向 · "
             f"路由 {n_route} 条(主备) · 段 {len(doc.get('segments') or [])} · "
-            f"按物理端口对上 {n_keyed}/{n_addr}")
+            f"按物理端口对上 {n_keyed}/{n_addr}"
+            + (f" · 拓扑 {doc.get('topology')}" if doc.get("topology") else ""))
     if detail:
         return "FAIL", note, info + detail + [f"(WARN) {w}" for w in warn]
     if warn:
@@ -1933,7 +2464,11 @@ def check_gates(ctx):
             pass
         if mem.get("loadgate") != "yes":
             detail.append(f"{st} 站 load-gate 不可用 (command -v 取不到) —— 站上加载门禁失效")
-        if headroom <= 0:
+        strix_procs = live[st].get("strix_procs") or []
+        if strix_procs:
+            # 2026-12-16: pair 合法占满 A+B（GTT 114GB，avail ~13G）；余量≤0 属预期，先 unload pair 再加载其它
+            info.append(f"{st} 站 StrixFold pair 运行中（{', '.join(strix_procs)}）→ 内存余量判据不适用（pair 占 A+B；先 unload pair 再加载其它模型）")
+        if headroom <= 0 and not strix_procs:
             detail.append(f"{st} 站余量 {headroom}G ≤ 0 —— 当前**任何**模型都过不了门禁, "
                           f"需先卸载或清理残留")
 
@@ -2034,16 +2569,21 @@ def check_engine(ctx):
         from cluster_const import CONTAINER_MODELS as _CM
     except Exception:
         _CM = {}
-    _pins = {s["name"]: s["image"].split("@", 1)[1]
-             for s in _CM.values() if "@sha256:" in s.get("image", "")}
+    # 2026-12-16: 同名容器可对应多配方合法 digest（halogen 0.20.7 / 0.23.4）⇒ 允许集，命中任一即过
+    _pins = {}
+    for s in _CM.values():
+        img = s.get("image", "")
+        if "@sha256:" in img:
+            _pins.setdefault(s["name"], set()).add(img.split("@", 1)[1])
     for st in reach:
         for c in live[st].get("containers") or []:
-            pin = _pins.get(c["name"])
-            if not pin:
+            pins = _pins.get(c["name"])
+            if not pins:
                 continue
-            if pin not in (c.get("digests") or ""):
+            dig = c.get("digests") or ""
+            if not any(pin in dig for pin in pins):
                 detail.append(f"{st} 站容器 {c['name']} 镜像 digest 与 pin 不符: "
-                              f"期望 {pin} / 实际 {c.get('digests') or '取不到'}")
+                              f"期望 {' / '.join(sorted(pins))} / 实际 {dig or '取不到'}")
 
     _ages = [live[s].get("etimes_min_s") for s in reach
              if isinstance(live[s].get("etimes_min_s"), int)
@@ -2075,6 +2615,7 @@ _BACKEND_CMD = (
     "if [ -x \"$B\" ]; then "
     "echo 'studio_exe=yes'; "
     "printf 'studio_ggml=%s\\n' \"$(ldd \"$B\" 2>/dev/null | grep -oE 'libggml-(hip|vulkan|cpu)[.]so' | sort -u | tr '\\n' ',')\"; "
+    "printf 'studio_ggml_files=%s\\n' \"$(ls -1 \"$HOME/.unsloth/llama.cpp/build/bin\" 2>/dev/null | grep -E '^libggml-(hip|vulkan|cuda)[.]so$' | sort -u | tr '\\n' ',')\"; "
     "printf 'studio_rocm=%s\\n' \"$(ls -1 \"$HOME/.unsloth/llama.cpp/build/bin\" 2>/dev/null | grep -oE 'libamdhip64[.]so[.][0-9][0-9.]*' | sort -uV | tail -1)\"; "
     "else echo 'studio_exe=no'; fi; "
     "echo '===OPT==='; "
@@ -2135,15 +2676,17 @@ def check_backend(ctx):
     rocm = {}
     for st, d in per.items():
         s_ggml = d.get("studio_ggml", "")
+        s_files = d.get("studio_ggml_files", "")
         if d.get("studio_exe") != "yes":
             detail.append(f"{st} 站 **默认单站引擎缺失**: ~/.unsloth/llama.cpp/build/bin/llama-server "
                           f"不可执行 —— `infer-load`(缺省 backend=unsloth) 会直接加载失败")
-        elif _EXPECT_STUDIO_BACKEND not in s_ggml:
-            detail.append(f"{st} 站 默认单站引擎**后端不是 HIP**: ldd=[{s_ggml}] "
+        elif _EXPECT_STUDIO_BACKEND not in s_ggml and _EXPECT_STUDIO_BACKEND not in s_files:
+            detail.append(f"{st} 站 默认单站引擎**后端不是 HIP**: ldd=[{s_ggml}] 插件=[{s_files}] "
                           f"(期望含 {_EXPECT_STUDIO_BACKEND}) —— 单站路径实际后端已变, "
                           f"台账 §2.6 的后端矩阵必须同步")
         else:
-            info.append(f"{st} 站 默认单站 = HIP ✓ ({s_ggml.strip(',')})")
+            ev = "ldd" if _EXPECT_STUDIO_BACKEND in s_ggml else "dlopen 插件"
+            info.append(f"{st} 站 默认单站 = HIP ✓ ({ev}: {_EXPECT_STUDIO_BACKEND})")
         rocm[st] = d.get("studio_rocm", "")
         for n in ("llama-server", "ggml-rpc-server"):
             v = d.get(f"opt_{n}", "")
@@ -2237,7 +2780,12 @@ def check_backend(ctx):
 
 
 def check_models(ctx):
-    """模型库完整性: 孤儿(物理库有/聚合视图无) + 断链(软链目标不存在)。"""
+    """模型库完整性: 孤儿 + 断链 + **形态漂移**（聚合视图是真目录, 应为软链）。
+
+    ★ 2026-12-15 新增第三项判据: 此前只查孤儿/断链, 于是"实体躺在 /data/models/gguf 上"
+      这种形态（实测 A 的 MiniMax/MiniLM、B 的 GLM）长期不可见 —— 代价是 `du` 默认不跟软链
+      ⇒ 按 /data 量体积会漏掉实体在 ~/.lmstudio 的部分；`rsync` 备份 /data 不带 -L 只备到软链。
+    """
     sys.path.insert(0, str(ROOT / "ops"))
     try:
         import cluster
@@ -2246,7 +2794,7 @@ def check_models(ctx):
 
     detail, info = [], []
     reach = 0
-    tot_o = tot_b = 0
+    tot_o = tot_b = tot_r = 0
     for st in ("A", "B", "C"):
         m = cluster._scan_models(st)
         if not m:
@@ -2254,18 +2802,24 @@ def check_models(ctx):
             continue
         reach += 1
         orp, brk = m["orphans"], m["broken"]
+        real = m.get("agg_real") or []
         tot_o += len(orp)
         tot_b += len(brk)
+        tot_r += len(real)
         info.append(f"{st} 站: 物理库 {len(m['phy'])} / 聚合视图 {len(m['agg'])} / "
-                    f"孤儿 {len(orp)} / 断链 {len(brk)}")
+                    f"孤儿 {len(orp)} / 断链 {len(brk)} / 形态漂移 {len(real)}")
         for x in orp:
             detail.append(f"{st} 站孤儿 {x} —— 物理库有、聚合视图无: **权重在但清单看不到、"
                           f"也加载不了**; 修: `cluster.py models link --go`")
         for x in brk:
             detail.append(f"{st} 站断链 {x} —— 聚合视图软链目标不存在; "
                           f"修: `cluster.py models prune --go`")
+        for x in real:
+            detail.append(f"{st} 站形态漂移 {x} —— 聚合视图是**真目录**（实体在 /data, 应为软链 → "
+                          f"~/.lmstudio/models）: 按 /data 量体积/备份会漏; "
+                          f"修: `cluster.py models normalize --go`")
 
-    note = f"模型库: 可达 {reach}/3 站 · 孤儿 {tot_o} · 断链 {tot_b}"
+    note = f"模型库: 可达 {reach}/3 站 · 孤儿 {tot_o} · 断链 {tot_b} · 形态漂移 {tot_r}"
     if detail:
         return "FAIL", note, info + detail
     return "PASS", note, info
@@ -2303,3 +2857,143 @@ def load_inventory():
                     if it.get(key):
                         models[str(it[key])] = {**it, "_group": group, "_file": f.name}
     return ports, models
+
+
+# ── 断言: engine-manifest —— 引擎产物台账自洽（2026-11-17）──────────────────
+# 背景：/opt/llama.cpp-* 的 MANIFEST 在 2026-10-11 由 gen_manifest.sh「迁移」生成时，
+#   build_date / cmake_flags 沿用了 9859 的元数据（与 23b0202a 自身二进制 mtime 不符），
+#   且 commit 记为 unknown ⇒ 「79 条 MD5 全绿」只证明文件没坏，不证明产物是谁。
+# 判据：inventory/engine-versions.yaml ↔ 三站目录集 / symlink / MANIFEST / 二进制 mtime。
+#   存量证据缺口必须在台账里显式登记 provenance_gap: true（WARN），新缺口一律 FAIL。
+_ENGINE_INV = INVENTORY_DIR / "engine-versions.yaml"
+
+_ENGINE_MANIFEST_CMD = (
+    "echo '===CUR==='; readlink -f /opt/llama.cpp 2>/dev/null | xargs -r basename; "
+    "echo '===DIRS==='; "
+    'for d in /opt/llama.cpp-*; do [ -d "$d" ] || continue; n=$(basename "$d"); '
+    'c=$(grep -m1 -E "^commit[[:space:]]*=" "$d/MANIFEST" 2>/dev/null | sed "s/.*=[[:space:]]*//"); '
+    'v=$(grep -m1 -E "^version[[:space:]]*=" "$d/MANIFEST" 2>/dev/null | sed "s/.*=[[:space:]]*//"); '
+    'b=$(grep -m1 -E "^build_date[[:space:]]*=" "$d/MANIFEST" 2>/dev/null | sed "s/.*=[[:space:]]*//" | cut -c1-10); '
+    'm=$(stat -c "%y" "$d/llama-server" 2>/dev/null | cut -c1-10); '
+    'echo "$n|$c|$v|$b|$m"; done'
+)
+
+
+def _parse_engine_manifest(out):
+    """`_ENGINE_MANIFEST_CMD` 的输出 → (current, {dir: {commit,version,build_date,bin_mtime}})。"""
+    cur, rows, sec = "", {}, None
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s == "===CUR===":
+            sec = "cur"
+            continue
+        if s == "===DIRS===":
+            sec = "dirs"
+            continue
+        if not s:
+            continue
+        if sec == "cur":
+            cur = s
+        elif sec == "dirs":
+            p = s.split("|")
+            if len(p) >= 5:
+                rows[p[0]] = {"commit": p[1], "version": p[2],
+                              "build_date": p[3], "bin_mtime": p[4]}
+    return cur, rows
+
+
+def check_engine_manifest(ctx):
+    """引擎产物台账自洽（见 inventory/engine-versions.yaml 的判据说明）。
+
+    四条：
+      (1) 三站目录集 == 台账 dirs（多出的目录 = 未登记的新引擎 ⇒ FAIL）
+      (2) 三站 /opt/llama.cpp symlink 一致且 == 台账 current
+      (3) MANIFEST 的 commit/version/build_date 与台账一致（provenance_gap ⇒ WARN）
+      (4) build_date 必须 ≥ 二进制 mtime（自洽）；不满足且未登记 gap ⇒ FAIL
+    """
+    sys.path.insert(0, str(ROOT / "ops"))
+    try:
+        import cluster
+    except Exception as e:
+        return ("WARN", f"无法导入 cluster.py ({type(e).__name__}: {e})", [])
+    if not _ENGINE_INV.is_file():
+        return ("FAIL", "inventory/engine-versions.yaml 缺失 —— 引擎台账未登记", [])
+    import yaml
+    inv = yaml.safe_load(_ENGINE_INV.read_text(encoding="utf-8")) or {}
+    exp_dirs = inv.get("dirs") or {}
+    expected_cur = inv.get("current")
+
+    detail, warn, info = [], [], []
+    per = {}
+    for st in ("A", "B", "C"):
+        ok, out = cluster.ssh_run(st, _ENGINE_MANIFEST_CMD, timeout=60)
+        per[st] = _parse_engine_manifest(out) if ok else None
+        if not ok:
+            detail.append(f"{st} 站不可达/采集失败：{out[:120]}")
+    reach = [st for st in ("A", "B", "C") if per.get(st)]
+
+    # (1) 目录集
+    for st in reach:
+        got, exp = set(per[st][1]), set(exp_dirs)
+        if got != exp:
+            miss, extra = sorted(exp - got), sorted(got - exp)
+            msg = []
+            if miss:
+                msg.append(f"缺 {miss}")
+            if extra:
+                msg.append(f"多 {extra}（未登记 ⇒ 新引擎必须先入台账）")
+            detail.append(f"{st} 站目录集与台账不符：" + "；".join(msg))
+
+    # (2) symlink
+    curs = {st: per[st][0] for st in reach}
+    if len(set(curs.values())) > 1:
+        detail.append("三站 /opt/llama.cpp 指向不一致：" +
+                      " ".join(f"{k}={v}" for k, v in sorted(curs.items())))
+    elif reach and expected_cur and curs[reach[0]] != expected_cur:
+        detail.append(f"现役 symlink = {curs[reach[0]]} ≠ 台账 current {expected_cur}")
+    elif reach:
+        info.append(f"/opt/llama.cpp → {curs[reach[0]]}（三站一致）")
+
+    # (3)(4) 逐目录对账 —— 三站同值时只报一条（站上同源，逐站重复只会淹没明细）
+    for name, exp in exp_dirs.items():
+        gap = bool(exp.get("provenance_gap"))
+        for k in ("commit", "version", "build_date"):
+            got_map = {st: (per[st][1].get(name) or {}).get(k, "") for st in reach
+                       if name in per[st][1]}
+            want_v = str(exp.get(k, ""))
+            bad = {st: v for st, v in got_map.items() if v != want_v}
+            if not bad:
+                continue
+            tgt = warn if gap else detail
+            tail = "（已登记 provenance_gap，存量）" if gap else "（未登记缺口）"
+            if len(set(bad.values())) == 1:
+                tgt.append(f"{name} 的 MANIFEST {k} = {list(bad.values())[0]!r} ≠ 台账 {want_v!r}"
+                           f"（三站同）{tail}")
+            else:
+                tgt.append(f"{name} 的 MANIFEST {k} 三站不一致："
+                           + " ".join(f"{st}={v!r}" for st, v in sorted(bad.items()))
+                           + f" ≠ 台账 {want_v!r}{tail}")
+        bd = str(exp.get("build_date") or "")[:10]
+        mt_map = {st: (per[st][1].get(name) or {}).get("bin_mtime", "")[:10] for st in reach
+                  if name in per[st][1]}
+        bad_mt = {st: mt for st, mt in mt_map.items() if bd and mt and bd < mt}
+        if bad_mt:
+            tgt = warn if gap else detail
+            tail = ("（已登记 provenance_gap，存量；重写 MANIFEST 后应消除）"
+                    if gap else "（台账/产物不自洽）")
+            if len(set(bad_mt.values())) == 1:
+                tgt.append(f"{name}：MANIFEST build_date {bd} 早于二进制 mtime "
+                           f"{list(bad_mt.values())[0]}（三站同）{tail}")
+            else:
+                tgt.append(f"{name}：MANIFEST build_date {bd} 早于二进制 mtime "
+                           + " ".join(f"{st}={v}" for st, v in sorted(bad_mt.items())) + tail)
+
+    detail = list(dict.fromkeys(detail))      # 三站常见同句，去重后更好读
+    warn = list(dict.fromkeys(warn))
+    note = f"台账 {len(exp_dirs)} 个版本目录 · 可达 {len(reach)}/3 站 · current={expected_cur}"
+    if detail:
+        return ("FAIL", note, detail)
+    if warn:
+        return ("WARN", note, warn)
+    info.append("三站目录集 / symlink / MANIFEST / 二进制 mtime 全部与台账一致")
+    return ("PASS", note, info)

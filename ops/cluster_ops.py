@@ -30,7 +30,7 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
+    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
 )
 
 
@@ -48,7 +48,7 @@ from cluster_console import (  # noqa: E402
     disp_width as _dw, pad as _pad,
 )
 from cluster_runtime import (  # noqa: E402
-    containers_plan,
+    containers_plan, strixfold_pair_status,
 )
 
 # ── P2-5: TTL 空闲自动卸载 ───────────────────────────────
@@ -109,7 +109,7 @@ def _ttl_parallel(stations) -> dict:
     return res
 
 
-def _ttl_row(st: str, r: dict) -> str:
+def _ttl_row(st: str, r: dict, sf: dict = None) -> str:
     s = r.get("state") or {}
     if not r.get("deployed"):
         return (f"  {st:<3} {_pad('未部署', 6)} {'-':<8} {'-':<11} {'-':<16} {'-':<14} "
@@ -119,6 +119,9 @@ def _ttl_row(st: str, r: dict) -> str:
     if s.get("engine_pid"):
         eng = f"pid={s['engine_pid']}:{s.get('engine_port')}"
         idle = (f"{s['idle_s']}s/{s.get('ttl_s')}s" if s.get("idle_s") is not None else "未比对")
+    elif sf:
+        # 2026-12-16 (ADR-0019 D5/B-2): pair 只读展示，不参与 TTL 自动卸载
+        eng, idle = f"StrixFold {sf.get('role', '?')}", "人工管理"
     else:
         eng, idle = "无 (零自加载)", "-"
     la = s.get("last_action") or {}
@@ -160,13 +163,22 @@ def cmd_ttl(argv) -> int:
 
     if act == "status":
         res = _ttl_parallel(stations)
+        try:
+            sfinfo = strixfold_pair_status()
+        except Exception:
+            sfinfo = {}
         print(f"\n=== TTL 空闲自动卸载 (P2-5) — 默认关; 开启后 idle ≥ 阈值即执行 infer-unload ===\n")
         hdr = (f"  {_pad('站', 3)} {_pad('开关', 6)} {_pad('阈值', 8)} {_pad('定时器', 11)} "
                f"{_pad('引擎', 16)} {_pad('空闲/阈值', 14)} {'最近动作'}")
         print(hdr)
         print("  " + "-" * (_dw(hdr) - 2))
         for st in stations:
-            print(_ttl_row(st, res.get(st, {})))
+            print(_ttl_row(st, res.get(st, {}), sfinfo.get(st)))
+        if sfinfo:
+            for st in sorted(sfinfo):
+                x = sfinfo[st]
+                print(f"  ★ {st} 站 StrixFold pair ({x.get('key')}, {x.get('role')}) 运行中 —— "
+                      f"由人工/cluster.py 管理；pair-aware TTL 暂未实现（ADR-0019 D5/B-4 只读）")
         print("\n  定时器列 = is-enabled/is-active; 开关列 = conf 的 TTL_ENABLED (关时检查器只演练, 不卸载)")
         print("  空闲 = now − 上次活跃; 判据是 /metrics 累计计数器差分 (Δtok=0 才计空闲), 在途请求>0 视为活跃")
         return 0
@@ -915,3 +927,93 @@ def cmd_containers(argv) -> int:
     return 0 if ok_all else 1
 
 
+
+# ── B-5: StrixFold run 目录保留策略（仅 pair 节点 A/B；不动 C）────────
+STRIXFOLD_RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+
+
+def strixfold_prune_plan(names, keep=10, latest=""):
+    """纯函数: 规划 `/var/lib/strixfold/serve` 保留/清理。
+
+    规则: 保留最新 keep 个 UTC run 目录 + latest 符号链接指向（即使它不在最新 N 内）；
+    仅接受 `YYYYMMDDTHHMMSSZ` 名字，其余忽略（不猜）。返回 (kept, prune) 均新→旧。
+    """
+    valid = sorted({str(n) for n in names if STRIXFOLD_RUN_RE.match(str(n))}, reverse=True)
+    try:
+        keep = max(1, int(keep))
+    except (TypeError, ValueError):
+        keep = 10
+    kept = set(valid[:keep])
+    if latest and latest in valid:
+        kept.add(latest)
+    return [n for n in valid if n in kept], [n for n in valid if n not in kept]
+
+
+def cmd_strixfold(argv) -> int:
+    """cluster.py strixfold prune [--keep N] [--go] — 管理 StrixFold A/B run 目录。"""
+    if not argv or argv[0] in ("-h", "--help"):
+        print("用法: cluster.py strixfold prune [--keep N] [--go]\n"
+              "  清理 /var/lib/strixfold/serve 旧 run 目录（仅 A/B；保留最新 N 个 + latest 指向）；默认 dry-run")
+        return 0
+    if argv[0] != "prune":
+        print(f"未知 strixfold 子命令: {argv[0]}（支持 prune）")
+        return 1
+    keep, go, i = 10, False, 1
+    while i < len(argv):
+        if argv[i] == "--keep" and i + 1 < len(argv):
+            try:
+                keep = int(argv[i + 1])
+                if keep < 1:
+                    raise ValueError
+            except ValueError:
+                print(f"无效 --keep: {argv[i + 1]}（需 ≥1 整数）")
+                return 1
+            i += 2
+            continue
+        if argv[i] == "--go":
+            go = True
+            i += 1
+            continue
+        print(f"不认识的参数: {argv[i]}（用法: strixfold prune [--keep N] [--go]）")
+        return 1
+    nodes = sorted({str(v) for spec in (STRIXFOLD_MODELS or {}).values()
+                    for v in (spec.get("rank0"), spec.get("rank1")) if v})
+    print(f"=== StrixFold run 目录保留策略 (保留最新 {keep} 个 + latest; "
+          f"{'执行删除' if go else 'dry-run'}) ===")
+    rc = 0
+    for st in nodes:
+        cmd = (
+            "R=/var/lib/strixfold/serve; [ -d \"$R\" ] || { echo NOROOT; exit 0; }; "
+            "printf 'LATEST=%s\\n' \"$(readlink \"$R/latest\" 2>/dev/null | xargs -r basename)\"; "
+            "ls -1 \"$R\" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort -r || true")
+        ok, out = ssh_run(st, cmd, timeout=30)
+        if not ok:
+            print(f"  [{st}] 取数失败: {(out or '').strip()[:160]}")
+            rc = 1
+            continue
+        latest, names = "", []
+        for line in out.splitlines():
+            s = line.strip()
+            if s.startswith("LATEST="):
+                latest = s.split("=", 1)[1].strip()
+            elif STRIXFOLD_RUN_RE.match(s):
+                names.append(s)
+        kept, pruned = strixfold_prune_plan(names, keep=keep, latest=latest)
+        print(f"  [{st}] runs={len(names)} · latest={latest or '-'} · 保留 {len(kept)} · 待清 {len(pruned)}")
+        if not names:
+            continue
+        if pruned:
+            print(f"       待清: {', '.join(pruned)}")
+        if go and pruned:
+            rm = ("for d in " + " ".join(pruned)
+                  + "; do rm -rf -- \"/var/lib/strixfold/serve/$d\"; done; "
+                    "echo -n 'remaining='; ls -1 /var/lib/strixfold/serve | grep -cE '^[0-9]{8}T[0-9]{6}Z$' || true; "
+                    "echo -n 'latest='; readlink /var/lib/strixfold/serve/latest | xargs -r basename")
+            ok, out2 = ssh_run(st, rm, timeout=30)
+            print(f"       --go: {'ok' if ok else 'FAIL'} · {(out2 or '').strip()}")
+            if not ok:
+                rc = 1
+        elif not go and pruned:
+            print("       (dry-run；加 --go 才删除)")
+    print("提示: 旧 ~/tfp/run/serve 为迁移前历史快照，不在本策略内（默认保留，见手册 B-5 runbook）")
+    return rc

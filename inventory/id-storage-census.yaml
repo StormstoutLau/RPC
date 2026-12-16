@@ -26,8 +26,8 @@ stores:
   declared_role: primary_key
   reachable: true
   ok: true
-  rows: 599980
-  distinct: 599980
+  rows: 600845
+  distinct: 600845
   is_primary_key: true
   shape:
     sha256[:32] 无前缀: 100000

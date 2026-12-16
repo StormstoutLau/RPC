@@ -46,11 +46,11 @@ families:
     note: "3.5-super-vl 于 2026-10-17 入 `models.yaml`（替换评估候选）⇒ 本表**同一次改动**同步归类（否则门禁 `model-families` 双向对账点名）。血统仍 NVIDIA 自研"
   - id: deepseek
     basis: DeepSeek 自研权重
-    members: [deepseek-v4-flash-0731]
+    members: [deepseek-v4-flash-0731, deepseek-v4-flash-1214]
   - id: qwen
     basis: 阿里 Qwen 系权重（含其社区微调，血统未变）
-    members: [qwen3.8-27b-mtp, qwen3.8-flash-next, qwen2.5-7b-instruct, qwen3-coder-next, davidau-q38-27b-q4k]
-    note: "`qwen3.8-27b-mtp` 由 `Jackrong` 微调、`davidau-q38-27b-q4k` 由 `DavidAU` 微调 ⇒ 微调者记此、**不改族**"
+    members: [qwen3.8-27b-mtp, qwen3.8-flash-next, qwen3.8-flash-next-1m, qwen3.8-flash-next-abl-1m, qwen4-35b-a3b, qwen2.5-7b-instruct, qwen3-coder-next, davidau-q38-27b-q4k]
+    note: "`qwen3.8-27b-mtp` 由 `Jackrong` 微调、`davidau-q38-27b-q4k` 由 `DavidAU` 微调、`qwen3.8-flash-next-abl-1m` 由 `Quat3rnion` 做 abliteration 移植 ⇒ 微调者记此、**不改族**；`qwen4-35b-a3b` 为官方 Qwen4 权重（halogen `.hgn` ht4），2026-12-14 入 `models.yaml` ⇒ 本表**同一次改动**同步归类"
   - id: minimax
     basis: MiniMax 自研权重
     members: [m27-q4ks]

@@ -60,18 +60,28 @@ ROUTE = {"m27-q4ks": "C"}     # 其余一律 B (DEFAULT_STATION)
 # "qwen3.8-27b-mtp-b" 到底是别名还是"别名+站后缀", 查表即知。
 # 门禁 aliases 断言会校验此表与 inventory/models.yaml 的 conf 声明一致。
 STATION_ROUTES = {
-    "deepseek-v4-flash-0731-b": ("B", "deepseek-v4-flash-0731"),
+    # 2026-12-15: `deepseek-v4-flash-0731-b` **已删** —— 该模型 A/B/C 三站权重与缓存均已删除,
+    #   B 站 conf 同日删除 ⇒ 保留按站路由名只会解析到必然失败的加载 (退役记录见
+    #   inventory/models.yaml 的 known_issues)。
     "glm-5.3-flash-b": ("B", "glm-5.3-flash"),   # 2026-09-29: 146.1 GiB 单文件 ⇒ RPC 双机 (见 RPC_MODELS)
     # 2026-12-14: `qwen3.8-flash-next-a` / `-b` **已删** —— A/B 站均无 GGUF 权重（生产全走 halogen 容器，
     #   配方 = CONTAINER_MODELS[qwen3.8-flash-next]）⇒ 这两条按站路由名只会解析到**必然失败的本地加载**
-    #   （ADR-0014 L418 已记为"逐字假红"）。★ **保留 `-c`**：C 站仍有 GGUF，是**唯一的 llama 回退路径**
-    #   （ADR-0014 L420：`load qwen3.8-flash-next-c --backend unsloth`）。
+    #   （ADR-0014 §V6.6 已记为"逐字假红"）。
+    # ★ 2026-12-15 勘误: `-c` 保留，但**它不再是 llama 回退路径** —— 2026-12-10/11 清理已把 C 站 GGUF
+    #   三片一并删除（2026-12-15 实测 `find /data/models/gguf -maxdepth 3 -iname '*Qwen3.8*'` 为空），
+    #   `load qwen3.8-flash-next-c --backend unsloth` **必失败**；该路由名现在的用途是
+    #   "在 C 站起 halogen 容器"（裸名落 DEFAULT_STATION=B，`-c` 是唯一的按站点名）。见 ADR-0014 §V6.6 勘误。
     "qwen3.8-flash-next-c": ("C", "qwen3.8-flash-next"),
     # 2026-11-09: 无审查 + 1M 档（CONTAINER_MODELS 同名配方）—— A/B 两站各一条按站路由名
     "qwen3.8-flash-next-abl-1m-a": ("A", "qwen3.8-flash-next-abl-1m"),
     "qwen3.8-flash-next-abl-1m-b": ("B", "qwen3.8-flash-next-abl-1m"),
     # 2026-11-18: stock + 1M 档（C 站正式配方）—— 裸名与 -c 都指向 C，供 cc-switch 18082 provider 使用
     "qwen3.8-flash-next-1m": ("C", "qwen3.8-flash-next-1m"),
+    # 2026-12-14: Qwen4-35B-A3B 正式配方（halogen 0.23.4）—— 三站同版，按站路由名逐站可点。
+    #   裸名 `qwen4-35b-a3b` 不在本条表内 ⇒ 落 DEFAULT_STATION（B），与 inventory 的 route 一致。
+    "qwen4-35b-a3b-a": ("A", "qwen4-35b-a3b"),
+    "qwen4-35b-a3b-b": ("B", "qwen4-35b-a3b"),
+    "qwen4-35b-a3b-c": ("C", "qwen4-35b-a3b"),
     "qwen3.8-flash-next-1m-c": ("C", "qwen3.8-flash-next-1m"),
     "m27-q4ks-a": ("A", "m27-q4ks"),
     "m27-q4ks-b": ("B", "m27-q4ks"),
@@ -82,7 +92,7 @@ STATION_ROUTES = {
 # halogen = 容器化引擎 (2026-10-21 并入): **不经站上 infer-load**, 由 cluster.py 的容器分支
 #   (`_load_container_model`) 用 `containers_plan("up")` 起容器 —— 见 CONTAINER_MODELS。
 #   列入本表只为让 `load --backend halogen` 通过白名单; 站内 infer-load 并不认它。
-BACKENDS = {"unsloth", "llama-rpc", "llama-single", "vllm", "ds4", "halogen"}
+BACKENDS = {"unsloth", "llama-rpc", "llama-single", "vllm", "ds4", "halogen", "strixfold"}
 DEFAULT_STATION = "B"
 # C 站 (2026-09-09): 常驻引擎为手动 /opt/llama.cpp llama-server (Vulkan, 如 nemotron Q4_K_M :8080),
 # 非 systemd llama-server@*.service 单元。infer-* 工具链已补装 (load 用 infer-load, 含 pkill 兜底),
@@ -90,8 +100,11 @@ DEFAULT_STATION = "B"
 # 走 RPC 双机通道的模型 (resolve_alias 据此判 is_rpc)。
 # qwen3.8-flash-next 已移出 RPC 双机通道 (2026-09-15)；
 # ★ 2026-12-14: 其**生产路径 = halogen 容器**（`CONTAINER_MODELS[qwen3.8-flash-next]`）——
-#   A/B 的本地加载路由名已删除，仅 C 站保留 llama 回退（`qwen3.8-flash-next-c`）。
-RPC_MODELS = {"deepseek-v4-flash-0731", "glm-5.3-flash"}
+#   A/B 的本地加载路由名已删除；C 站路由名保留，但 2026-12-10/11 起**也没有 GGUF 可回退**
+#   （见 STATION_ROUTES 里 2026-12-15 注）⇒ `-c` 现在等价于"在 C 站起 halogen"。
+RPC_MODELS = {"glm-5.3-flash"}
+# ★ 2026-12-15: `deepseek-v4-flash-0731` 已退役 —— 三站权重/缓存与 B 站 conf 均已删除（无热副本、
+#   冷存主档亦因 CRC 读失败删除）⇒ 从本集合与 STATION_ROUTES 一并摘除；再 load 该别名只会失败。
 # ── RPC worker 站字母 -> ring 地址（**CLI 便利映射**；节点真值 = B 站 nodes.env）──────────
 # 2026-10-22：RPC 加载默认 = **1 head + 1 worker**（head 固定为权重所在站 B），
 #   `cluster.py load <rpc模型> --worker A|C` 让用户在加载时指派 worker，不改 conf。
@@ -151,13 +164,30 @@ DS4_PP_MODELS = {"glm53-q4": ("B", "C")}   # 值 = (coordinator 站, worker 站)
 #     9.86→5.37 s，内存 +0.4 GB；同站第二容器因每引擎独立 pin 62.1 GiB 权重而不可行。
 #     ⚠ 槽数只影响并发调度，**不改 RoPE/ctx**；C 站 1M 仍由加载时 env 注入（不在本配方）。
 #     ★ 回退: `load <别名> --backend unsloth` 仍走站内 infer-load, 本表不改变那条路径。
+#       ⚠ 2026-12-15: `qwen3.8-flash-next` 是**例外** —— 其 GGUF 权重三站均已删除,
+#       该别名已无 unsloth 回退（详见 ADR-0014 §V6.6 勘误）。
 # ★ 2026-11-09：镜像**单一真值** —— 两个容器配方共用，升级只改这里（避免两处 digest 漂移）。
 # ★ 2026-11-12 升 0.19.1（EV-16 影子通过，见 docs/DEV-LOG-016）：修 #221 工具解析 / #227 写文件静默截断 /
 #   #232 伪造 user 消息，并带 0.19.0 的整文件写回 +30%。**B/C 先升，A 站待窗口**（A 正被主控 claude code 使用）；
 #   halogen 是单机容器、不涉 RPC 协议，混版无技术风险，但 O-181 三站同版纪律待 A 补上。
 HALOGEN_IMAGE = (
-    "ghcr.nju.edu.cn/peonist-ai/halogen-flash-server:0.19.1"
-    "@sha256:7ab5c3dfd77acb2387603f1807069cac3494e678f413c0670745ba2df74c0f0e"
+    "ghcr.nju.edu.cn/peonist-ai/halogen-flash-server:0.20.7"
+    "@sha256:773073448dc9ff4a8c6b6c278802e254fd5f1546764e27531aeb3b77cb13482e"
+)
+# ★ 2026-12-14: pin 由 `0.19.1` 校正为**三站实况 `0.20.7`**（原 pin 是 2026-11-23 升级时
+#   「刻意未固化、待观察」的遗留；三站 `RepoDigests` 实测逐字一致：
+#   `sha256:773073448dc9…`）。**低风险** —— 三站现役本来就是这一版，pin 只让
+#   `load` 重建时不再把镜像降级回 0.19.1。Flash-Next 的 checkpoint / env 一字未改。
+#
+# ── Qwen4 运行镜像（双版本并存的「新版本」）──────────────────────────────────
+# 2026-12-14 A 站影子 A/B（Q4-AB-01，见 spec/upstream-tracker/TRACKER.md §1.30 ④）：
+#   `0.22.2 → 0.23.4` prefill 8k +5.2% / 32k +9.0%、decode +11.3%、8 并发 +8.0%、
+#   warm 加载 14→13 s，工具调用 / greedy 一致性 / 10 请求 soak 全过 ⇒ Qwen4 侧切 0.23.4。
+#   ★ 换源理由：`ghcr.nju.edu.cn` 的 0.23.4 tag 返 **502**，`ghcr.chenby.cn` 可用；
+#     digest 与上游 GHCR 同名 tag 一致（拉取后三站实测比对，见 §1.30 ⑤）。
+HALOGEN_IMAGE_QWEN4 = (
+    "ghcr.chenby.cn/peonist-ai/halogen-flash-server:0.23.4"
+    "@sha256:2a239d9f167f7e00a8de62c1b05065e11d2b98f41277b990756482cde08136d1"
 )
 CONTAINER_MODELS = {
     "qwen3.8-flash-next": {
@@ -177,9 +207,11 @@ CONTAINER_MODELS = {
         #   MTP head 由 checkpoint 自带 (GGUF 档才需要旁边那份 1.5 GiB 的 mtp.hgn)。
         # ⚠ **不再带 HALOGEN_DOWNLOAD / HF_* **: 主档 62 GB 走 HF/xet 拉不动 (o138 download-notes),
         #   分发路径 = 站间 10GbE 从 C 复制 + sha256 校验 ⇒ 配方只描述"已就位"的挂载。
-        # ★ GGUF 三片退役 (2026-10-25 用户裁方案乙): 生产三站全走 halogen; GGUF 只留 **C 站**
-        #   作冷回退 (按三站磁盘余量选点: C 877G free 最多), 回退 =
-        #   `cluster.py load qwen3.8-flash-next-c --backend unsloth`。
+        # ★ GGUF 三片退役 (2026-10-25 用户裁方案乙): 生产三站全走 halogen。
+        #   ★ 2026-12-15 勘误: 当时"GGUF 只留 C 站作冷回退"已被后续清理推翻 —— C 站三片
+        #   于 2026-12-10/11 删除 ⇒ 本集群**已无 GGUF 副本**,
+        #   `load qwen3.8-flash-next-c --backend unsloth` 必失败
+        #   (要回退到 GGUF 须先重下 ≈93.7 GB 三片 + 重建 C 站 conf)。详见 ADR-0014 §V6.6 勘误。
         "models_dir": "/data/models/hgn/peonist-ai/halogen-qwen3.8-flash-next",
         "volume": [
             "/data/models/hgn/peonist-ai/halogen-qwen3.8-flash-next:/hgn",
@@ -287,6 +319,104 @@ CONTAINER_MODELS = {
             "HALOGEN_KV_SLOTS=4",
         ],
         "ready_timeout": 300,
+    },
+    # ── Qwen4-35B-A3B（2026-12-14 转正式配方；三站同版 0.23.4）─────────────────
+    # 背景：「双 halogen 版本」——旧版（HALOGEN_IMAGE = 0.20.7）跑 Qwen3.8 Flash-Next，
+    #   新版（HALOGEN_IMAGE_QWEN4 = 0.23.4）跑 Qwen4-35B-A3B。
+    #   ★ 两档**不能同时驻留**（GTT 117 GiB：Flash-Next v2 62 GiB + Qwen4 ~40 GiB 已顶满，
+    #     再各带 1M KV 池必 OOM）⇒ 共用容器名 `halogen` 与 8080/8731，**同站互斥**，
+    #     `load` 会先 `docker rm -f halogen`（与本表其它别名一致）。
+    # 权重（三站同路径，2026-12-14 实测）：checkpoint 18,395,858,880 B ·
+    #   ngram 20,480,459,136 B · drafter v1 55,716,032 B · vision 893,196,800 B + tokenizer/。
+    # env 逐字取自 C 站 `halogen-qwen4-test` 的实测配方（A/B 两臂同配方，仅换镜像）：
+    #   `HALOGEN_ATTN_FA=64` / `PROMPT_CACHE=2` / `PREFILL_CHUNK=32768` / `MATMUL_*` /
+    #   `DRAFT_VOCAB_FILE` / `QUEUE_TIMEOUT=3600` / `ARCH=gfx1151` / `HIP_FORCE_DEV_KERNARG=1`。
+    # ⚠ `HALOGEN_MATMUL_TUNING_FILE` / `HALOGEN_DRAFT_VOCAB_FILE` 指向**镜像内**路径
+    #   （`/opt/halogen/*`，0.22.2 起自带）⇒ 不新增挂载；镜像缺该文件时行为由引擎兜底。
+    # 实测（A 站，0.23.4，1M pool / 4 slots / bf16 KV）：prefill 8k 3,794 / 32k 4,938 t/s ·
+    #   decode 189.6 t/s · 8 并发聚合 371.7 t/s · warm 加载 13 s。
+    "qwen4-35b-a3b": {
+        "backend": "halogen",
+        "name": "halogen",
+        # 回退 = 生产 Flash-Next 容器配方（本别名无站内 conf ⇒ `--backend unsloth` 无意义）
+        "fallback_alias": "qwen3.8-flash-next",
+        "image": HALOGEN_IMAGE_QWEN4,
+        "models_dir": "/data/models/hgn/peonist-ai/halogen-qwen4-35b-a3b-ht4",
+        "volume": [
+            "/data/models/hgn/peonist-ai/halogen-qwen4-35b-a3b-ht4:/models:ro",
+            "/data/models/hgn/peonist-ai/halogen-qwen4-35b-a3b-ht4/tokenizer:/tokenizer:ro",
+        ],
+        "checkpoint": "/models/qwen4-35b-a3b-ht4.hgn",
+        "assets": [
+            {"path": "/models/qwen4-35b-a3b-ht4.hgn", "kind": "file", "min_bytes": 17 * 1024**3},
+            {"path": "/models/qwen4-35b-a3b-ht4-ngram.hgn", "kind": "file", "min_bytes": 19 * 1024**3},
+            {"path": "/models/qwen4-35b-a3b-drafter-v1.hgn", "kind": "file", "min_bytes": 50 * 1024**2},
+            {"path": "/models/qwen4-35b-a3b-vision.hgn", "kind": "file", "min_bytes": 850 * 1024**2},
+            {"path": "/tokenizer", "kind": "dir", "min_entries": 1},
+        ],
+        "device": ["/dev/kfd", "/dev/dri"],
+        "group_add": ["44", "992"],
+        "ipc": "host",
+        "ulimit": ["memlock=-1:-1"],
+        "publish": ["127.0.0.1:8080:8731", "127.0.0.1:8731:8731"],
+        "env": [
+            "HALOGEN_CHECKPOINT=/models/qwen4-35b-a3b-ht4.hgn",
+            "HALOGEN_TOKENIZER=/tokenizer",
+            "HALOGEN_CTX=1048576",
+            "HALOGEN_KV_POOL_POSITIONS=1048576",
+            "HALOGEN_KV_SLOTS=4",
+            "HALOGEN_MAX_TOK=16384",
+            "HALOGEN_MAX_TOKENS_CAP=65536",
+            "HALOGEN_ATTN_FA=64",
+            "HALOGEN_PROMPT_CACHE=2",
+            "HALOGEN_PREFILL_CHUNK=32768",
+            "HALOGEN_MATMUL_ALGOS=1",
+            "HALOGEN_MATMUL_BUCKET=1",
+            "HALOGEN_MATMUL_TUNING_FILE=/opt/halogen/flash-tune.plan",
+            "HALOGEN_DRAFT_VOCAB_FILE=/opt/halogen/draft-vocab.lists",
+            "HALOGEN_PORT=8730",
+            "HALOGEN_BIND=127.0.0.1",
+            "HALOGEN_API_PORT=8731",
+            "HALOGEN_QUEUE_TIMEOUT=3600",
+            "HALOGEN_ARCH=gfx1151",
+            "HIP_FORCE_DEV_KERNARG=1",
+        ],
+        # warm 加载 13 s；B/C 首次冷启要读 39 GB 权重 + ngram 表 ⇒ 给足 600 s
+        "ready_timeout": 600,
+    },
+}
+# ── StrixFold 双机 pair 模型（2026-12-16 纳入统一管理，ADR-0018 / 调研 2026-12-16）──
+# 别名 -> 整份 pair 配方。与 CONTAINER_MODELS / DS4_PP_MODELS 同构：别名 -> 特殊编排。
+# 控制站 B 执行 first_light.sh（它 ssh 到 A 起 rank0），A=rank0（API 127.0.0.1:18080），
+# B=rank1；路径/身份 pin 为单一真值（迁移后全部离开家目录）。
+# ⚠ 本表是嵌套字典，不在 inventory 门禁 CONST_DICT_RE 的扫描范围（键名不含 PORT/ROUTE 且
+#   嵌套）⇒ 由 rpc_check 的 `strixfold` 断言（check_strixfold）独立核对 conf/deploy/bundle pin。
+# 运行时目录：conf /etc/strixfold、部署 /opt/strixfold、权重 /data/models/tf-port、
+# 运行状态 /var/lib/strixfold（RUN_ROOT + PROMPT_DISK_DIR）。
+STRIXFOLD_MODELS = {
+    "deepseek-v4-flash-1214": {
+        "backend": "strixfold",
+        "rank0": "A",                 # rank 0（API/协调，127.0.0.1:18080）
+        "rank1": "B",
+        "control": "B",               # first_light.sh 运行站（node1，ssh 到 node0）
+        "conf": "/etc/strixfold/pair-1214.conf",
+        # 2026-12-16 (ADR-0019 D6/B-3): PEAK_GIB 101→108（实测空载 MemAvailable A 120.78 / B 120.97 GiB，
+        #   现役 1M/4 流 GTT≈106.45/105.52 GiB；108+8=116 ≤ 空载 120，且高于现役峰值）
+        "conf_sha256": "a176184cc04ce90e775cb15fd8a4d937834fe66eb8aacf6392601ff8ba03575e",
+        "deploy_dir": "/opt/strixfold/deploy/current",
+        "deploy_commit": "a58d64d9627465ac2c7d8c4c4690bbaaeab96739",
+        "tools": "/opt/strixfold/deploy/current/tools/dsv41-hip",
+        "bundle": "/data/models/tf-port/inputs-tp2-nixlab1214-307f7d7c",
+        "bundle_sha256": "c544315ca64f6d82c8a93fbe97d62e30af2280b4da9b7db9c113e1d46e7a20df",
+        "engram_dir": "/data/models/tf-port/ds1214-1589ebaa",
+        "vision_dir": "/data/models/tf-port/vision-nixlab1214-307f7d7c",
+        "run_root": "/var/lib/strixfold/serve",
+        "port": 18080,
+        "health_url": "http://127.0.0.1:18080/health",
+        "model_id": "dsv41",
+        "size_gb": {"A": 488, "B": 585},
+        "ready_timeout_s": 180,
+        "stop_timeout_s": 120,
     },
 }
 # LiteLLM 网关服务 :4000 已退役 (2026-09-13): ADR-0002 决策 C 后链路一律直连各站引擎端口。

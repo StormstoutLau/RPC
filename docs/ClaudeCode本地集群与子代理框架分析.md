@@ -1,3 +1,12 @@
+---
+id: docs-claudecode-subagent-analysis
+type: analysis
+version: 1.0
+status: verified（阶段 2 GO；2026-09-01 实测）
+date: 2026-09-01
+updated: 2026-11-18
+---
+
 # Claude Code CLI × 本地集群 × opencode 子代理框架分析
 
 > 日期: 2026-09-01 19:35 · 作者: Scott (鹏)

@@ -1,0 +1,28 @@
+# ============================================================================
+# 文档元数据（doc-frontmatter）：**新增文档必须可机读**（P1 · 2026-11-18）
+#
+# 规则真值 = docs/README.md「新增文档规则」：
+#   · **活文档**（非记录命名）⇒ 必须五键齐全：id / type / version / status / date
+#   · **记录**（`YYYY-MM-DD_主题.md` / `DEV-LOG-NNN-*.md` / `*_YYYYMMDD.md`）⇒ 可无 fm
+#   · 生成物（docs/INDEX.md、docs/派生视图_端口分配.md）与 README 不在射程
+#
+# 维护约定（同 secrets / doclinks / doc-status 的「冻结存量」）：
+#   · `legacy_living` **只装存量**；新活文档不得进本表（判据会直接红）
+#   · 存量补了 front-matter 或文件被删 ⇒ 判据报「豁免可移除」⇒ **删掉对应行**
+# ============================================================================
+version: 1
+updated: 2026-11-18
+
+semantics:
+  scope: "docs/**/*.md（排除 README / INDEX / 派生视图 / archive / cards / inputs）"
+  gate: "判据 `doc-frontmatter`（ops/rpc_docs.py）；本表只是存量豁免登记，不复制规则正文"
+  record_names: ["YYYY-MM-DD_主题.md", "DEV-LOG-NNN-*.md", "*_YYYYMMDD.md"]
+
+# ── 存量活文档（无 front-matter；分批补，补完即删行）────────────────────────
+# 2026-11-18 **已全部补齐**（三机手册 + 9 篇调研/评估/审计史档）⇒ 清单清空。
+# 今后新活文档**不得**回到本表：判据会直接红，正确动作是补五键 front-matter。
+legacy_living: []
+
+unverified:
+- "本表只保证「活文档有五个键」与「记录命名可识别」，**不判** type/status 取值是否准确（那要人读）"
+- "9 篇存量活文档的 type/status 是 2026-11-18 按正文自述状态归并（active / verified / historical / superseded），未做内容级复核"

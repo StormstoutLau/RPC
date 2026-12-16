@@ -1,3 +1,12 @@
+---
+id: docs-dual-endpoint-opencode-research
+type: research
+version: 1.0
+status: historical（双端点决策史档；LiteLLM 已退役）
+date: 2026-09-01
+updated: 2026-11-18
+---
+
 # A 站双端点部署与 opencode 混合框架调研报告（三机群形态更新版）
 
 > 日期: 2026-09-01 19:15 · 作者: Scott (鹏) · **三机群更新 2026-09-10**

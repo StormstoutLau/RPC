@@ -1,37 +1,44 @@
 # ============================================================================
-# USB4 三角环 链路单点真值 (inventory)
+# USB4 链路单点真值 (inventory)
+#
+# ★ 当前拓扑（2026-12-15 双缆改造，2026-12-16 门禁同步）：
+#   **A-B 双缆**（两根 USB4 直连，均为 Gen3 40G / 20Gbps per lane）：
+#     · link1 = 10.10.10.0/24：A thunderbolt1(0000:c7:00.6)=10.10.10.1 ↔ B thunderbolt1(0000:c8:00.6)=10.10.10.2
+#     · link2 = 10.10.13.0/24：A thunderbolt0(0000:c7:00.5)=10.10.13.1 ↔ B thunderbolt0(0000:c8:00.5)=10.10.13.2
+#     两段 MTU 均 1500（2026-12-11/15 实测口径，双缆 StrixFold TP_STRIPE=10.10.13.1）。
+#   **C 已摘出 USB4 环**（2026-12-15；仅保留 LAN 192.168.10.37 管理面 + 单机 halogen）。
+#   ★★ **拓扑并非不可逆**：大文件同步（需 A-C/B-C 链路）或三站 TP / 张量并行加载更大模型试验时，
+#      可手动切回三角环 —— 重接三根 USB4 线、恢复 A/B/C 的旧地址/路由（A 10.10.12.1、B 10.10.11.1、
+#      C 10.10.11.3 + 10.10.12.3；旧 netplan/NM 备份在 /etc/netplan/*.bak*），把本表切回三段真值
+#      （A-B 10.10.10/24 · B-C 10.10.11/24 · A-C 10.10.12/24，MTU 9000/1500 按实测）+ routes + cross_checks，
+#      若 C 重新作 RPC worker 同步恢复 B 站 nodes.env 的 C 节点；跑 `rpc_check --only usb4,inventory`。
+#      ⚠ 切回前后需停/复验 A/B 双缆编排（GLM RPC、StrixFold 1214 pair）与 `infer-unload` 可达性，避免 2min 超时。
+#      旧三角环（A-B 10.10.10/24 · B-C 10.10.11/24 · A-C 10.10.12/24，MTU 9000）为历史；
+#      回退到三角环＝重新接线并恢复本表三段 + routes + cross_checks（`NET_ENDS` 旧端点仍保留）。
 #
 # 为什么需要 (P2-2 健康引擎):
-#   这套三层 IP 规划散落在三处 —— 归档文档 §6.3/§6.6、三站各自的 netplan/NM yaml、
-#   以及操作者的记忆里。2026-09-15 一天内就踩了三次坑:
-#     · A 站接口错位(把 A-C 段地址配到实连 B 的接口) → A 重启后两段全断
-#     · 修错位时把 A 的主备回程路由误判为"残留坏路由"删除 → C→A 跨段 100% 丢包
-#     · 只补了 C 的主路由、忘了对称性
-#   故把它固化成可断言的真值: 地址/MTU/接口状态/六向直连/主备路由, 一次全查。
+#   这套 IP 规划散落在 netplan/NM yaml 与操作者记忆里；2026-09-15 一天内踩坑三次
+#   （接口错位、误删主备回程路由、漏对称主路由）⇒ 固化成可断言真值。
 #
 # 门禁怎么用它 (ops/rpc_check.py 的 usb4 断言, 非 quick — 需 ssh 三站):
-#   (a) 每站在登记的接口上必须有登记的 IP 与 MTU               → 不符即 FAIL
+#   (a) 每站在登记的接口（按 tb_pci 物理端口键）上必须有登记的 IP 与 MTU → 不符即 FAIL
 #   (b) thunderbolt 接口必须 UP
-#   (c) **六向直连 ping 必须全通**(每站 ping 两个直连对端)
-#   (d) A / C 的主备回程路由必须各 2 条齐备 (缺 1 条即 FAIL)
-#   (e) 跨段主路由生效性: A→10.10.11.3 与 C→10.10.10.1 必须通
+#   (c) 每段两端互相直连 ping 必须全通（两段双缆 ⇒ 每站 ping 同段对端 2 次）
+#   (d) routes 段（若登记）主备回程路由必须齐备；当前 A-B 双缆无跨段，`routes: []`
+#   (e) cross_checks 段（若登记）跨段主路由必须生效；当前为空
 #
-# 为什么 B 站不登记路由: B **直连** A(A-B 段) 与 C(B-C 段), 到这两站的流量无需任何额外
-# 路由; 它到 A-C 段(10.10.12/24)确实没有路由, 但**设计上不需要**(没有任何东西要走那条)。
-# 刻意不为"对称好看"给它加路由 —— 归档 §6.6 的表也只为 A/C 登记。
-#
-# 关键教训(已写入断言注释): **主备两条缺一不可**。实测缺主路由时跨段流量被降级到
-# ~35 Mbps(经 B 中转) vs 直连 9.46 Gb/s, **268×**; 且缺回程路由会表现为"去程通、回包走
-# 默认网关"→ 100% 丢包。故 (d) 按"主备都要"判, 不做"有一条就行"的宽容。
+# 历史教训（三角环时代，保留供回退参考）: 主备两条缺一不可 —— 缺主路由时跨段流量降级
+# 到 ~35 Mbps vs 直连 9.46 Gb/s（268×）；缺回程路由表现为去程通、回包走默认网关 ⇒ 100% 丢包。
 #
 # 维护约定:
 #   · 改任何一站的 USB4 地址/MTU/路由 => 改本表 (与 ports/models/plugins 同理)
-#   · 物理接线变动(换口/换线/换机) => 先按归档 §6.3 的方法反查"接口→物理对端", 再改本表
-#     (`readlink /sys/class/net/thunderboltX/device` 看 domain + device_name 反查)
+#   · 物理接线变动(换口/换线/换机) => 先 `readlink -f /sys/class/net/thunderboltX/device`
+#     反查 PCI 物理端口, 实测 `ip -br addr` / MTU / 路由后改本表（判据用 tb_pci，不用易漂移的 iface 名）
 # ============================================================================
-version: 2
-updated: 2026-10-10
-measured_by: "三站实测 2026-09-15 (ip -br addr / ip -o link / ip route / ping), 与归档文档 §6.3 + §6.6 逐条一致；★ 2026-10-10 复核 (B 站重启后)"
+version: 3
+updated: 2026-12-16
+topology: "A-B 双缆（10.10.10/24 + 10.10.13/24；C 摘出 USB4 仅 LAN）"
+measured_by: "三站实测 2026-09-15 三角环；2026-12-11/15 双缆 A-B 改造（C 摘出 USB4，10.10.13.0/24 新建、MTU 1500）；2026-12-16 复核 ip -br addr / ip route / ping 与 netplan/NM 配置"
 # ★★ 2026-10-10 · **判据的键改了**（`ends[]` 新增 `tb_pci`）—— 为什么：
 #   Thunderbolt/USB4 的 **netdev 名字由内核枚举顺序决定** ⇒ **跨重启会翻**。实测（B 站 2026-10-10 11:13 重启）：
 #   `thunderbolt0`/`thunderbolt1` **互换**，而 **domain↔对端映射不变**（0↔`scott-lau-NEX`(A) · 1↔`seaviv`(C)，
@@ -43,54 +50,39 @@ measured_by: "三站实测 2026-09-15 (ip -br addr / ip -o link / ip route / pin
 #     = **物理端口**：跨重启不变；**换线/换口**才会变 —— 那正是**该报红**的情形。
 #   ⚠ `iface` 字段**降级为信息性**（= 最近一次观测到的名字，会随重启变，**判据不再用它**）。
 
-# ── 三段 (每段 = 一条物理直连, 两端同网段) ────────────────────────
+# ── 当前两段 (每段 = 一条物理直连, 两端同网段) ─────────────────────
+# 2026-12-15 双缆改造：把 A-C / B-C 两根线从 C 端拔下，其中一根改接 A-B 第二口
+#   （新段 10.10.13.0/24）；C 摘出 USB4 环，仅保留 LAN 管理面。
 segments:
-  - name: A-B
+  - name: A-B-link1
     cidr: 10.10.10.0/24
-    mtu: 9000
-    note: "段位沿用历史约定: 10.10.10.x = A-B 段。RPC/nodes.env/netconsole/Beszel 均以此为前提"
+    mtu: 1500
+    note: "主链（原 A-B 段，Gen3 40G）；StrixFold 控制/逐 token 数据；历史 RPC/nodes.env 沿用 10.10.10.x"
     ends:
-      - {station: A, tb_pci: "0000:c7:00.6", iface: thunderbolt0, ip: 10.10.10.1, peer: B}
-      - {station: B, tb_pci: "0000:c8:00.5", iface: thunderbolt1, ip: 10.10.10.2, peer: A}
-      # ★ 2026-10-10 就地更正：B 端 `iface` 由 `thunderbolt0` 改为 `thunderbolt1`（重启后枚举翻转，
-      #   地址与 domain↔对端映射都没变）—— 判据已改用 `tb_pci`，此字段仅供阅读。
+      - {station: A, tb_pci: "0000:c7:00.6", iface: thunderbolt1, ip: 10.10.10.1, peer: B}
+      - {station: B, tb_pci: "0000:c8:00.6", iface: thunderbolt1, ip: 10.10.10.2, peer: A}
 
-  - name: B-C
-    cidr: 10.10.11.0/24
-    mtu: 9000
+  - name: A-B-link2
+    cidr: 10.10.13.0/24
+    mtu: 1500
+    note: "第二缆（2026-12-15 新建；StrixFold TP_STRIPE=10.10.13.1；Gen3 40G）"
     ends:
-      - {station: B, tb_pci: "0000:c8:00.6", iface: thunderbolt0, ip: 10.10.11.1, peer: C}
-      # ★ 2026-10-10 就地更正：B 端 `iface` 由 `thunderbolt1` 改为 `thunderbolt0`（同上，枚举翻转）。
-      # ★ 2026-09-29 更正（以站上实况为准）：C 端在 **thunderbolt0**，不是原先记的 thunderbolt1。
-      #   证据：usb4 断言实测 C 站 `thunderbolt0 = 10.10.11.3`；同刻连通性正常(8 向全通) ⇒
-      #   是**标签/登记错**（接口枚举或接线在 09-15 之后换过），**不是**功能故障。
-      #   ⚠ 另见本段下方 A-C 的 note —— 那条 note 当年**记反了**，一并更正。
-      - {station: C, tb_pci: "0000:c8:00.6", iface: thunderbolt0, ip: 10.10.11.3, peer: B}
+      - {station: A, tb_pci: "0000:c7:00.5", iface: thunderbolt0, ip: 10.10.13.1, peer: B}
+      - {station: B, tb_pci: "0000:c8:00.5", iface: thunderbolt0, ip: 10.10.13.2, peer: A}
 
-  - name: A-C
-    cidr: 10.10.12.0/24
-    mtu: 9000
-    note: "★ 2026-09-29 更正: 原注写『C 的 A-C 段落在 thunderbolt0』——**记反了**；实测 C 的 A-C 段在 **thunderbolt1**（B-C 段才在 thunderbolt0）"
-    ends:
-      - {station: A, tb_pci: "0000:c7:00.5", iface: thunderbolt1, ip: 10.10.12.1, peer: C}
-      - {station: C, tb_pci: "0000:c8:00.5", iface: thunderbolt1, ip: 10.10.12.3, peer: A}
+# 历史（三角环，2026-09-15 ~ 2026-12-15；回退时恢复为三段）:
+#   B-C 10.10.11.0/24: B c8:00.5(原 c8:00.6) 10.10.11.1 ↔ C c8:00.6 10.10.11.3  (mtu 9000)
+#   A-C 10.10.12.0/24: A c7:00.5 10.10.12.1 ↔ C c8:00.5 10.10.12.3             (mtu 9000)
+#   旧 A-B 10.10.10/24: B 端曾在 c8:00.5；2026-12-14 换线后落 c8:00.6。
+#   2026-12-16 复核：C 站已无 thunderbolt 接口（仅 eno1 LAN）；A/B 两段均 UP、MTU 1500、
+#   双向 ping 通；A 仍有历史遗留静态路由 10.10.11.0/24 via 10.10.10.2（无对端，不登记为判据）。
 
 # ── 跨段主备回程路由 (D-5) ────────────────────────────────────────
-# 只登记**非直连段**的路由; B 无此项(它直连 A 与 C)。
-routes:
-  - station: A
-    dst: 10.10.11.0/24          # B-C 段 (A 不在其上 → 需要中转)
-    primary: {via: 10.10.12.3, metric: 102}    # 经 C (直连, A-C 段)
-    backup:  {via: 10.10.10.2, metric: 200}    # 经 B (直连, A-B 段)
-  - station: C
-    dst: 10.10.10.0/24          # A-B 段 (C 不在其上 → 需要中转)
-    primary: {via: 10.10.12.1, metric: 102}    # 经 A (直连, A-C 段)
-    backup:  {via: 10.10.11.1, metric: 200}    # 经 B (直连, B-C 段)
+# 当前 A-B 双缆无第三段 ⇒ 无跨段路由要求（三角环回退时恢复 A/C 主备路由登记）。
+routes: []
 
-# ── 跨段主路由生效性 (缺主路由时的真实症状就出在这两条) ────────────
-cross_checks:
-  - {from: A, to: 10.10.11.3, why: "A→C 的 B-C 段地址; 走主路由(经 C 直连)应通"}
-  - {from: C, to: 10.10.10.1, why: "C→A 的 A-B 段地址; 2026-09-15 曾因缺回程路由 100% 丢包"}
+# ── 跨段主路由生效性（三角环回退时恢复）────────────────────────────
+cross_checks: []
 
 # ── LAN 管理面 (ssh/scp 控制面真值) — ADR-0006, 2026-09-16 ────────
 # 为什么单列一段: 上面三段是 USB4 直连数据面, 而**控制面(ssh/scp)走的是 LAN** —— 两者的

@@ -16,11 +16,12 @@ import os
 import re
 import sys
 import time
+import json
 import socket
 
 import paramiko
 
-from cluster_const import STATIONS, STATION_PORT, SSH_TIMEOUT
+from cluster_const import STATIONS, STATION_PORT, SSH_TIMEOUT, STRIXFOLD_MODELS
 
 # ── SSH 层 ─────────────────────────────────────────────
 # 主机名解析缓存 —— 性能关键 (2026-09-14 实测):
@@ -141,6 +142,9 @@ def probe_station(st: str, with_list: bool = True) -> dict:
     # A 站等是 unsloth studio / LM Studio 进程 —— 它们**不响应 /health**(404) 且**非 systemd
     # 单元**, 于是"引擎已加载成功"被误判成"加载失败/未加载"。改为: 监听端口 + 从进程
     # 命令行提取真实模型名 (兼容 `--model path` / `-m path`), 对三套引擎统一。
+    # ★ 2026-12-16 (ADR-0018): 追加 StrixFold 双机 pair 探测（A 站 18080 /health 带
+    #   model=dsv41；两站进程 comm 分别 tensorfold-nati / tf-dsv41-lanes）。仅在命中
+    #   dsv41 或进程时覆盖 loaded，不影响既有 8080 引擎识别。
     ok, out = ssh_run(st, (
         f"ss -ltn 2>/dev/null | grep -c ':{port}'; "
         "printf '|MODEL|'; "
@@ -148,14 +152,18 @@ def probe_station(st: str, with_list: bool = True) -> dict:
         "| grep -v grep | grep -oE '(--model[ =][^ ]+| -m [^ ]+)' | head -1; "
         # ★ 2026-10-22: 容器化引擎 (halogen) 的进程 cmdline 没有 --model (用 --checkpoint),
         #   旧探测只能回 "(未加载)"。引擎自己的 /health 带 model 字段 ⇒ 作为第二真值源。
-        f"printf '|HEALTH|'; curl -s -m5 http://127.0.0.1:{port}/health 2>/dev/null"))
+        f"printf '|HEALTH|'; curl -s -m5 http://127.0.0.1:{port}/health 2>/dev/null; "
+        "printf '|STRIX|'; curl -s -m5 http://127.0.0.1:18080/health 2>/dev/null; "
+        "printf '|SXPS|'; ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes | sort -u"))
 
     if not ok:
         result["llama"] = "UNREACHABLE"
         return result
     result["reachable"] = True
     listen_part, _, rest = out.partition("|MODEL|")
-    mod_part, _, health_part = rest.partition("|HEALTH|")
+    mod_part, _, hp = rest.partition("|HEALTH|")
+    health_part, _, hx = hp.partition("|STRIX|")
+    strix_health, _, sxps_part = hx.partition("|SXPS|")
     listening = (listen_part.strip().splitlines()[-1] if listen_part.strip() else "0").strip()
     mod = (mod_part or "").strip()
     # READY 判定 (2026-09-15 修): 不能只看 STATION_PORT(8080) —— 部分模型的 conf 用
@@ -176,6 +184,29 @@ def probe_station(st: str, with_list: bool = True) -> dict:
         # 第二真值源: 引擎 /health 的 model 字段 (halogen / studio 等不带 --model 的形态)。
         m = re.search(r'"model"\s*:\s*"([^"]+)"', health_part or "")
         result["loaded"] = m.group(1) if m else "(未加载)"
+    # ★ StrixFold pair（A=rank0 / B=rank1；配置来自 cluster_const.STRIXFOLD_MODELS）
+    roles = [x.strip() for x in (sxps_part or "").splitlines() if x.strip()]
+    strix_role = ("rank0" if "tensorfold-nati" in roles else
+                  ("rank1" if "tf-dsv41-lanes" in roles else ""))
+    strix_ready = False
+    if strix_health:
+        try:
+            hj = json.loads(strix_health.strip())
+        except ValueError:
+            hj = None
+        if isinstance(hj, dict) and hj.get("status") == "ok":
+            mid = hj.get("model")
+            mids = hj.get("model_ids") or []
+            if any(str(sp.get("model_id", "")) in ([mid] if mid else []) + list(mids)
+                   for sp in (STRIXFOLD_MODELS or {}).values()):
+                strix_ready = True
+    if strix_ready or strix_role:
+        result["strixfold"] = {"ready": strix_ready, "role": strix_role}
+        if result["llama"] != "READY":
+            result["llama"] = "READY"
+        if not mod and not re.search(r'"model"\s*:\s*"([^"]+)"', health_part or ""):
+            suffix = " rank1" if (strix_role == "rank1" and not strix_ready) else ""
+            result["loaded"] = "dsv41 (StrixFold%s)" % suffix
     if not with_list:
         result["list"] = "(skipped)"
         return result

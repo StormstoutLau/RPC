@@ -57,8 +57,13 @@ def _own(*lines):
 
 
 def _st_out(bind="", ubind="", towner="", uowner=""):
-    """合成一次合并 ssh 的输出：**cfg 三站同**（否则 (a) 会因三站不一致先红），其余段按需。"""
-    cfg = "\n".join(f"{'a' * 16}  {p}" for p in R.WATCHED)
+    """合成一次合并 ssh 的输出：**cfg 三站同**（否则 (a) 会因三站不一致先红），其余段按需。
+
+    ★ 2026-12-16 同步 STATION_CMD 现状：`sha256sum … | cut -c1-16` 每行只输出 16 位哈希
+    （不含路径），WATCHED 有 2 个文件 ⇒ 两行；settings.json 的 per-station 基线由
+    judge() 把 `_agent_runtime_doc` 桩成空（本测试只考端口对账，不考凭据基线）。
+    """
+    cfg = "\n".join("a" * 16 for _ in R.WATCHED)
     return ("\n[cfg]\n" + cfg + "\n[conf]\n\n[bind]\n" + bind + "\n\n[ubind]\n" + ubind
             + "\n\n[towner]\n" + towner + "\n\n[uowner]\n" + uowner + "\n")
 
@@ -77,16 +82,20 @@ def judge(port_entries, ubind="", uowner="", bind="", towner=""):
     fake.ROUTE, fake.RPC_MODELS = {}, set()
     fake.ssh_run = lambda st, cmd, timeout=90, strict=False: (True, outs.get(st, ""))
     saved = (sys.modules.get("cluster"), S._net_doc, S._plugins_doc,
-             S.load_inventory, S._port_entries)
+             S.load_inventory, S._port_entries, S._agent_runtime_doc)
     sys.modules["cluster"] = fake
     S._net_doc = lambda: {}
     S._plugins_doc = lambda: {}
     S.load_inventory = lambda: ({}, {})
     S._port_entries = lambda: port_entries
+    # 2026-12-16 同步 check_stations (a)：settings.json 改为 per-station sha 基线核对，
+    # 本测试只管端口段位对账 ⇒ 把基线文档桩成空（避免依赖实时 inventory 值）。
+    S._agent_runtime_doc = lambda: {}
     try:
         return R.check_stations({})
     finally:
-        old_cluster, S._net_doc, S._plugins_doc, S.load_inventory, S._port_entries = saved
+        (old_cluster, S._net_doc, S._plugins_doc, S.load_inventory,
+         S._port_entries, S._agent_runtime_doc) = saved
         if old_cluster is None:
             sys.modules.pop("cluster", None)
         else:

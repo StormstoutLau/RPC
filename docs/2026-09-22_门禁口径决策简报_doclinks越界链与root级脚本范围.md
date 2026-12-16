@@ -1,6 +1,7 @@
 ---
 id: rpc-decisions-2026-09-22-doclinks-root-scripts
 type: decision-brief
+version: 1.0
 status: 已裁定并实施（2026-09-22）
 date: 2026-09-22
 depends: [d6-agent-standard-OPEN-ISSUES, rpc_check]

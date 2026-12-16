@@ -44,6 +44,8 @@ ops/lm-download/*.sh      text eol=lf
 # systemd 单元（scp 到 /etc/systemd/system/）
 ops/*.service          text eol=lf
 ops/*.timer            text eol=lf
+# 2026-12-16 (ADR-0019): StrixFold 访问面 socket 单元
+ops/*.socket           text eol=lf
 
 # ============================================================================
 # 2026-10-19：【改判】`archive/**` 与 `tests/b5q/**` 的 **`.sh`** 纳入射程

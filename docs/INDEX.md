@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **297** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **309** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -27,6 +27,8 @@
 | [ADR-0015: 飞书远程操作桥接引入（受控常驻例外）](../adr/ADR-0015-飞书远程操作桥接引入.md) | `ADR-0015` | adr | accepted | 2026-10-30 |
 | [ADR-0016: 引擎产物溯源重建、rpc_protocol 归一与 v1.0.0 暂缓升级](../adr/ADR-0016-引擎产物溯源重建与v1.0.0暂缓升级.md) | `ADR-0016` | adr | accepted | 2026-11-17 |
 | [ADR-0017: D7 规则级拦截「转硬拒」的可触发终点（唯一开关点 + 零误报毕业）](../adr/ADR-0017-D7灰度信封转硬拒的可触发终点.md) | `ADR-0017` | adr | proposed | 2026-12-13 |
+| [ADR-0018: StrixFold 引擎引入与 DeepSeek-V4.1-Flash-1214 纳入统一管理（分阶段 A/B）](../adr/ADR-0018-StrixFold引擎引入与1214统一纳管.md) | `ADR-0018` | adr | accepted | 2026-12-16 |
+| [ADR-0019: StrixFold 阶段 B — Agent 接入面、观测适配与互斥加固](../adr/ADR-0019-StrixFold阶段B-Agent接入面观测适配与互斥加固.md) | `ADR-0019` | adr | accepted | 2026-12-16 |
 
 ## docs/
 
@@ -77,6 +79,8 @@
 | [2026-12-10 Vulkan 引擎三站切换与旧版退役执行方案](2026-12-10_Vulkan引擎三站切换与旧版退役执行方案.md) | `—` | docs | — | — |
 | [2026-12-10 三站模型同质化（DeepSeek / GLM / dspark / MTP / MiniLM）](2026-12-10_三站模型同质化.md) | `—` | docs | — | — |
 | [2026-12-11 GLM-5.3-Flash mainline 引擎回归主线](2026-12-11_GLM-5.3-Flash-mainline引擎回归主线.md) | `—` | docs | — | — |
+| [2026-12-14 三站内核与系统版本升级评估](2026-12-14_三站内核与系统版本升级评估.md) | `ops-kernel-os-upgrade-assess-2026-12-14` | assessment | done | 2026-12-14 |
+| [StrixFold 1214 运维卫生 / 升级回滚 / 故障演练 Runbook](2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md) | `—` | docs | — | — |
 | [Agent CLI 技术选型调研（opencode / Claude Code / Pi / Hermes / 其他）](Agent-CLI技术选型调研_20260909.md) | `—` | docs | — | — |
 | [Agent生态升级与多智能体协作架构调研](Agent生态升级与多智能体协作架构调研.md) | `docs-agent-ecosystem-research` | research | research | 2026-09-02 |
 | [Agent跨项目调用标准与迁移复用调研](Agent跨项目调用标准与迁移复用调研.md) | `docs-agent-cross-project-research` | research | historical | 2026-09-05 |
@@ -157,6 +161,13 @@
 | [GLM-5.3-Flash-Coder-RCO-152E 剪枝量化版调研与 A 站单机实测](research/2026-12-02_GLM-5.3-Flash-RCO-152E剪枝量化调研与A站实测.md) | `research-glm53-rco152e-2026-12-02` | research | done | 2026-12-02 |
 | [StrixFold 在本集群的部署可行性调研与方案](research/2026-12-11_StrixFold本集群部署可行性调研与方案.md) | `research-strixfold-2026-12-11` | research | done | 2026-12-11 |
 | [strix-halo-engine-lab 在本集群的部署可行性调研](research/2026-12-11_strix-halo-engine-lab本集群部署可行性调研.md) | `research-strix-halo-engine-lab-2026-12-11` | research | done | 2026-12-11 |
+| [StrixFold 兼容 GLM-5.3-Flash 与 MiniMax M3.1 的可行性调研](research/2026-12-15_StrixFold兼容GLM-5.3与MiniMax-M3.1可行性调研.md) | `research-strixfold-port-glm5-minimax-2026-12-15` | research | done | 2026-12-15 |
+| [cafonez/GLM-5.3-Flash-Strix-128GB-GGUF 本集群单机部署可行性调研](research/2026-12-15_cafonez-GLM-5.3-Flash-Strix-128GB单机部署可行性调研.md) | `research-glm53-strix128-cafonez-2026-12-15` | research | done | 2026-12-15 |
+| [2026-12-16_C站双halogen共存_Qwen3.8-Flash-Next与Qwen4-35B内存评估](research/2026-12-16_C站双halogen共存_Qwen3.8-Flash-Next与Qwen4-35B内存评估.md) | `research-c-halogen-coexist-qwen4-2026-12-16` | research | done | 2026-12-16 |
+| [2026-12-16_Hermes去留与免费Agent-CLI及NousPortal调研](research/2026-12-16_Hermes去留与免费Agent-CLI及NousPortal调研.md) | `research-hermes-retire-free-agent-cli-nous-portal-2026-12-16` | research | done | 2026-12-16 |
+| [2026-12-16_StrixFold-1214统一纳管调研与方案](research/2026-12-16_StrixFold-1214统一纳管调研与方案.md) | `research-strixfold-1214-unified-mgmt-2026-12-16` | research | done | 2026-12-16 |
+| [2026-12-16_StrixFold-1214阶段B深入调研](research/2026-12-16_StrixFold-1214阶段B深入调研.md) | `research-strixfold-1214-stage-b-2026-12-16` | research | done | 2026-12-16 |
+| [2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析](research/2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析.md) | `research-master-session-cross-station-hetero-review-2026-12-16` | research | done | 2026-12-16 |
 | [station-bin 脚本密钥脱敏影响并列清单（2026-09-13）](security/2026-09-13_station-bin_密钥脱敏影响清单.md) | `—` | docs | — | — |
 | [安全处置：密钥轮换清单（2026-09-13）](security/2026-09-13_密钥轮换清单.md) | `—` | docs | — | — |
 | [OpenRouter 多账户配额分配与调配 —— 方案设计（2026-09-21）](security/2026-09-21_OpenRouter多账户配额分配与调配设计.md) | `—` | docs | — | — |
@@ -281,6 +292,7 @@
 | [算子层优化方案设计 (gfx1151 Vulkan / 双机 RPC + 单机双路径)](../spec/operator-optimization/DESIGN.md) | `—` | spec | — | — |
 | [双机推理服务化与编排框架调研](../spec/operator-optimization/research/双机推理服务化与编排框架调研.md) | `—` | spec | — | — |
 | [模型路径统一方案 A（2026-09-09）](../spec/operator-optimization/research/模型路径统一方案A_20260909.md) | `—` | spec | — | — |
+| [运维度量口径（CALIBERS）](../spec/ops-metrics/CALIBERS.md) | `—` | spec | — | — |
 | [审查验收 Checklist：原始评审 P1 四条修复](../spec/review-p1-remediation/CHECKLIST.md) | `review-p1-remediation-CHECKLIST` | design | accepted | 2026-10-27 |
 | [设计文档：原始评审 P1 四条修复](../spec/review-p1-remediation/DESIGN.md) | `review-p1-remediation-DESIGN` | design | draft | 2026-10-27 |
 | [实施文档：原始评审 P1 四条修复](../spec/review-p1-remediation/IMPLEMENTATION.md) | `review-p1-remediation-IMPLEMENTATION` | design | draft | 2026-10-27 |
@@ -306,7 +318,7 @@
 | [RPC 串行跨链问题的社区优化调研](../spec/rpc-optimization/research/RPC串行跨链社区优化调研.md) | `—` | spec | — | — |
 | [llama.cpp RPC 协议瓶颈专项调研](../spec/rpc-optimization/research/RPC协议瓶颈调研.md) | `—` | spec | — | — |
 | [C 站（seaviv）安装与配置落档](../spec/station-c/DEPLOYMENT.md) | `—` | spec | — | — |
-| [TRACKER](../spec/upstream-tracker/TRACKER.md) | `—` | spec | — | — |
+| [上游跟踪台账：当前生产模型的上游状态 + 引擎基线（单一真源）](../spec/upstream-tracker/TRACKER.md) | `—` | spec | — | — |
 | [ADR-<NNNN>: <决策标题>](../spec/vulkan-version-control/ADR_TEMPLATE.md) | `ADR-<NNNN>` | adr | proposed | YYYY-MM-DD |
 | [审查验收 Checklist：Vulkan 后端版本控制](../spec/vulkan-version-control/CHECKLIST.md) | `vulkan-version-control-CHECKLIST` | design | pending | 2026-08-27 |
 | [审查验收 Checklist：<feature_name>](../spec/vulkan-version-control/CHECKLIST_TEMPLATE.md) | `<feature-kebab>-CHECKLIST` | design | pending | YYYY-MM-DD |

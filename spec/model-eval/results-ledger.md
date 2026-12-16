@@ -640,3 +640,139 @@ a3 通过 (0.70710678/same, 108.5s) / b2 通过 (-0.1575/rho, 34.1s) / a1 良好
 | **max**（模板默认） | 6/10 | 6/10 | **≥15,327**（截断下界） | ≥9.3× |
 
 **结论**: low/high 在 5 题上质量不可区分（均 10/10），low 成本最低；max 在固定预算下 4 个样本截断（C2 两跑 8192、A1/G1 各一跑 4096），只完成 6/10。⇒ **默认 low · high 按需 · max 须显式 ≥16k `max_tokens`**。⚠ low 在更难/长程任务上的深度未测，不能外推为“全局等价于 max”。
+
+## 能力基线 A/B: halogen v2 stock vs v2-abliterated (2026-11-06, B 站)
+
+**目的**: 无审查权重（`Quat3rnion/halogen-qwen3.8-flash-next-v2-abliterated` r2）升生产前的**质量门**，补 `O-182` 未测的「能力基准」。
+**同口径**: 同镜像 `0.18.18` · 同 `qwen38-flash-next-ngram.hgn` / tokenizer · ctx 32768 / 1 slot / KV8 / prompt cache 0 · temperature 0 · `chat_template_kwargs.enable_thinking=false`（实测 `reasoning_tokens=0`）。唯一变量 = checkpoint。
+**套件**: 19 题**确定性判分**（数学 5 / 指令 2 / JSON 2 / 代码 4（沙箱执行单测）/ 长上下文 2（约 3k 与 8k 字符）/ 摘要 1 / 翻译 1 / 多轮记忆 1）。运行器 [capbench.py](./capbench.py)；原始 JSONL [evidence/2026-11-06_halogen-capbench-prod-vs-abliterated.jsonl](./evidence/2026-11-06_halogen-capbench-prod-vs-abliterated.jsonl)。
+
+| 臂 | 通过 | 失败项 | 备注 |
+|---|---|---|---|
+| **stock v2 `.hgn`**（8731 生产） | **18/19** | `math-crt`（答 23，正确 17） | 其余全过；单题耗时 0.1–4.8 s |
+| **v2-abliterated r2**（8741） | **18/19** | `math-crt`（答 53，正确 17） | 其余全过；耗时同档 |
+
+**结论**: 两臂**通过集合完全一致**（18/19，唯一失败项相同）⇒ **本套件无可测能力差异**；但不能外推为「能力无损」。
+**未测（如实）**: 公开基准（GPQA/HumanEval+/LiveCodeBench）· rubric 概念/证明题（`domain_matrix` 准入档）· 真实工具执行 · >8k 长上下文 · 并发。**射程**: 单轮确定性短任务，思考关闭。
+
+## Qwen4-35B-A3B × halogen 0.22.2 实测台账（2026-12-07/08）
+
+**目的**: 记录 Qwen4-35B-A3B 官方档与社区 abliterated 档在 A 站的加载、吞吐、1M ctx 与量化画像；分析正文见 [MODEL-SOURCING 附录 J](./MODEL-SOURCING-2026-09.md)。上游支持状态见 [TRACKER](../upstream-tracker/TRACKER.md) §1.24 / §1.26。
+**口径**: A 站 Ryzen AI Max+ 395（128 GB，gfx1151）；halogen `0.22.2`（digest `sha256:78003979…a3767`）。测试时停生产 `0.20.7`，测完恢复；B/C 未动；未改 inventory / 路由 / symlink。
+**资产**: 官方 `qwen4-35b-a3b-ht4.hgn` 18,395,858,880 B（sha256 `77fe2562…`）· `qwen4-35b-a3b-ht4-ngram.hgn` 20,480,459,136 B（`a26a3cbd…`）· drafter 55,716,032 B · vision 893,196,800 B。社区 abliterated checkpoint 18,395,858,880 B（`11782ee7…`）· IQ4_NL ngram 11,520,258,368 B（`b78de57f…`）。
+
+### 配置
+
+| 组 | checkpoint | ctx | slots | pool | max_tok | 其他 |
+|---|---|---:|---:|---:|---:|---|
+| 官方 256k | `qwen4-35b-a3b-ht4.hgn` | 262,144 | 4 | 524,288 | 32,768 | vision on |
+| 官方 64 并发 | 同上 | 262,144 | 64 | 393,216 | 32,768 | vision off |
+| 官方 1M | 同上 | 1,048,576 | 4 | 1,048,576 | 16,384 | vision off，无 `HALOGEN_ROPE_YARN` |
+| abliterated | `qwen4-35b-a3b-ht4-abliterated.hgn` | 262,144 | 1 | 262,144 | — | `HALOGEN_CK_OVERLAY=none`，vision off |
+
+### 官方档吞吐
+
+| 项目 | 结果 |
+|---|---:|
+| prefill 8,194 tok | 3,583 t/s |
+| prefill 32,551 tok | 3,388 t/s |
+| prefill 65,051 tok | 3,076 t/s |
+| prefill 129,980 tok | 2,806 t/s |
+| prefill 259,906 tok | 2,539 t/s |
+| prefill 991,236 tok（1M） | 1,907 t/s（519.74 s，pool 95%） |
+| decode 512 tok 计数型 ×3 | 165.6 / 169.2 / 166.8 t/s（engine）；161.2 / 164.5 / 162.1 t/s（wall） |
+| draft 接受（512 tok） | 71.4% / 73.2% |
+| decode 1,024 tok 技术说明 ×2 | 93.2 / 106.1 t/s（engine）；84.4 / 94.8 t/s（wall） |
+| draft 接受（1,024 tok） | 56.6% / 56.9% |
+| 64 并发总吞吐 | 549.0 t/s（每流 8.6 t/s，64/64 成功，约 29.8 s） |
+| 8 并发总吞吐 | 339.0 t/s（每流 42.4 t/s） |
+| 32 并发总吞吐 | 502.6 t/s（每流 15.7 t/s） |
+| 视觉 64×64 红图 | “red” 2/2；首轮 prefill 1,038 t/s、decode 114 t/s |
+
+**1M 启动与内存**: 权重 17.1 GiB + KV pool 24.9 GiB + working 5.7 GiB ≈ **47.5 GiB**（日志值）；ngram 19.1 GiB 走文件缓存，不常驻。991k prompt 时 pool 991,744 / 1,048,576 = 95%，RAM 余 87 G，GTT 33.2 G。
+
+### abliterated 档吞吐
+
+| 项目 | 结果 |
+|---|---:|
+| prefill 8k | 3,609 t/s |
+| prefill 32k | 3,282 t/s |
+| prefill 64k | 2,983 t/s |
+| prefill 128k | 2,726 t/s |
+| prefill 256k | 2,448 t/s |
+| decode 512 tok | 132.1 / 134.4 / 136.5 t/s |
+| draft 接受（512 tok） | 73.9% / 74.6% / 76.5% |
+| decode 1,024 tok | 93.7 / 96.7 t/s |
+| draft 接受（1,024 tok） | 61.3% / 63.6% |
+| 功能烟测 | 文本补全 / 数学 / JSON / Python / 中文 / 工具调用 / 思考均通过 |
+| 视觉 | 无 vision tower，`vision=false` |
+
+### 量化画像（A 站 0.22.2 `halogen inspect`）
+
+| 对象 | 结果 |
+|---|---|
+| 官方 checkpoint | 1,687 张量，18.40 GB，35.90B 参数，**4.10 bpw**；FFN `ht4-pk16` 4.00 bpw；norms `q8g64` 8.50 bpw；部分小张量 bf16/f16 |
+| 官方 ngram | `fp8g`，1 张量，20.48B 参数，20.48 GB，**8.00 bpw** |
+| abliterated checkpoint | 18.40 GB，35.90B 参数，**4.10 bpw**（同格式，不同权重） |
+| abliterated ngram | `iq4nl`，20.48B 参数，11.52 GB，**4.50 bpw** |
+
+### 判定与约束
+
+- **官方 Qwen4 是生产级路径**：0.22.2 文本/视觉/MTP/1M 全部跑通；1M 为原生，无需 YaRN。
+- **量化档只有 4-bit HT 一档**：官方没有 Q8/BF16 `.hgn`；`halogen quant` 无精度选项；`convert` 只支持 Flash-Next GGUF。
+- **q8 ngram 已是默认**：官方 ngram 为 FP8 8.00 bpw；社区自量化成品（`calibration-ngram`）为 IQ4_NL 4.50 bpw；`halogen quant` 无精度选项，不能选更高精度。
+- **不能与 Flash-Next 1M 共存**：Qwen4 1M 约 47.5 GiB，Flash-Next 1M 约 99 GiB GTT，合计超 128 GB。
+- **非严格同口径**：官方与 abliterated 的 decode 差异（165–169 vs 132–136）受权重、drafter 接受率、slot 数影响，不能归因于 ngram 位宽。
+
+### 证据
+
+- A 站 `/data/backup/model-eval-2026-12-07/qwen4-halogen/`：`text-256k.jsonl` · `text-1m.jsonl` · `conc-64slots.jsonl` · `vision-256k.jsonl` · `server-64slots.log` · `server-1m.log` · inspect JSON。
+- A 站 `/data/backup/model-eval-2026-12-07/qwen4-abliterated/`：`text.jsonl` · `quality.jsonl` · `server.log` · `inspect.json` · `sha256.txt`。
+- 未实测项见 [MODEL-SOURCING 附录 J.7](./MODEL-SOURCING-2026-09.md)。
+
+## MiniMax-M2.7 Vulkan 引擎 A/B（A 站，2026-12-10）
+
+> 口径：A 站单机，`MiniMax-M2.7` UD-IQ4_XS（约 101G），`-ngl 99 -fa on -t 16 --parallel 1`，单请求冷预填，`cache_prompt=false`。E1 实测；结论见 [MODEL-SOURCING 附录 L](./MODEL-SOURCING-2026-09.md)，操作记录见 [2026-12-10 文档](../../docs/2026-12-10_M2.7-Vulkan引擎升级AB与128k单站OOM.md)。
+
+### 环境
+
+| 项 | 值 |
+|---|---|
+| 旧引擎 | `/opt/llama.cpp`，`0.6.0-dev`，2026-10-11 构建 |
+| 新引擎 | `/opt/llama.cpp-m27-d521ac52`，master `d521ac52`，`1.1.1-dev`；含 #33170/#34030/#33172，Vulkan `top_k_mask` 存在 |
+| 旧 HIP（生产） | `/home/scott-lau/.unsloth/llama.cpp`，`0.3.0-dev` build 10715，`92cedc867`，2026-09-03 |
+| 新 HIP | `/opt/llama.cpp-hip-b13099`，`1.1.1-dev` build 13099，`9a903c6eb`，Unsloth `b13099-mix-fd2a566`（2026-12-10） |
+| 模型 | `/data/models/gguf/lmstudio-community/MiniMax-M2.7-GGUF/UD-IQ4_XS/MiniMax-M2.7-UD-IQ4_XS-00001-of-00004.gguf` |
+| 站 | A，124 GiB UMA |
+
+### 32k
+
+| 引擎 | prompt_n | prefill t/s | decode t/s | decode tokens |
+|---|---:|---:|---:|---:|
+| 旧 Vulkan | 29,607 | 44.38 | 15.30 | 128 |
+| 新 Vulkan | 29,607 | **182.32** | 14.97 | 128 |
+| 旧 HIP（生产） | 29,607 | 143.07 | 7.45 | 128 |
+| 新 HIP | 29,607 | **201.97** | 7.70 | 128 |
+
+- Vulkan：prefill **+310.8%**（约 4.1×）；decode −2.1%（噪声）。
+- HIP：prefill **+41.2%**（143.07 → 201.97）；decode +3.3%（7.45 → 7.70，基本不变）。
+- 新 HIP vs 新 Vulkan：prefill **+10.8%**；decode **−48.6%**（Vulkan 约 2×）。
+- prefill 排序：新 HIP 201.97 > 新 Vulkan 182.32 > 旧 HIP 143.07 > 旧 Vulkan 44.38。
+- 加载三者均约 77 s；新 HIP 加载后 available ≈12G（旧 HIP ≈20G，自动 fit `n_ubatch=2048`）。
+
+### 128k
+
+| 引擎 | 结果 |
+|---|---|
+| 旧 | 加载失败：RADV 连续 1 GiB 分配失败，进程退出 |
+| 新 | 加载触发全局 OOM；内核 2026-12-10 18:18:57 oom-kill，A 主机失联；18:28 重启 |
+
+- 根因：101G 权重 + 128k KV + compute buffer > 124G UMA。
+- 旧引擎在分配阶段失败；新引擎触发 kernel global OOM，desktop/SSH 一并被杀。
+- 未完成 128k 请求；禁止单站重试。
+
+### 证据
+
+- `/data/backup/model-eval-2026-12-10/m27-engine-ab/`：`old-32k-r50.jsonl` · `new-32k-r50.jsonl` · `hip-old-32k-r50.jsonl` · `hip-new-32k-r50.jsonl` · `hip-old-32k.log` · `hip-new-32k.log` · `old-128k.log` · `new-128k.log` · `old-boot-oom.log` · `summary.txt`。
+- 新引擎：`/opt/llama.cpp-m27-d521ac52`（Vulkan）、`/opt/llama.cpp-hip-b13099`（HIP，Unsloth `b13099-mix-fd2a566`）；均未改生产 symlink/conf。
+- 生产恢复：A halogen 0.20.7 / 1M / 4 slots，`/health=200`；B/C 均 200。

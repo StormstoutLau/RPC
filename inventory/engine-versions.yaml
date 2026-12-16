@@ -1,0 +1,100 @@
+# 引擎产物台账（2026-11-17 立）
+#
+# 为什么需要：`/opt/llama.cpp-*` 的 MANIFEST 在 2026-10-11 由 gen_manifest.sh「迁移」生成，
+#   `commit unknown` / `build_date 2026-07-02` 是**沿用 9859 的元数据**（与 23b0202a 自身
+#   二进制 mtime 2026-10-11 不符）；`rpc_protocol v4.0.1` 是注释而非实测。
+#   ⇒ 2026-11-17 已三站逐目录实测 rpc_protocol（`ggml-rpc-server` 启动行 `Starting RPC server vX.Y.Z`），
+#     并完成：① 23b0202a 的 9 行头部按实物重建（[md5] 段原样，三站同一 MANIFEST）；
+#     ② glm5next 第 11 行 rpc 单行更正；③ v0.7.0 该行更正；
+#     ④ 退役 91f6a6cf（归档 /data/backup/llama-cleanup-20261117，三站 tar 各 24 MB + sha256）。
+#   ⚠ 23b0202a 的 commit 仍是「声明」（tarball 无 .git，二进制自报 unknown）⇒ provenance_gap 保留。
+#   ⇒ 「79 条 MD5 全绿」只证明文件没坏，不证明产物是谁。本表把「目录名 / 落档 / MANIFEST」
+#   三方对齐，并显式登记存量证据缺口（provenance_gap），由门禁 `engine-manifest` 对账。
+#
+# 判据（ops/rpc_stations.py 的 check_engine_manifest）：
+#   (1) 三站目录集 == 本表 dirs
+#   (2) 三站 /opt/llama.cpp symlink 一致且 == current
+#   (3) MANIFEST 的 commit/version/build_date 与本表一致（provenance_gap ⇒ WARN）
+#   (4) build_date 必须 ≥ 二进制 mtime（自洽）；不满足且未登记 provenance_gap ⇒ FAIL
+#
+# status 口径：
+#   verified             MANIFEST 自洽（commit/version/build_date 齐全且与产物一致）
+#   verified-partial     关键字段可核，但 cmake_flags 等缺失
+#   unverified-provenance 自述缺 commit 或日期与产物不符；证据只来自目录名/落档
+#   variant              变体引擎（glm5next / v0.7.0 实验档），不参与生产切换
+version: 1
+
+current: llama.cpp-master-d521ac52
+
+# 2026-12-10 退役：上一生产版 23b0202a 已从三站 /opt 删除；
+# 保留一份到主控站 E:\LLM Model\llama.cpp-master-23b0202a.tar.gz（sha256 见下）。
+# 回滚路径：9859（门禁基线）或从该 tar 恢复到三站 /opt 后再切 symlink。
+# 2026-12-11 退役：glm5next-20260928 变体引擎三站 /opt 已删除（GLM 生产已回主线，
+# 见 docs/2026-12-11_GLM-5.3-Flash-mainline引擎回归主线.md）；未留 tar，
+# 源码仍在 B 站 ~/src/llama.cpp-glm5next-upstream（175M）可按需重建。
+archived:
+  - dir: llama.cpp-master-23b0202a
+    commit: 23b0202a
+    version: "0.6.0-dev"
+    rpc_protocol: v8.0.0
+    archived_to: "E:\\LLM Model\\llama.cpp-master-23b0202a.tar.gz"
+    sha256: 6f572f1a1c7f319d56535ffdf22b180f3800df1bac727e97aafb773076995410
+    date: "2026-12-10"
+    note: "三站目录已删除（WebUI 与 API 产物完整打包，25,856,541 B）"
+
+retired:
+  - dir: llama.cpp-glm5next-20260928
+    version: "0.4.1-dev"
+    rpc_protocol: v7.0.0
+    date: "2026-12-11"
+    note: "GLM 变体引擎；三站 /opt 目录直接删除（73M×3），未留 tar；
+           源码保留 B 站 ~/src/llama.cpp-glm5next-upstream + ~/build/llama-glm5next"
+
+dirs:
+  llama.cpp-9859:
+    commit: 4fc4ec554
+    version: "9859"
+    build_date: "2026-07-02"
+    rpc_protocol: v4.0.1
+    role: rollback-baseline
+    status: verified-partial
+    note: "二进制 mtime 2026-07-02 01:45 与 build_date 一致；cmake_flags 未记录；rpc_protocol 2026-11-17 三站实测确认"
+
+  llama.cpp-v0.7.0-620d2225:
+    commit: 620d2225
+    version: "0.7.0-dev"
+    build_date: "2026-11-06"
+    rpc_protocol: v8.0.0
+    role: variant
+    status: unverified-provenance
+    provenance_gap: true
+    note: "commit 来自目录名；A/B 为 2026-11-06 重建（MANIFEST 仍 10-17 且 79 条 md5 全不符），
+           C 为 10-17 原产物且 RUNPATH 指构建目录（直接启动缺 libggml，需 LD_LIBRARY_PATH）；
+           rpc_protocol 2026-11-17 三站实测 v8.0.0（MANIFEST 原写 unknown，已就地更正）"
+
+  llama.cpp-dspark2-20261122:
+    commit: unknown
+    version: "1.0.0-dev"
+    build_date: "2026-11-22"
+    rpc_protocol: v10.0.0
+    role: variant
+    status: unverified-provenance
+    provenance_gap: true
+    note: "DeepSeek-V4-Flash-0731 生产 head/worker 引擎（conf 显式 pin，A/B 依赖）；
+           MANIFEST 2026-12-10 用修正版 gen_manifest.sh 在 B 站生成并三站分发
+           （54 条 md5，三站同一哈希 8ca3b402…，2026-12-10 补齐 C 站）；
+           commit 不可自证（二进制自报 unknown）；rpc_protocol 2026-12-10 A 站实测 v10.0.0；
+           2026-12-10 同质化前置：C 站补装、A/B MANIFEST 补齐"
+
+  llama.cpp-master-d521ac52:
+    commit: unknown
+    version: "1.1.1-dev"
+    build_date: "2026-12-10"
+    rpc_protocol: v11.0.0
+    role: current
+    status: unverified-provenance
+    provenance_gap: true
+    note: "三站切换候选（2026-12-10 B 站单点构建，含 #33170/#34030/#33172）；
+           commit 声明 = d521ac52（取自源 tar 名；tarball 无 .git，二进制自报 unknown）；
+           rpc_protocol 2026-12-10 A 站实测 v11.0.0；MANIFEST 79 条三站同一份、
+           tar md5 a6b5c643… 三站一致；current 切换在切换窗口（阶段 4）执行"

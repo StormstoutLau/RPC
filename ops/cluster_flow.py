@@ -30,7 +30,7 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
+    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
 )
 
 
@@ -48,8 +48,8 @@ from cluster_console import (  # noqa: E402
     disp_width as _dw, pad as _pad,
 )
 from cluster_runtime import (  # noqa: E402
-    AliasError, _station_model_ports, cmd_load, cmd_load_on, cmd_unload, estimate_load,
-    probe_metrics, resolve_alias,
+    AliasError, _station_model_ports, _strixfold_key, _strixfold_running_any,
+    cmd_load, cmd_load_on, cmd_unload, estimate_load, probe_metrics, resolve_alias,
 )
 from cluster_secrets import (  # noqa: E402
     _secrets_verdict, cmd_secrets, probe_secrets,
@@ -57,14 +57,56 @@ from cluster_secrets import (  # noqa: E402
 
 # ── e2e ────────────────────────────────────────────────
 def cmd_e2e() -> int:
-    """三站引擎在线冒烟（**按站上在跑别名各自的端口**探；无别名才回退 :8080）。
+    """三站引擎在线冒烟（按站上在跑别名各自的端口探；无别名才回退 :8080）。
 
     2026-10-29（O-179 P2-余）：原为写死 `127.0.0.1:8080` —— 单站多模型后，第二个模型绑
     18080，写死 8080 会问候**另一个模型**（或空端口），把「引擎在线」判成引擎离线。
+    ★ 2026-12-16 (ADR-0019 B-2): StrixFold pair 运行中时，A=rank0 探 :18080 /health
+      (model=dsv41)，B=rank1 以 tf-dsv41-lanes 进程判定为在线（pair 由 A 站 API 服务），
+      不再把 A/B 误报成 :8080 离线。
     exit 0 全在线；任一离线 exit 1 并提示 load。
     """
+    pair = None
+    for key, spec in (STRIXFOLD_MODELS or {}).items():
+        ok_sf, running_sf, state_sf = _strixfold_running_any(spec)
+        if ok_sf and running_sf:
+            pair = (key, spec, state_sf)
+            break
     online, offline = [], []
     for st in ("A", "B", "C"):
+        if pair and st in (pair[1].get("rank0"), pair[1].get("rank1")):
+            _key, spec, pstate = pair
+            if st == spec.get("rank0"):
+                ok, out = ssh_run(st, f"curl -s --max-time 5 {spec.get('health_url', '')}")
+                hj = None
+                if ok and (out or "").strip().startswith("{"):
+                    try:
+                        hj = json.loads(out)
+                    except ValueError:
+                        hj = None
+                mid = str(spec.get("model_id") or "")
+                alive = (isinstance(hj, dict) and hj.get("status") == "ok"
+                         and (hj.get("model") == mid or mid in (hj.get("model_ids") or [])))
+                if alive:
+                    print(f"[e2e] {st} 站 :{spec.get('port')} ✓ StrixFold rank0 在线  "
+                          f"{out.strip()[:40]}")
+                    online.append((st, spec.get("port")))
+                else:
+                    print(f"[e2e] {st} 站 :{spec.get('port')} ✗ StrixFold rank0 离线/模型不符 — "
+                          f"python ops/cluster.py load deepseek-v4-flash-1214")
+                    offline.append((st, spec.get("port")))
+            else:
+                comms = set((pstate or {}).get(st) or set())
+                alive = "tf-dsv41-lanes" in comms
+                if alive:
+                    print(f"[e2e] {st} 站 StrixFold rank1 ✓ (pair 由 {spec.get('rank0')} 站 "
+                          f":{spec.get('port')} 服务；本机 :18084 隧道)")
+                    online.append((st, 18084))
+                else:
+                    print(f"[e2e] {st} 站 StrixFold rank1 ✗ 进程 tf-dsv41-lanes 缺失 — "
+                          f"pair 不完整")
+                    offline.append((st, 18084))
+            continue
         ok_m, models = _station_model_ports(st)
         targets = sorted(set(models.values())) if (ok_m and models) else [STATION_PORT.get(st, 8080)]
         for p in targets:
@@ -124,7 +166,9 @@ def _reqlog_aggregate(recs: list, minutes: int = None) -> dict:
         recs = [r for r in recs if float(r.get("t") or 0) >= cut]
     agg = {"n": len(recs), "p_tok": 0.0, "g_tok": 0.0, "p_sec": 0.0, "g_sec": 0.0,
            "wall": 0.0, "restarts": 0, "peak_proc": 0, "peak_slots": 0,
+           "slots_known": False, "requests": 0.0, "mtp_drafted": 0.0, "mtp_accepted": 0.0,
            "cached_tok": 0.0, "decode_n": 0.0,
+           "engines": set(),
            "first": None, "last": None, "ports": set()}
     for r in recs:
         agg["p_tok"] += float(r.get("d_prompt_tokens_total") or 0)
@@ -134,9 +178,16 @@ def _reqlog_aggregate(recs: list, minutes: int = None) -> dict:
         agg["wall"] += float(r.get("dt_s") or 0)
         agg["cached_tok"] += float(r.get("d_prompt_tokens_cached_total") or 0)
         agg["decode_n"] += float(r.get("d_n_decode_total") or 0)
+        agg["requests"] += float(r.get("d_requests") or 0)
+        agg["mtp_drafted"] += float(r.get("d_mtp_drafted_total") or 0)
+        agg["mtp_accepted"] += float(r.get("d_mtp_accepted_total") or 0)
         agg["restarts"] += 1 if r.get("restart") else 0
         agg["peak_proc"] = max(agg["peak_proc"], float(r.get("requests_processing") or 0))
-        agg["peak_slots"] = max(agg["peak_slots"], float(r.get("slots_busy") or 0))
+        # StrixFold 无 /slots：只有 slots_known 非 False 的记录参与槽位统计（不伪造 0）
+        if r.get("slots_known", True) is not False:
+            agg["slots_known"] = True
+            agg["peak_slots"] = max(agg["peak_slots"], float(r.get("slots_busy") or 0))
+        agg["engines"].add(r.get("engine") or "llama")
         t = float(r.get("t") or 0)
         agg["first"] = t if agg["first"] is None else min(agg["first"], t)
         agg["last"] = t if agg["last"] is None else max(agg["last"], t)
@@ -144,6 +195,8 @@ def _reqlog_aggregate(recs: list, minutes: int = None) -> dict:
             agg["ports"].add(r["port"])
     agg["p_tps"] = round(agg["p_tok"] / agg["p_sec"], 1) if agg["p_sec"] > 0 else None
     agg["g_tps"] = round(agg["g_tok"] / agg["g_sec"], 1) if agg["g_sec"] > 0 else None
+    agg["mtp_accept_ratio"] = (round(agg["mtp_accepted"] / agg["mtp_drafted"], 3)
+                               if agg["mtp_drafted"] > 0 else None)
     # 墙钟口径 (含引擎空闲): 与主口径并列暴露, 差异由「忙占比」解释。
     # 前端会同时渲染两列, 故这里必须产出 —— 早版漏了这两个字段, 前端只能显示 '-'
     # (2026-09-15 实测: 前后端字段不一致, 页面看不出问题但值永远是空的)。
@@ -255,11 +308,24 @@ def cmd_reqlog(argv) -> int:
         if a["cached_tok"]:
             print(f"      · KV 前缀缓存命中 {a['cached_tok']:.0f} tok "
                   f"(占 prompt 的 {a['cached_tok'] / max(a['p_tok'], 1) * 100:.0f}%)")
+        slot_txt = (f"采样峰值槽占用 {a['peak_slots']:.0f}" if a.get("slots_known")
+                    else "槽占用 n/a（StrixFold 无 /slots，看峰值并发/running）")
         print(f"      · 端口 {sorted(a['ports']) or '-'} · decode 批次 {a['decode_n']:.0f} "
-              f"· 采样峰值槽占用 {a['peak_slots']:.0f}")
+              f"· {slot_txt}")
+        if a.get("engines"):
+            engs = sorted(a["engines"])
+            if "strixfold" in engs or len(engs) > 1 or engs != ["llama"]:
+                extra = ""
+                if "strixfold" in engs:
+                    extra += f" · 完成请求 {a['requests']:.0f}（request_latency_seconds_count 差分）"
+                    if a.get("mtp_accept_ratio") is not None:
+                        extra += (f" · MTP 接受 {a['mtp_accepted']:.0f}/{a['mtp_drafted']:.0f}"
+                                  f" ({a['mtp_accept_ratio'] * 100:.0f}%)")
+                print(f"      · engine {', '.join(engs)}{extra}")
     if any_rec:
-        print(f"\n  注: /metrics 实测**无 requests 计数器** (只有 requests_processing 两个 gauge), "
-              f"故不给「请求数」—— 不拿 decode 批次数冒名顶替")
+        print("\n  注: llama /metrics 无 requests 计数器（n/a）；StrixFold 用 "
+              "request_latency_seconds_count 差分给出完成请求数、mtp_* 给出 MTP 接受率；"
+              "engine 字段区分两类口径")
     return 0
 
 
@@ -382,6 +448,14 @@ def _flow_step_bench(ctx) -> tuple:
     if not ctx.get("port"):
         return False, "无引擎可测", []
     st = ctx["station"]
+    # 2026-12-16 (ADR-0019 B-2): StrixFold 无 llama timings，显式拒绝（不伪造指标）
+    try:
+        _mt = probe_metrics(st)
+        if _mt.get("engine") == "strixfold":
+            return False, ("当前引擎为 StrixFold 1214（无 llama timings）—— flow bench 不适用；"
+                           "请改用 `cluster.py reqlog` 或直接 API 计时"), []
+    except Exception:
+        pass
     body = _flow_bench_payload().replace("'", "")
     cmd = (f"curl -s -m 300 -H 'Content-Type: application/json' -d '{body}' "
            f"http://127.0.0.1:{ctx['port']}/v1/chat/completions")
@@ -403,10 +477,14 @@ def _flow_step_bench(ctx) -> tuple:
 def _flow_teardown_bench(ctx) -> tuple:
     if not ctx.get("loaded_here"):
         return True, "本 flow 未加载, 无需收尾", []
-    rc = cmd_unload()
+    # 2026-12-16 (ADR-0019 B-2): 禁止无参 cmd_unload()（会清三站）；必须按本次 alias 精确卸载
+    alias = ctx.get("alias")
+    if not alias:
+        return False, "无 alias：拒绝调用无参 cmd_unload（会清空三站，ADR-0019 B-2 防误触）", []
+    rc = cmd_unload(alias)
     st, port = _flow_find_engine()
     return (rc == 0 and port is None), \
-        f"已卸载 (rc={rc}); 复核: {'引擎已停' if port is None else f'仍在 {st}:{port}'}", []
+        f"已卸载 {alias} (rc={rc}); 复核: {'引擎已停' if port is None else f'仍在 {st}:{port}'}", []
 
 
 def _flow_verify_checks(ctx) -> tuple:
@@ -417,7 +495,7 @@ def _flow_verify_checks(ctx) -> tuple:
     except Exception as e:
         return False, f"无法导入 rpc_check ({type(e).__name__})", []
     want = ["inventory", "ports", "plugins", "aliases", "usb4", "gates", "engine",
-            "models", "stations"]
+            "models", "stations", "strixfold"]
     detail, fails = [], []
     for c in rpc_check.CHECKS:
         if c["id"] not in want:
@@ -774,7 +852,7 @@ def _flow_step_su_gate(ctx) -> tuple:
 FLOWS = {
     "verify": {
         "title": "健康引擎全项校验",
-        "desc": "复用 rpc_check 的 9 项三站断言, 一次给结论 (只读)",
+        "desc": "复用 rpc_check 的 10 项三站断言, 一次给结论 (只读; 含 strixfold)",
         "dry_default": False,      # 只读 → 默认执行
         "ledger": "metrics-log",
         "steps": [
@@ -902,6 +980,25 @@ def cmd_flow(argv) -> int:
                   + (" [--backend X]" if name == "swap" else "") + " [--go]")
             return 2
         ctx["station"] = resolve_host_alias(ctx["alias"])
+    # 2026-12-16 (ADR-0019 B-2): StrixFold pair 无 llama timings，flow bench 显式拒绝
+    if name == "bench":
+        _sf_alias = _strixfold_key(ctx.get("alias") or "")
+        _sf_live = ""
+        if not _sf_alias:
+            for _st in ("A", "B", "C"):
+                try:
+                    _mt = probe_metrics(_st)
+                except Exception:
+                    continue
+                if _mt.get("engine") == "strixfold":
+                    _sf_live = f"{_st}:{_mt.get('port')}"
+                    break
+        if _sf_alias or _sf_live:
+            print(f"\n[flow] 拒绝 bench: 目标为 StrixFold 1214 pair（{_sf_alias or _sf_live}）"
+                  f" —— 1214 无 llama timings；且 pair 跨 A+B，禁止 flow 的无参卸载收尾。\n"
+                  f"       请改用 `cluster.py reqlog sample/summary` 或直接 /v1/chat/completions 计时。\n"
+                  f"       未执行任何加载/卸载。")
+            return 2
 
     mode = "计划" if (ctx["plan_only"] or (f["dry_default"] and not ctx["go"])) else "执行"
     print(f"\n=== flow {name}: {f['title']} [{mode}] ===")
@@ -952,7 +1049,7 @@ def cmd_flow(argv) -> int:
     if name == "bench":
         crit = (f"API timings 口径 · max_tokens=128 · prompt 实测 {t.get('prompt_n', '?')} tok")
     elif name == "verify":
-        crit = "健康引擎 9 项断言全 PASS"
+        crit = "健康引擎 10 项断言全 PASS"
     elif name == "rotate":
         crit = "凭据落点/引用/权限 OK + 明文 0 命中"
     elif name == "swap":

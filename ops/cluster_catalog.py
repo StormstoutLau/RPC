@@ -30,7 +30,7 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
+    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
 )
 
 
@@ -40,14 +40,17 @@ from cluster_const import (  # noqa: E402
 from cluster_ssh import (  # noqa: E402
     _connect, ssh_run, ssh_stream, probe_station, resolve_host,
 )
+# L0 显示宽度工具（`models meta` 表格用；2026-11-17 补 —— 原缺 import 导致 NameError）
+from cluster_console import pad as _pad  # noqa: E402
 
 
 # ── models: 模型全生命周期 (2026-09-15, 方案 v2 P1-2) ──────────────
 # 模型资产在站上有**两条路径**:
-#   物理库   ~/.lmstudio/models/<repo>/<model>/    权重真正存放处
+#   物理库   ~/.lmstudio/models/<repo>/<model>/    权重真正存放处（**唯一实体**, 2026-12-15 重申）
 #   聚合视图 /data/models/gguf/<repo>/<model>      infer-load / infer-list **只扫这里**
 #     ├─ 软链 → 物理库（标准形态）
-#     └─ 真目录（本地物理存放, 同样有效）
+#     └─ 真目录（**违规形态**: 实体躺在 /data ⇒ `models list` 记为"形态漂移", 门禁 FAIL;
+#                修 = `models normalize --go`。历史注释曾写"同样有效", 2026-12-15 已纠正）
 # 只要新模型进了物理库却漏建软链, 就会"文件在、清单里看不到、也加载不了"
 # （2026-09-15 实测: B/C 站 MiniMax-M2.7、A 站 fable-5-distilled / GLM 都是此形态）。
 # 本子命令把"检测孤儿 → 自动补链 → 查真断链"串成一条链, 根治这类静默遗漏。
@@ -57,29 +60,40 @@ _MODELS_SCAN = (
     "echo '===AGG==='; find -L /data/models/gguf -mindepth 2 -maxdepth 2 -type d 2>/dev/null "
     "| sed 's|.*/gguf/||' | sort; "
     "echo '===BROKEN==='; find /data/models/gguf -mindepth 2 -maxdepth 2 -type l "
-    "! -exec test -e {} \\; -print 2>/dev/null | sed 's|.*/gguf/||' | sort"
+    "! -exec test -e {} \\; -print 2>/dev/null | sed 's|.*/gguf/||' | sort; "
+    # ★ 2026-12-15: 形态判据 —— 聚合视图里的**真目录**（实体放在 /data 上）违反"物理库唯一实体 +
+    #   聚合视图只放软链"的约定（手册 §5.7 / 方案A）。此前只查孤儿与断链, 形态漂移完全不可见,
+    #   实测 3 处（A 的 MiniMax / MiniLM、B 的 GLM）从 2026-09 一直漂到 12 月才被发现。
+    "echo '===AGGREAL==='; for d in /data/models/gguf/*/*; do "
+    "if [ -d \"$d\" ] && [ ! -L \"$d\" ]; then echo \"${d#/data/models/gguf/}\"; fi; "
+    "done 2>/dev/null | sort"
 )
 
 
 def _scan_models(st: str) -> dict:
-    """站上模型资产三视图: {phy, agg, orphans, broken}（均为相对路径 repo/model）。
+    """站上模型资产四视图: {phy, agg, orphans, broken, agg_real}（均为相对路径 repo/model）。
 
-    orphans = 物理库有、聚合视图无（→ 清单看不到、infer-load 也找不到）
-    broken  = 聚合视图里的**软链**指向不存在的目标（真断链; 注意：聚合视图里的
-              **真目录**是有效的本地物理存放, 不算断链）
+    orphans  = 物理库有、聚合视图无（→ 清单看不到、infer-load 也找不到）
+    broken   = 聚合视图里的**软链**指向不存在的目标（真断链）
+    agg_real = 聚合视图里的**真目录**（实体放在 /data ⇒ 违规形态; 2026-12-15 起进门禁）。
+               历史注释曾把它记为"同样有效"，但实测代价是：`du` 默认不跟软链 ⇒ 按 /data
+               量体积会漏掉实体在 ~/.lmstudio 的那部分；`rsync` 备份 /data 不带 -L 只会备到软链。
+               修法 = `cluster.py models normalize --go`（同盘 mv 归位 + 反向软链）。
     """
     ok, out = ssh_run(st, _MODELS_SCAN, timeout=60)
     if not ok:
         return {}
     phy_part, _, rest = out.partition("===AGG===")
-    agg_part, _, brk_part = rest.partition("===BROKEN===")
+    agg_part, _, rest2 = rest.partition("===BROKEN===")
+    brk_part, _, real_part = rest2.partition("===AGGREAL===")
     phy = [x.strip() for x in phy_part.replace("===PHY===", "").splitlines() if x.strip()]
     agg = [x.strip() for x in agg_part.splitlines() if x.strip()]
     broken = [x.strip() for x in brk_part.splitlines() if x.strip()]
+    agg_real = [x.strip() for x in real_part.splitlines() if x.strip()]
     aset = set(agg)
     return {"phy": phy, "agg": agg,
             "orphans": [x for x in phy if x not in aset],
-            "broken": broken}
+            "broken": broken, "agg_real": agg_real}
 
 
 def _link_model(st: str, rel: str, dry: bool = False) -> str:
@@ -111,6 +125,35 @@ def _prune_link(st: str, rel: str, dry: bool = True) -> str:
     ok, out = ssh_run(st, f"if [ -L '{p}' ] && [ ! -e '{p}' ]; then rm -f '{p}' && echo 'removed '"
                           f"$(readlink '{p}' 2>/dev/null || echo '(已删)'); else echo 'skip 非死链'; fi")
     return f"{rel}: {(out or '').strip()}"
+
+
+def _normalize_model(st: str, rel: str, dry: bool = True) -> str:
+    """把聚合视图里的**真目录**归位物理库, 再在原路径建反向软链（2026-12-15）。
+
+    为什么需要: `_prune_link` 只删死链、`_link_model` 只补孤儿, 都修不了"实体躺在
+    `/data/models/gguf` 上"这一形态 ⇒ 2026-09 方案A 一次性迁移后本应有此动作, 缺了它就会复发
+    （实测 A 的 MiniMax/MiniLM、B 的 GLM 又漂回真目录）。
+
+    安全性（站上双重断言, 不靠调用方）:
+      · 源必须是**真目录**（`[ -d ] && [ ! -L ]`）—— 已经是软链就 skip;
+      · 目标物理库路径**必须不存在** —— 否则 `mv` 会把源塞进已存在的目录里（嵌套), 拒绝执行;
+      · 同盘 rename (`/data` 与 `$HOME` 实测同一文件系统) ⇒ 不复制数据、原子、秒级;
+      · `mv` 与 `ln -s` 在**同一条 ssh**里串行, 中间窗口仅毫秒级。
+    """
+    src = f"/data/models/gguf/{rel}"
+    owner = rel.split("/", 1)[0]
+    phy = f"$HOME/.lmstudio/models/{rel}"
+    if dry:
+        return f"[dry-run] {rel}: mv {src} → {phy} && ln -s {phy} {src}"
+    cmd = (f"set -e; "
+           f"[ -d '{src}' ] && [ ! -L '{src}' ] || {{ echo 'SKIP 源不是真目录'; exit 3; }}; "
+           f"[ -e \"{phy}\" ] && {{ echo 'SKIP 物理库目标已存在'; exit 4; }}; "
+           f"mkdir -p \"$HOME/.lmstudio/models/{owner}\"; "
+           f"sudo -n mv '{src}' \"{phy}\"; "
+           f"sudo -n ln -s \"{phy}\" '{src}'; "
+           f"ls -ld '{src}' | sed 's/  */ /g'; readlink -f '{src}'")
+    ok, out = ssh_run(st, cmd, timeout=600)
+    return f"{rel}: {(out or '').strip() if ok else '失败: ' + (out or '').strip()}"
 
 
 # ── meta: 模型元数据 (已抽至 cluster_model.py, 阶段 1c 拆分) ──────────────
@@ -163,7 +206,18 @@ _VER_SCAN = (
     "echo '===LMS==='; grep -m1 -oE '\"version\": \"[^\"]+\"' "
     "/opt/LM-Studio/resources/app/package.json 2>/dev/null; "
     "echo '===OC==='; opencode --version 2>/dev/null | head -1; "
-    "echo '===KERN==='; uname -r"
+    "echo '===KERN==='; uname -r; "
+    # 2026-12-16 (ADR-0019 B-2): StrixFold 1214 部署/pin 版本（仅 pair 节点 A/B 有 deploy）
+    "echo '===STRIX==='; "
+    "if [ -f /opt/strixfold/deploy/current/DEPLOY.json ]; then "
+    "python3 -c \"import json; d=json.load(open('/opt/strixfold/deploy/current/DEPLOY.json')); "
+    "print('deploy_commit='+str(d.get('commit',''))); "
+    "print('deploy_tree='+str(d.get('tree',''))); "
+    "print('deploy_created='+str(d.get('created_utc','')))\" 2>/dev/null; "
+    "sha256sum /etc/strixfold/pair-1214.conf 2>/dev/null | awk '{print \"conf_sha256=\" $1}'; "
+    "B=/data/models/tf-port/inputs-tp2-nixlab1214-307f7d7c/inputs_manifest.json; "
+    "[ -f \"$B\" ] && sha256sum \"$B\" | awk '{print \"bundle_sha256=\" $1}'; "
+    "else echo NOT_DEPLOYED; fi"
 )
 
 
@@ -226,7 +280,21 @@ def probe_versions(st: str) -> dict:
         m = re.search(r'"version":\s*"([^"]+)"', lms)
         d["lmstudio"] = m.group(1) if m else "?"
     d["opencode"] = (_seg("OC", "KERN").splitlines() or ["?"])[0].strip()
-    d["kernel"] = (_seg("KERN", None).splitlines() or ["?"])[0].strip()
+    d["kernel"] = (_seg("KERN", "STRIX").splitlines() or ["?"])[0].strip()
+    # 2026-12-16 (ADR-0019 B-2): StrixFold 部署/pin
+    stx = {"deployed": False}
+    for line in _seg("STRIX", None).splitlines():
+        line = line.strip()
+        if line == "NOT_DEPLOYED":
+            stx = {"deployed": False}
+            break
+        if "=" in line:
+            k, _, v = line.partition("=")
+            if k in ("deploy_commit", "deploy_tree", "deploy_created",
+                     "conf_sha256", "bundle_sha256") and v.strip():
+                stx[k] = v.strip()
+                stx["deployed"] = True
+    d["strixfold"] = stx
     return d
 
 
@@ -258,6 +326,14 @@ def cmd_versions(argv) -> int:
         print(f"  LM Studio                     {d.get('lmstudio','?')}")
         print(f"  opencode                      {d.get('opencode','?')}")
         print(f"  内核                          {d.get('kernel','?')}")
+        stx = d.get("strixfold") or {}
+        if stx.get("deployed"):
+            print(f"  StrixFold 1214 (pair)         deploy {str(stx.get('deploy_commit',''))[:12]} · "
+                  f"conf {str(stx.get('conf_sha256',''))[:12]} · "
+                  f"bundle {str(stx.get('bundle_sha256',''))[:12]}"
+                  + (f" · created {stx.get('deploy_created')}" if stx.get("deploy_created") else ""))
+        else:
+            print("  StrixFold 1214 (pair)         — (未部署；仅 A/B pair 节点)")
     # 漂移比对
     print("\n=== 一致性检查 ===")
     for field, getter in (("RPC commit", lambda d: d.get("rpc", {}).get("commit")),
@@ -280,6 +356,28 @@ def cmd_versions(argv) -> int:
         elif "/" in str((rows.get(st) or {}).get("md5", "")):
             print(f"  ⚠ {st} 站 完整性有失败项: {(rows.get(st) or {}).get('md5')}"
                   f" → 引擎文件被改动或升级未同步 (查 cluster.py versions 明细)")
+    # 2026-12-16 (ADR-0019 B-2): StrixFold A/B 一致性 + 对 STRIXFOLD_MODELS pin
+    sf_spec = next(iter((STRIXFOLD_MODELS or {}).values()), {})
+    sf_fields = (("deploy_commit", "deploy"), ("conf_sha256", "conf"), ("bundle_sha256", "bundle"))
+    for field, label in sf_fields:
+        vals = {st: (rows.get(st) or {}).get("strixfold", {}).get(field)
+                for st in ("A", "B")
+                if ((rows.get(st) or {}).get("strixfold") or {}).get("deployed")}
+        vals = {k: v for k, v in vals.items() if v}
+        if not vals:
+            continue
+        pin = str(sf_spec.get(field) or "")
+        if len(set(vals.values())) == 1:
+            got = next(iter(vals.values()))
+            if pin and got == pin:
+                print(f"  ✓ StrixFold {label:<6} A/B 一致且 == STRIXFOLD_MODELS pin ({got[:12]}…)")
+            elif pin:
+                print(f"  ⚠ StrixFold {label:<6} A/B 一致但 ≠ pin: 站上 {got[:16]}… / pin {pin[:16]}…")
+            else:
+                print(f"  ✓ StrixFold {label:<6} A/B 一致 ({got[:12]}…)")
+        else:
+            print("  ⚠ StrixFold %-6s **漂移** %s" % (
+                label, " / ".join(f"{k}={str(v)[:12]}…" for k, v in sorted(vals.items()))))
     return 0
 
 
@@ -422,19 +520,20 @@ def _cmd_models_meta(stations) -> int:
 
 
 def cmd_models(argv) -> int:
-    """cluster.py models {list|orphan|link|prune|verify|meta|fetch} [--station A|B|C] [--go]
+    """cluster.py models {list|orphan|link|prune|normalize|verify|meta|fetch} [--station A|B|C] [--go]
 
-    list   三站模型资产概览（物理库 / 聚合视图 / 孤儿 / 断链 计数）
-    orphan 只列孤儿与断链详情（诊断用）
-    link   给孤儿补软链（默认 dry-run, 加 --go 才写入; 可 --station 限定单站）
-    prune  清理死链（默认 dry-run, 加 --go 才写入）
-    verify 断链检查 + 主 gguf 可读性抽验（gguf-meta）
-    meta   模型元数据表: 原生 ctx / 量化(含来源) / 站上 conf 加载参数 (P1-6)
-    fetch  下发站上 `lm-download@<任务>` 下载任务（默认只出计划, --go 才下发; 见 _cmd_models_fetch）
+    list      三站模型资产概览（物理库 / 聚合视图 / 孤儿 / 断链 / 形态漂移）
+    orphan    只列孤儿、断链与形态漂移详情（诊断用）
+    link      给孤儿补软链（默认 dry-run, 加 --go 才写入; 可 --station 限定单站）
+    prune     清理死链（默认 dry-run, 加 --go 才写入）
+    normalize 把聚合视图里的**真目录**归位物理库并建反向软链（默认 dry-run, 加 --go 才写入）
+    verify    断链检查 + 主 gguf 可读性抽验（gguf-meta）
+    meta      模型元数据表: 原生 ctx / 量化(含来源) / 站上 conf 加载参数 (P1-6)
+    fetch     下发站上 `lm-download@<任务>` 下载任务（默认只出计划, --go 才下发; 见 _cmd_models_fetch）
     """
     act = (argv[0] if argv else "list").lower()
-    if act not in ("list", "orphan", "link", "prune", "verify", "meta", "fetch"):
-        print("用法: cluster.py models {list|orphan|link|prune|verify|meta|fetch} "
+    if act not in ("list", "orphan", "link", "prune", "normalize", "verify", "meta", "fetch"):
+        print("用法: cluster.py models {list|orphan|link|prune|normalize|verify|meta|fetch} "
               "[--station A|B|C] [--go]")
         return 1
     if act == "fetch":          # fetch 自带参数解析（repo + 多个文件 + --mirror/--dir/--name）
@@ -450,18 +549,20 @@ def cmd_models(argv) -> int:
     if act == "meta":
         return _cmd_models_meta(stations)
 
-    total_orphan = total_broken = 0
+    total_orphan = total_broken = total_real = 0
     for st in stations:
         m = _scan_models(st)
         if not m:
             print(f"[cluster] {st} 站: 扫描失败")
             continue
         orp, brk = m["orphans"], m["broken"]
+        real = m.get("agg_real") or []
         total_orphan += len(orp)
         total_broken += len(brk)
+        total_real += len(real)
         if act == "list":
             print(f"[cluster] {st} 站: 物理库 {len(m['phy'])} / 聚合视图 {len(m['agg'])} / "
-                  f"孤儿 {len(orp)} / 断链 {len(brk)}")
+                  f"孤儿 {len(orp)} / 断链 {len(brk)} / 形态漂移 {len(real)}")
         elif act == "orphan":
             print(f"\n=== {st} 站 ===")
             print(f"  孤儿（物理库有、聚合视图无 → 清单看不到）: {len(orp)}")
@@ -470,6 +571,16 @@ def cmd_models(argv) -> int:
             print(f"  断链（软链目标不存在）: {len(brk)}")
             for x in brk:
                 print(f"    ✗ {x}")
+            print(f"  形态漂移（聚合视图是真目录, 应为软链）: {len(real)}")
+            for x in real:
+                print(f"    ✗ {x}")
+        elif act == "normalize":
+            if not real:
+                print(f"[cluster] {st} 站: 聚合视图无真目录, 无需归一")
+                continue
+            print(f"[cluster] {st} 站: 待归一 {len(real)} 个" + ("" if do_go else "（dry-run, 加 --go 执行）"))
+            for x in real:
+                print("    " + _normalize_model(st, x, dry=not do_go))
         elif act == "link":
             if not orp:
                 print(f"[cluster] {st} 站: 无孤儿, 无需补链")
@@ -503,8 +614,10 @@ def cmd_models(argv) -> int:
                 for line in (out or "").splitlines():
                     print(f"    {line.strip()}")
     if act in ("list", "orphan"):
-        print(f"\n[cluster] 合计: 孤儿 {total_orphan} / 断链 {total_broken}"
-              + ("   → 用 `cluster.py models link --go` 修复孤儿" if total_orphan else "   ✓ 无遗漏"))
+        print(f"\n[cluster] 合计: 孤儿 {total_orphan} / 断链 {total_broken} / 形态漂移 {total_real}"
+              + ("   → 用 `cluster.py models link --go` 修复孤儿" if total_orphan else "")
+              + ("   → 用 `cluster.py models normalize --go` 修复形态漂移" if total_real else "")
+              + ("   ✓ 无遗漏" if not (total_orphan or total_broken or total_real) else ""))
     return 0
 
 
@@ -530,11 +643,14 @@ def _fetch_plan(repo, files, base, dl_dir, mirror):
     ★ 为什么**必须走本通道**：`hf-mirror` 无 Xet 端点 ⇒ `hf download` 回落常规 HTTP ⇒ 撞 HF 的
       **>50 GB 常规下载上限**（ADR-0010 已实测踩过）；本单元是 aria2c `--max-connection-per-server=16
       --split=16 --min-split-size=64M --continue=true` 分段并行 + 断点续传（净速 ≈ hf-mirror 单流的 11×）。
-    ★ `DL_DIR` 缺省落在**聚合视图** `/data/models/gguf/<owner>/<repo>`，与既有落点约定一致（手册 §5.7）。
+    ★ `DL_DIR` 缺省落在**物理库** `~/.lmstudio/models/<owner>/<repo>`（2026-12-15 改）——
+      与手册 §5.7 / 方案A 的"物理库唯一实体 + 聚合视图只放软链"一致；下载完成后跑
+      `cluster.py models link --go` 建聚合视图软链。此前缺省直写 `/data/models/gguf/...`，
+      正是 2026-09 归一后又长出真目录（A 的 MiniMax、B 的 GLM）的结构性原因。
     """
     owner, _, rname = repo.partition("/")
     rname = rname or owner
-    dl = dl_dir or f"/data/models/gguf/{owner}/{rname}"
+    dl = dl_dir or f"/home/{SERVICE_USER}/.lmstudio/models/{owner}/{rname}"
     host = "https://huggingface.co" if mirror == "hf" else "https://hf-mirror.com"
     out = []
     for i, f in enumerate(files, 1):
@@ -627,6 +743,8 @@ def _cmd_models_fetch(argv) -> int:
                 break
     if ok_all:
         print(f"\n[models fetch] 已下发 ✓  进度: journalctl -u {LM_DL_UNIT}<任务> -f")
+        print(f"[models fetch] 下载完成后跑 `cluster.py models link --go` 建聚合视图软链"
+              f"（缺省落点在物理库 ~/.lmstudio/models，聚合视图只放软链）")
     return 0 if ok_all else 1
 
 

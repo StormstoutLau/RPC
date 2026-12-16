@@ -110,8 +110,12 @@ python ops/cluster.py versions      # 三站引擎指纹 + MANIFEST 全量 md5su
 # 保留最近 2 个版本目录（<ver> + 9859），更旧的删除（变体目录 glm5next-* 另计，见 §6 校正）
 sudo rm -rf /opt/llama.cpp-<旧旧版本>
 # 更新 提速调研报告.md / 分布式推理.md 的版本记录
+# ★ 2026-11-17 起：同步 inventory/engine-versions.yaml（新目录 / current / commit / build_date / provenance_gap）
+#   写 MANIFEST 时**不得**沿用旧 build_date / cmake_flags（gen_manifest.sh 迁移模式的坑）；
+#   新引擎若 commit 仍为 unknown ⇒ 先在台账登记 provenance_gap: true 并在 DEVELOPMENT-LOG 记明
 # 收尾必跑: 门禁 backend 断言会核「回滚基线 9859 三站在位 + /opt 后端 = Vulkan + 单站引擎 = HIP」
 python ops/rpc_check.py --only backend     # 或 ops\rpc.ps1 check -Only backend
+python ops/rpc_check.py --only engine-manifest   # 台账 ↔ 产物 ↔ 自述 四方对账（2026-11-17 新增）
 ```
 
 > **回滚基线由门禁守护（2026-09-17 起）**：`ops/rpc_check.py` 的 `backend` 断言核
@@ -132,6 +136,20 @@ python ops/rpc_check.py --only backend     # 或 ops\rpc.ps1 check -Only backend
 > 供 Nemotron 3.5 Super VL（其支持在 **`tools/mtmd/models/nemotron-omni.cpp`**，文本主干仍 `nemotron_h_moe`）使用。
 > 2026-10-17 于 B 站构建并分发三站：tar md5 `108222ecc374ca4ed4890332db228a56`（三站一致）·
 > MANIFEST 79 条 `md5sum -c` 全通过 · **`/opt/llama.cpp` symlink 未动**（仍指 `master-23b0202a`）。命名取 `<label>-<sha>`。
+>
+> ⚠ **2026-11-17 更新（6 项 → 5 项 = symlink + 4 目录）**：`llama.cpp-master-91f6a6cf` 已归档退役并删除
+> （`/data/backup/llama-cleanup-20261117/`，三站 tar 各 24 MB + sha256；B 站 `~/src`/`~/build` 的源码与构建保留）。
+> 同批完成：`23b0202a` 的 9 行头部按实物重建（commit/version/build_date/toolchain/cmake_flags/rpc_protocol，
+> `[md5]` 段未动，三站同一哈希 `1ed309d3…`）；`glm5next` 第 11 行 rpc 更正为 `v7.0.0`（行数不变）；
+> `rpc_protocol` 字段统一为**裸版本号**（证据说明放首行注释与台账）。
+> 现存：`llama.cpp`(symlink→`23b0202a`) · `9859` · `23b0202a` · `glm5next-20260928` · `v0.7.0-620d2225`。
+> `v0.7.0` 的 A/B 为 11-06 重建、C 为 10-17 原产物，MANIFEST 未重建（待 v1.0.0 影子验证后决定退役或统一）。
+>
+> ⚠ **2026-12-12 更新（5 项 → 4 项 = symlink + 3 目录）**：`glm5next-20260928` 已随 GLM 回归主线退役并删除
+> （三站 `sudo rm -rf /opt/llama.cpp-glm5next-20260928`，73M×3，**未留 tar**；源码仍在 B 站
+> `~/src/llama.cpp-glm5next-upstream` + `~/build/llama-glm5next`）；`23b0202a` 已于 12-10 退役（E 盘 tar）。
+> 现存：`llama.cpp`(symlink→**`master-d521ac52`**) · `9859`（回滚基线） · `dspark2-20261122`（DS 现役） ·
+> `v0.7.0-620d2225`（无活跃引用，仅历史 `.bak` 提及）。详见 [engine-versions.yaml](../../inventory/engine-versions.yaml) 的 `retired` 段。
 
 **回滚**（分钟级，I5 不变式保障旧目录仍在）：
 ```bash

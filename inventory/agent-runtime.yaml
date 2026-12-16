@@ -1,0 +1,143 @@
+# agent 运行面真值：MCP server / claude settings 权限 / 飞书桥接（2026-11-04）
+#
+# 为什么叫「运行面」而不叫 mcp.yaml：本表要管的是 agent 真正拿到的能力面，三个面同源：
+#   A. `~/.claude.json` 的 `mcpServers` —— 装/删/改一个 server 此前无真值（`stations` 的 (a) 只比
+#      `settings.json` 与 `opencode.jsonc`，MCP 配置不在射程）。
+#   B. `~/.claude/settings.json` 的 `permissions` —— **三站逐字节同构也挡不住的风险**：
+#      若三站一起加 `defaultMode: bypassPermissions` 或 `allow: ["mcp__*"]`，(a) 的 sha256 仍一致，
+#      等于"改得一致"被当成"改得对"。本段把它变成可判的语义真值。
+#   C. 飞书桥接的 `work_dir` / `mode` / `allowed_tools` / `disallowed_tools` —— 只能靠人读 config.toml
+#      与运行中 argv（2026-11-02「无 write」排查即由此而来）。
+#
+# 判据 = `ops/rpc_check.py`（全量）的 `stations` (a)/(j)/(k)/(l) 段：
+#   (a) `~/.claude/settings.json` **逐站 sha256** ↔ `claude.settings_sha256`（2026-11-17 起；
+#       Web 切换 Claude Code 入口后自动同步该站 sha）
+#       `~/.config/opencode/opencode.jsonc` **逐站 sha256** ↔ `opencode.sha256`（2026-12-16 起；
+#       统一管理页可逐站切换 agent 默认模型，Web 写 config 后自动同步本表该站 sha）
+#   (j) 逐站 `.mcpServers`（**剔除 env**，比 name/type/command）↔ `stations`
+#   (k) 逐站 `settings.json` 的 `.permissions` ↔ `claude.settings_permissions`
+#   (l) 桥接 `[bcfg]/[bproc]` ↔ `bridge`（含 work_dir/mode/白名单；有会话时用 argv 复核）
+#
+# ⚠ 本文件是**对账基线**，权威源仍在站上；改站上配置必须同步改这里，否则门禁红。
+# ⚠ 刻意**不比 MCP 的 args**：args 会随 fetch 的 UA 等调参变化，逐字比对必然误报；
+#   要防的是「同名不同入口」（实测 paper-search 三站分别是网关 / ~/.local/bin / 专用 venv）。
+version: 1
+
+# ── opencode.jsonc 逐站 sha256 基线（2026-12-16, ADR-0019 D3/B-1；2026-12-16 改逐站）──
+# 原 (a) 只要求"三站一致"；2026-12-16 起按 **逐站 sha256** 对账。
+# 原因：统一管理页可逐站切换 opencode 默认模型（写 opencode.jsonc 的 model 字段）⇒ 三站
+# 文件可有意不同；Web 切换后自动同步本表对应站的完整 sha256。
+# 当前内容：新增 `strixfold` provider（baseURL http://127.0.0.1:18084/v1，模型 dsv41，
+# limit.context=1000000 / output=16384）；默认 model 仍 opencode/nemotron-3-ultra-free。
+opencode:
+  sha256:
+    A: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
+    B: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
+    C: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
+
+# ── claude settings.json 的权限面（三站逐字节同构，语义按站核对）────────────
+# 实读（2026-11-04）：只有 `allow`，**没有 `deny` / `defaultMode`**。
+# 注意 `mcp__MCP_DOCKER` 在 B/C 也出现 —— settings.json 是三站同一份，属"文件级同构"，
+# 不代表该站装了那个 server（server 是否存在于 `stations` 段判）。
+claude:
+  # ── settings.json 指纹（per-station，2026-11-17）────────────────────────
+  # 为什么不再要求"三站逐字节一致"：该文件的 `env` **本就按用途分站** ——
+  #   2026-12-16 实读：A/C = 120000 / 32000；B = 1000000 / 16384（1M 档与 claude-1214 wrapper 对齐）
+  # 旧判据只比"三站是否同构" ⇒ 会把有意分站判成漂移；语义面（权限/白名单）仍由 (k)/(l) 判。
+  # ⚠ 改站上 settings.json 必须同步本表，否则 `stations` 红；Web 切换 Claude 入口会自动同步。
+  settings_sha256:
+    A: be2f6ca726f7f9b120969feaa3643346f9ca65bc1cfa937c31ed35a06cf64649
+    B: d291364de549859ce55c187e6199fb89470e299315782e00cc09f0ee13eb1b94
+    C: be2f6ca726f7f9b120969feaa3643346f9ca65bc1cfa937c31ed35a06cf64649
+  settings_permissions:
+    allow:
+      - WebFetch
+      - mcp__fetch__fetch
+      - mcp__paper-search
+      - mcp__MCP_DOCKER
+    deny: []
+    defaultMode: null
+  # 2026-12-16: 统一管理页 Claude Code 入口 profile（逐站切换；仅改 settings.json env 三项：
+  #   ANTHROPIC_BASE_URL / CLAUDE_CODE_MAX_CONTEXT_TOKENS / CLAUDE_CODE_MAX_OUTPUT_TOKENS，
+  #   不动 permissions / apiKeyHelper / modelOverrides / model；切换后自动同步上方逐站 sha）
+  profiles:
+    halogen:
+      label: 本地 halogen (:8731)
+      base_url: http://127.0.0.1:8731
+      context_tokens: {A: 120000, B: 1000000, C: 120000}
+      output_tokens: {A: 32000, B: 16384, C: 32000}
+      hint: 需本站 Qwen halogen 已加载（:8731）
+    strixfold:
+      label: StrixFold 1214 (:18084)
+      base_url: http://127.0.0.1:18084
+      context_tokens: 1000000
+      output_tokens: 16384
+      hint: 需 A+B pair 运行（三站经 :18084）
+  # 2026-12-16 (ADR-0019 D3/B-1): 显式 opt-in 1214 的包装命令（不改 settings.json）
+  # 部署件仓库副本 = ops/station-bin/claude-1214；一致性由 gates 的 STATION_BINS 逐站 md5 判
+  wrapper:
+    path: /usr/local/bin/claude-1214
+    source: ops/station-bin/claude-1214
+    target: http://127.0.0.1:18084
+    context_tokens: 1000000
+    output_tokens: 16384
+
+stations:
+  A:
+    fetch:
+      type: stdio
+      command: /home/scott-lau/tools/mcp-fetch/venv/bin/mcp-server-fetch
+    MCP_DOCKER:
+      type: stdio
+      command: docker
+      note: "Docker MCP Gateway：--servers paper-search,arxiv-mcp-server（args 不比对）"
+  B:
+    fetch:
+      type: stdio
+      command: /home/scott-lau/tools/mcp-fetch/venv/bin/mcp-server-fetch
+    paper-search:
+      type: stdio
+      command: /home/scott-lau/.local/bin/paper-search-mcp
+  C:
+    fetch:
+      type: stdio
+      command: /home/scott-lau/tools/mcp-fetch/venv/bin/mcp-server-fetch
+    paper-search:
+      type: stdio
+      command: /home/scott-lau/tools/mcp-paper/venv/bin/paper-search-mcp
+
+# ── StrixFold 1214 访问面基线（2026-12-16, ADR-0019 D1/D2/B-1）────────────
+# 三站统一 loopback:18084 → A:18080；常驻例外已由 ADR-0019 显式枚举（见 ADR 与 ports.yaml 18084）
+#   A: strixfold-relay.socket + strixfold-relay.service（systemd-socket-proxyd 按连接激活）
+#   B/C: strixfold-tunnel.service（ssh -N -L 127.0.0.1:18084:127.0.0.1:18080 → A）
+strixfold_access:
+  url: http://127.0.0.1:18084
+  provider: strixfold
+  model: dsv41
+  tunnel:
+    A: [strixfold-relay.socket, strixfold-relay.service]
+    B: [strixfold-tunnel.service]
+    C: [strixfold-tunnel.service]
+
+# ── 飞书桥接权限面（ADR-0015 常驻例外首例；ADR-0019 另增 StrixFold 隧道/转发例外）──
+# 现状读数（2026-11-04）：unit = /etc/systemd/system/rpc-bridge.service；
+#   ExecStart = /usr/bin/cc-connect -config /home/scott-lau/.cc-connect/config.toml（User=scott-lau）。
+#   `[projects.agent.options]` 里 work_dir / mode / 两套白名单均在此文件。
+# `mode` 在 config 里是 `dontAsk`，运行时 argv 是 `--permission-mode dontAsk`（有会话时核对）。
+# ★ **MCP 的真实边界**：settings.json 的 allow 里已有 3 条 `mcp__*`，而 CLI 的 `--allowedTools`
+#   只做"加白"，不做"排除" ⇒ 单靠桥接白名单**不能**保证 MCP 不可用。故 `disallowed_tools` 必须
+#   显式覆盖本站在用的 MCP server 前缀（B 站 = fetch / paper-search）。
+#   若将来 B 站新增 server，覆盖率判据会红 —— 那时要么补 deny，要么在 ADR-0015 重新裁定。
+bridge:
+  station: B
+  unit: rpc-bridge
+  config: /home/scott-lau/.cc-connect/config.toml
+  work_dir: /home/scott-lau/work
+  mode: dontAsk
+  allowed_tools: [Read, Grep, Glob, Bash, Write, Edit]
+  disallowed_tools: [WebSearch, WebFetch, mcp__fetch, mcp__paper-search]
+  # `mcp__MCP_DOCKER` 不在 deny 列表：B 站没有该 server（`stations.B` 只有 fetch/paper-search），
+  #   覆盖率判据会跳过"本站不存在的 server"；若真装上，判据会要求补 deny。
+  mcp:
+    policy: deny
+    why: "手机端是远程控制面；MCP 无逐工具最小授权；fetch/search 是出网面；当前无消费方"

@@ -153,6 +153,8 @@ C 站复验 `ars.broken=0`、`ars.source=yes`，与 A 站逐项对齐（169/16/4
 
 ## 6. A 站 Hermes Agent 插件生态盘点（2026-09-10）
 
+> **现状注记（2026-12-16）**：Hermes 已按方案 1 三站完整卸载（`~/.hermes` 等已删除，见 [Hermes 去留调研](../../docs/research/2026-12-16_Hermes去留与免费Agent-CLI及NousPortal调研.md) §3.1）；本节为当时盘点记录，保留作历史参考。
+
 > **版本**: Hermes Agent v0.21.1 (2026.9.7)，安装目录 `~/.hermes/hermes-agent`，Python 3.11(uv 托管)
 > **定位**: Hermes 是本机群的 Agent 编排层候选（区别于 opencode/claude 的会话 CLI）。本节盘点其自带插件/技能生态，判断与「本机推理 + 反幻觉工作流」的契合度。
 > **状态**: 盘点完成 ｜ 插件/技能均为 **builtin（内置）默认未启用**，未做启用接入

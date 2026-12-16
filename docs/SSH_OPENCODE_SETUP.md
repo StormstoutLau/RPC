@@ -1,3 +1,12 @@
+---
+id: docs-ssh-opencode-setup
+type: runbook
+version: 1.0
+status: superseded（拓扑与版本已过时；现行见三机手册）
+date: 2026-07-30
+updated: 2026-11-18
+---
+
 # SSH + opencode 远程调用配置排查记录
 
 > 日期: 2026-07-30

@@ -24,6 +24,9 @@
 | conf-lib.sh          | /usr/local/bin/conf-lib.sh          | **conf 读写共享库**（P1 #4；双引号+转义+原子写，`infer-load` source） |
 | conf-get             | /usr/local/bin/conf-get             | conf 读取 CLI 薄壳（`conf-get <file> <key>`；`rpc_check` 权重存在性检查用） |
 | cluster-watchdog     | /usr/local/bin/cluster-watchdog     | 双机 health 看门狗（60s oneshot；A/B 两站仅 `PEER` 不同：A=192.168.10.32 / B=192.168.10.33，管理 LAN） |
+| claude-1214          | /usr/local/bin/claude-1214          | **Claude Code 显式 opt-in 1214 包装命令**（ADR-0019 D3，三站同内容；`--settings` 覆盖 `ANTHROPIC_BASE_URL=127.0.0.1:18084`/1M/16k；不改 `settings.json`；`STATION_BINS` md5 对账） |
+| llama-mem-precheck   | /usr/local/bin/llama-mem-precheck   | **拉起前内存预检**（O-196；由 `llama-serve-instance` 调用；97=内存不足/98=已知 No-Go 128k 单站；三站同构，`STATION_BINS` md5 对账） |
+| reqlog               | /usr/local/bin/reqlog               | 请求/时延/token 采样式日志（ADR-0019 B-2：支持 llama 与 StrixFold `tensorfold:` 指标；无 /slots 不伪造槽；`STATION_BINS` md5 对账） |
 
 ## 站上一致性
 
@@ -117,6 +120,12 @@ git 操作（`checkout` / `stash pop` / `reset --hard`）都会把文本文件�
 **实测**（B 站 gpt-oss-20b @ llama-single）：关时到期只演练不卸 ✓；在途请求判定
 `在途=1 busy槽=1 Δtok=78.0 → 活跃` 未卸 ✓；真开后由 timer **62s** 自动卸载
 （`idle 60s ≥ 3s`，GTT 12.5G → 0.3G）✓。细节见 `docs/2026-09-15_统一管理入口_深入分析与优化方案_v2.md` §A.6 P2-5。
+
+> **StrixFold 1214 pair 不参与 TTL（文档约束，ADR-0019 D5/B-4，2026-12-16）**：`cluster-ttl` 只认
+> `llama-server`/`flash_serve`，**不识别** `tensorfold-native`/`tf-dsv41-lanes`；pair-aware TTL **未实现**，
+> 三站默认 `TTL_ENABLED=0` 且 `cluster-ttl.timer` 为 `disabled`。`cluster.py ttl status` / Web 仅**只读**
+> 显示 pair 角色（`StrixFold rank0/rank1`，`人工管理`）。**开启任何站（尤其 A/B pair 节点）的 TTL 前，
+> 必须先实现 pair-aware TTL 并另裁（修订 ADR-0019 D5）**；不得把「无引擎」误读为 pair 已被 TTL 管理。
 
 ## 双机 RPC 回退修复记录（2026-09-15）
 

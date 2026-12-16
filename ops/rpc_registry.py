@@ -13,9 +13,9 @@ from rpc_protocol import (
     check_input_provenance, check_projects, check_promotion, check_u1_identity,
 )
 from rpc_docs import (
-    check_adr, check_derived_view, check_determinism, check_doc_status, check_doclinks,
-    check_executor_trace, check_ledger_status, check_md_tables, check_model_families,
-    check_spec_untested,
+    check_adr, check_derived_view, check_determinism, check_doc_frontmatter, check_doc_index,
+    check_doc_status, check_doclinks, check_executor_trace, check_ledger_status, check_md_tables,
+    check_model_families, check_research_index, check_spec_untested,
 )
 from rpc_d6 import (
     check_capability_inventory, check_conclusion_ledger, check_evidence, check_inbox,
@@ -27,8 +27,9 @@ from rpc_governance import (
     check_secrets, check_sensitivity, check_shell_strict, check_station_layout, check_syntax,
 )
 from rpc_stations import (
-    check_aliases, check_backend, check_engine, check_gates, check_halogen_assets, check_impact,
-    check_models, check_plugins, check_ports, check_stations, check_usb4,
+    check_aliases, check_backend, check_engine, check_engine_manifest, check_gates,
+    check_halogen_assets, check_impact, check_models, check_plugins, check_ports,
+    check_stations, check_strixfold, check_usb4,
 )
 
 if not CHECKS:
@@ -105,6 +106,18 @@ if not CHECKS:
      "fix": "资源移动/改名后, 文档里的相对链接要跟着改 (注意别写重前缀: spec/<x>/ 里是 "
             "`../y` 不是 `../spec/y`, 引 docs/ 是 `../../docs/z`); 确有不可修的登记 DOCLINK_ALLOW; "
             "⚠ 报『豁免未命中 N』= 那条例外**已不再需要** ⇒ **把它从 DOCLINK_ALLOW 删掉**（D6-P0-2 防腐化）"},
+    {"id": "doc-index", "title": "文档索引新鲜（生成物）", "fn": check_doc_index, "quick": True,
+     "fix": "运行 `py ops/rpc_doc_index.py --write` 重生成 docs/INDEX.md（**禁止手工编辑**）；"
+            "若仍失败，先修 front-matter / 文件读取错误，再跑 `py ops/rpc_check.py --only doc-index`"},
+    {"id": "doc-frontmatter", "title": "文档元数据 / 记录命名", "fn": check_doc_frontmatter, "quick": True,
+     "fix": "P1: `docs/` 的**活文档**必须带五键 front-matter（`id/type/version/status/date`）；"
+            "**记录**可按 `YYYY-MM-DD_主题.md` / `DEV-LOG-NNN-*.md` / `*_YYYYMMDD.md` 命名免 fm。"
+            "存量活文档登记在 `inventory/doc-frontmatter.yaml: legacy_living`（只告警），"
+            "补完 fm 后**删掉对应行**；⚠ 报「豁免可移除 / 腐化」= 那行已该删（防腐化）。"},
+    {"id": "research-index", "title": "research 主题路由完整", "fn": check_research_index, "quick": True,
+     "fix": "`docs/research/` 每篇文档都必须在 [docs/research/README.md] 对应分区登记一行。"
+            "**已并入**其它文档的写「指针（已并入）」；子专题写明挂到哪篇；"
+            "**不要**为了过门禁复制正文 —— 一个主题只有一个承载文档。补完跑 `--only research-index`。"},
     {"id": "inventory", "title": "真值登记", "fn": check_inventory, "quick": True,
      "fix": "端口/模型标识有变更时同步 inventory/*.yaml 真值表"},
     {"id": "artifacts", "title": "生成物清单", "fn": check_artifacts, "quick": True,
@@ -451,7 +464,7 @@ if not CHECKS:
             "若实现侧无变更 ⇒ **是回归**，改代码。"
             "⚠ 报『总数 == 0』或『未解析到汇总行』= 入口本身坏了（如 discover 找不到测试）⇒ 先修入口 —— "
             "那是**比任何单条测试更严重**的失效（整批验证静默消失）"},
-    {"id": "usb4", "title": "USB4 三角环链路", "fn": check_usb4, "quick": False,
+    {"id": "usb4", "title": "USB4 链路（现 A-B 双缆）", "fn": check_usb4, "quick": False,
      "fix": "地址/路由不符 => 对照 inventory/net.yaml 与归档 §6.3/§6.6; "
             "链路不通 => 先查 BIOS USB4 安全等级与是否冷启动(归档 §6.5)"},
     {"id": "gates", "title": "内存门禁", "fn": check_gates, "quick": False,
@@ -462,8 +475,19 @@ if not CHECKS:
     {"id": "halogen-assets", "title": "容器模型资产预检", "fn": check_halogen_assets,
      "quick": False,
      "fix": "按明细补资产/重分发权重；镜像缺失则 containers pull；不要先杀旧服务"},
+    {"id": "strixfold", "title": "StrixFold 配方/路径/pin", "fn": check_strixfold, "quick": False,
+     "fix": "按明细核对两站 /etc/strixfold/pair-1214.conf sha256、/opt/strixfold/deploy/current 的 "
+            "DEPLOY.json commit、/data/models/tf-port/.../inputs_manifest.json sha256 与路径；"
+            "与 STRIXFOLD_MODELS pin 对齐（改配置/升级需同步 pin 并重走 A-1/A-7）"},
     {"id": "engine", "title": "引擎态与残留", "fn": check_engine, "quick": False,
      "fix": "残留用 infer-unload 或清 llama/rpc 进程; 端口在听但 RSS 异常需查进程归属"},
+    {"id": "engine-manifest", "title": "引擎产物台账自洽", "fn": check_engine_manifest, "quick": False,
+     "fix": "引擎台账对账失败：① 站上出现未登记目录 ⇒ 先更新 inventory/engine-versions.yaml；"
+            "② MANIFEST 的 commit/version/build_date 与台账不符 ⇒ 重写 MANIFEST"
+            "（gen_manifest.sh **不得**沿用旧 build_date/cmake_flags）；"
+            "③ build_date 早于二进制 mtime ⇒ 重建后没更新 MANIFEST；"
+            "④ 确属存量证据缺口 ⇒ 在台账登记 provenance_gap: true 并在 DEVELOPMENT-LOG 记明；"
+            "⑤ 修好后 `py ops/rpc_check.py --only engine-manifest` 复跑"},
     {"id": "backend", "title": "引擎后端与 studio 防线", "fn": check_backend, "quick": False,
      "fix": "默认单站引擎=HIP、分布式(/opt)=Vulkan 是本集群的**既定形态**; 后端变了先查是谁改的 "
             "(studio 自更新 / UPGRADE_SOP 升级 / 有人换构建) 再决定是否改期望值, 并把台账 §2.6 "
@@ -475,7 +499,8 @@ if not CHECKS:
             "**studio 版本或引擎构建不同版** => `cluster.py studio status` 看矩阵再决定是否同升; "
             "**引擎备份目录为空** => 引擎若被替换只能靠站间 tar(要求三站逐字节同版)或重下"},
     {"id": "models", "title": "模型库完整性", "fn": check_models, "quick": False,
-     "fix": "孤儿 `cluster.py models link --go`; 断链 `cluster.py models prune --go`"},
+     "fix": "孤儿 `cluster.py models link --go`; 断链 `cluster.py models prune --go`; "
+            "形态漂移（聚合视图是真目录）`cluster.py models normalize --go`"},
     {"id": "stations", "title": "三站实况对账", "fn": check_stations, "quick": False,
      "fix": "conf/权重/凭据/端口/插件任一项不符 —— 见明细, 一律以站上实况为准改仓库侧"},
     # ★ 2026-10-13: `$PROJECTS` 数据化 —— 项目注册表**自洽**（`$PROJECTS` 的唯一真值）。

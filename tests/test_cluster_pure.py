@@ -474,6 +474,7 @@ _safe = [
         _reclaim_dummy.append((st, al)), {"station": st, "ok": True, "steps": []})[1]),
     _swap("ssh_stream", lambda st, cmd: (0)),
     _swap("_guard_capacity", lambda st, al: 0),
+    _swap("_guard_strixfold_conflict", lambda *a, **k: 0),
 ]
 try:
     _rc_g = C._guard_worker_conflict("A", "gpt-oss-120b")
@@ -726,10 +727,11 @@ def _load_on_keep(keep):
     _r3 = _swap("_engine_port", lambda st, al=None, explicit=None: (8080, "conf"))
     _r4 = _swap("_guard_capacity", lambda st, al: 0)
     _r5 = _swap("_guard_port", lambda st, al, port=None: 0)
+    _r6 = _swap("_guard_strixfold_conflict", lambda *a, **k: 0)
     try:
         rc = C.cmd_load_on("B", "qwen3.8-27b-mtp", None, None, keep)
     finally:
-        for _f in (_r5, _r4, _r3, _r2, _r1):
+        for _f in (_r6, _r5, _r4, _r3, _r2, _r1):
             _f()
     return rc, calls
 
@@ -1091,6 +1093,108 @@ _v14, _n14, _d14 = _aliases_probe({
                            "stations": ["B", "C"], "conf": ["C"]}})
 chk("T14: inventory 缺 A 站 stations 声明 ⇒ FAIL 且文案含'模型库条目'",
     _v14 == "FAIL" and any("模型库条目" in x for x in _d14), f"{_v14} {_d14}")
+
+# ── 2026-12-16 (ADR-0018 阶段 A): StrixFold 双机 pair 编排单测（全桩，不碰网络）────
+chk("StrixFold: 别名精确命中/忽略大小写，未知别名 None",
+    C._strixfold_key("deepseek-v4-flash-1214") == "deepseek-v4-flash-1214"
+    and C._strixfold_key("DeepSeek-V4-Flash-1214") == "deepseek-v4-flash-1214"
+    and C._strixfold_key("other-model") is None)
+chk("StrixFold: pair 节点 = A/B（_strixfold_node_stations）",
+    set(C._strixfold_node_stations()) == {"A", "B"})
+
+# 参数拒绝（不触网、先于预检）
+chk("StrixFold: --keep 拒绝、非 strixfold 后端拒绝、--engine/--port 拒绝",
+    C._load_strixfold("deepseek-v4-flash-1214", keep=True) == 1
+    and C._load_strixfold("deepseek-v4-flash-1214", backend="unsloth") == 1
+    and C._load_strixfold("deepseek-v4-flash-1214", engine="x") == 1
+    and C._load_strixfold("deepseek-v4-flash-1214", port=18081) == 1)
+
+# 互斥 guard：C 站直接放行（不在 pair 节点，不探测）
+chk("StrixFold 互斥: 非 pair 站 C 不探测直接放行",
+    C._guard_strixfold_conflict("C", "qwen4-35b-a3b") == 0)
+
+_gs = []
+_restores = [
+    _swap("_strixfold_running_any", lambda spec: (True, True, {"A": {"tensorfold-nati"}})),
+    _swap("_strixfold_stop_if_running", lambda spec: (_gs.append(spec.get("conf")) or (True, "stopped"))),
+]
+try:
+    _g_keep = C._guard_strixfold_conflict("A", "qwen4-35b-a3b", keep=True)
+    _g_def = C._guard_strixfold_conflict("A", "qwen4-35b-a3b", keep=False)
+finally:
+    for _r in reversed(_restores):
+        _r()
+chk("StrixFold 互斥: pair 在跑时 --keep 拒绝 exit 3；默认自动停 pair 后放行",
+    _g_keep == 3 and _g_def == 0 and len(_gs) == 1, f"keep={_g_keep} def={_g_def} stops={_gs}")
+
+_r_unk = _swap("_strixfold_running_any", lambda spec: (False, False, "ssh-failed"))
+try:
+    _g_unk = C._guard_strixfold_conflict("B", "qwen4-35b-a3b")
+finally:
+    _r_unk()
+chk("StrixFold 互斥: 探测失败 fail-closed（中止，不静默当未运行）",
+    _g_unk == 1, f"rc={_g_unk}")
+
+# 加载编排 happy path（全桩）
+_calls = {"reclaim": [], "stream": []}
+_rf = [
+    _swap("_strixfold_preflight", lambda spec: []),
+    _swap("_strixfold_stop_if_running", lambda spec: (True, "not-running")),
+    _swap("reclaim_and_unload", lambda st, al=None: (
+        _calls["reclaim"].append((st, al)), {"station": st, "ok": True, "steps": []})[1]),
+    _swap("ssh_stream", lambda st, cmd: (_calls["stream"].append((st, cmd)), 0)[1]),
+    _swap("_strixfold_health", lambda spec: (
+        True, {"status": "ok", "model": "dsv41", "context_length": 1046510,
+               "max_batch_size": 4}, "")),
+]
+try:
+    _rc_sf = C._load_strixfold("deepseek-v4-flash-1214")
+finally:
+    for _r in reversed(_rf):
+        _r()
+_cmd = _calls["stream"][0][1] if _calls["stream"] else ""
+chk("StrixFold 加载编排: 预检→停旧→回收 A/B→B 站 first_light up→health→READY",
+    _rc_sf == 0 and _calls["reclaim"] == [("A", None), ("B", None)]
+    and _calls["stream"] and _calls["stream"][0][0] == "B"
+    and "TF_SERVE_CONF='/etc/strixfold/pair-1214.conf'" in _cmd
+    and "/opt/strixfold/deploy/current/tools/dsv41-hip/first_light.sh' up" in _cmd,
+    f"rc={_rc_sf} reclaim={_calls['reclaim']} cmd={_cmd}")
+
+# 预检失败 ⇒ 不触碰任何旧服务（reclaim 0 次）
+_calls2 = []
+_rf2 = [
+    _swap("_strixfold_preflight", lambda spec: ["conf sha 不符"]),
+    _swap("reclaim_and_unload", lambda st, al=None: (
+        _calls2.append(st), {"station": st, "ok": True, "steps": []})[1]),
+]
+try:
+    _rc_pf = C._load_strixfold("deepseek-v4-flash-1214")
+finally:
+    for _r in reversed(_rf2):
+        _r()
+chk("StrixFold 加载编排: 预检失败 ⇒ 中止且未回收旧服务",
+    _rc_pf == 1 and not _calls2, f"rc={_rc_pf} calls={_calls2}")
+
+# cmd_load / cmd_load_on / cmd_unload 分派接线（桩掉远端调用）
+_disp = []
+_rd = [
+    _swap("_guard_worker_conflict", lambda *a, **k: 0),
+    _swap("_load_strixfold", lambda key, **k: (_disp.append(("load", key)), 0)[1]),
+    _swap("_strixfold_stop_if_running", lambda spec: (_disp.append(("stop", spec.get("conf"))) or (True, "stopped"))),
+]
+try:
+    _rc_d1 = C.cmd_load("deepseek-v4-flash-1214")
+    _rc_d2 = C.cmd_load_on("C", "deepseek-v4-flash-1214")
+    _rc_d3 = C.cmd_load_on("A", "deepseek-v4-flash-1214")
+    _rc_d4 = C.cmd_unload("deepseek-v4-flash-1214")
+finally:
+    for _r in reversed(_rd):
+        _r()
+chk("StrixFold 分派: load 走 pair 编排；按站仅 A/B；unload --alias 停 pair",
+    _rc_d1 == 0 and _rc_d2 == 1 and _rc_d3 == 0 and _rc_d4 == 0
+    and ("load", "deepseek-v4-flash-1214") in _disp
+    and ("stop", "/etc/strixfold/pair-1214.conf") in _disp,
+    f"rcs={(_rc_d1, _rc_d2, _rc_d3, _rc_d4)} disp={_disp}")
 
 print()
 print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILED -> {fails}")

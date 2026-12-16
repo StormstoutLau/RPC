@@ -1,0 +1,18 @@
+[Unit]
+Description=StrixFold 1214 agent access tunnel (127.0.0.1:18084 -> A 127.0.0.1:18080)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scott-lau
+Group=scott-lau
+Environment=HOME=/home/scott-lau
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:18084:127.0.0.1:18080 scott-lau@192.168.10.33
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

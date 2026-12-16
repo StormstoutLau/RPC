@@ -1,0 +1,9 @@
+[Unit]
+Description=StrixFold 1214 agent access relay socket (loopback 127.0.0.1:18084 -> engine 127.0.0.1:18080)
+
+[Socket]
+ListenStream=127.0.0.1:18084
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

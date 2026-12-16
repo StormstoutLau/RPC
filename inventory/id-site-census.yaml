@@ -31,13 +31,13 @@ projects:
 - id: factor_pipeline
   root: F:\Coding\factor_pipeline
   reachable: true
-  files: 9
-  hits: 21
+  files: 26
+  hits: 64
 - id: Auto_Prover
   root: F:\Auto_Prover
   reachable: true
-  files: 12
-  hits: 19
+  files: 13
+  hits: 20
 - id: Textbook
   root: D:\Textbook
   reachable: true
@@ -46,8 +46,8 @@ projects:
 - id: Fin_Agent
   root: F:\Fin_Agent
   reachable: true
-  files: 4
-  hits: 6
+  files: 9
+  hits: 16
 - id: Cpp_Hub
   root: F:\Cpp_Hub
   reachable: true
@@ -61,8 +61,8 @@ projects:
 - id: Full_Weather
   root: F:\Full_Weather
   reachable: true
-  files: 10
-  hits: 24
+  files: 16
+  hits: 46
 - id: Macro_Data
   root: E:\Macro_Data
   reachable: true
@@ -72,4 +72,4 @@ projects:
   root: D:\RPC
   reachable: true
   files: 10
-  hits: 26
+  hits: 30

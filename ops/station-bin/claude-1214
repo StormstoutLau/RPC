@@ -1,0 +1,18 @@
+#!/bin/bash
+# claude-1214 — Claude Code 显式 opt-in 走 StrixFold 1214（A+B pair，127.0.0.1:18084 访问面）
+# 承 ADR-0019 D3：不改全局 ~/.claude/settings.json（默认 claude→halogen 8731 保持不变），
+# 仅本次调用以 --settings 覆盖 env。使用前需先 `cluster.py load deepseek-v4-flash-1214`。
+set -euo pipefail
+CLAUDE_BIN="$(command -v claude 2>/dev/null || true)"
+if [ -z "$CLAUDE_BIN" ]; then
+  for c in "$HOME"/.nvm/versions/node/*/bin/claude "$HOME"/.local/bin/claude /usr/local/bin/claude; do
+    [ -x "$c" ] && CLAUDE_BIN="$c"
+  done
+fi
+if [ -z "$CLAUDE_BIN" ]; then
+  echo "claude-1214: 未找到 claude 命令（PATH=$PATH）" >&2
+  exit 127
+fi
+# claude 常为 `#!/usr/bin/env node` 脚本：把它所在目录（如 nvm/<ver>/bin）放进 PATH
+export PATH="${CLAUDE_BIN%/*}:$HOME/.local/bin:/usr/local/bin:$PATH"
+exec "$CLAUDE_BIN" --settings '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:18084","CLAUDE_CODE_MAX_CONTEXT_TOKENS":"1000000","CLAUDE_CODE_MAX_OUTPUT_TOKENS":"16384"}}' "$@"

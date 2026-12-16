@@ -43,6 +43,7 @@
 # 刻意不做的:
 #   · 不把 A 站 Hermes 生态纳入本表: PLUGIN-LEDGER 已登记它是"A 站独有、58 插件
 #     全 builtin 未启用、bundles 为空"的**未接入**状态, 不属于"三站同构"命题。
+#     （2026-12-16：Hermes 已三站完整卸载，此条仅为历史口径说明。）
 #   · 不校验插件/技能**内容**（如 SKILL.md 的 frontmatter 或压缩质量）—— 那是
 #     ops/station-bin/ars-migrate-verify.sh 的 T4b-2 与 d5 台账的职责。
 #

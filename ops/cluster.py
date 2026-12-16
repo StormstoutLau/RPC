@@ -9,7 +9,7 @@ cluster.py — 三机推理集群聚合操作 CLI (主控站)
     python ops/cluster.py frames
     python ops/cluster.py unload [--alias <别名>] [--station A|B|C]
     python ops/cluster.py estimate <alias> [--station A|B|C] [--ctx N] [--parallel N] [--ctk q8_0] [--ctv q8_0]  # 事前预估 (内存/耗时)
-    python ops/cluster.py models {list|orphan|link|prune|verify|meta|fetch} [--station A|B|C] [--go]  # 模型全生命周期 (fetch=下发下载任务)
+    python ops/cluster.py models {list|orphan|link|prune|normalize|verify|meta|fetch} [--station A|B|C] [--go]  # 模型全生命周期 (normalize=真目录归位; fetch=下发下载任务)
     python ops/cluster.py versions                                         # 引擎版本矩阵 (RPC/单机/LM Studio/opencode/内核)
     python ops/cluster.py e2e
     python ops/cluster.py studio status                                     # studio 套件矩阵 (版本/修复/防线 pin/引擎同版/复原路径; 只读)
@@ -41,8 +41,10 @@ cluster.py — 三机推理集群聚合操作 CLI (主控站)
              但显式 --backend 才会改后端, 缺省沿用 conf 旧值。
              对 llama-rpc 类模型: 显式 --backend 单机后端(非 llama-rpc) 视为强制单机加载, 走正常路径。
             --engine 指定**引擎变体** (与 --backend 的拓扑轴正交): 名 -> /opt/llama.cpp-<名>/, 或绝对路径。
-              例: load glm-5.3-flash --engine glm5next-20260928   (RPC 双机必需, 见下)
-              用途: 跑未并入主线的特性分支(如 GLM-5.3-Flash 的 glm5next), 而**不动** /opt/llama.cpp symlink。
+              例: load <别名> --engine <变体名>   (仅当该模型需要未并入主线的分支时)
+              用途: 跑未并入主线的特性分支, 而**不动** /opt/llama.cpp symlink。
+              ★ GLM-5.3-Flash 自 2026-12-12 起已回归主线（conf 直接 pin /opt/llama.cpp + mainline 分片）
+                ⇒ **不再需要 --engine**；旧的 glm5next-20260928 变体引擎已删除。
               变体路径须已存在(见 vulkan-version-control/UPGRADE_SOP 的并存目录约定); 非法字符会被拒。
               ★ RPC 类模型 (RPC_MODELS) 也透传本参数: 变体引擎要求 **head 与 worker 同版**
                 (infer-load 落 conf 的 LLAMA_SERVER_BIN + LLAMA_RPC_SERVER_BIN, 后者由
@@ -128,8 +130,7 @@ cluster.py — 三机推理集群聚合操作 CLI (主控站)
     0 成功 / 1 失败 / 2 RPC 类需手动
 
 设计: spec/d2-cluster-cli/ (RESEARCH/IMPLEMENTATION/CHECKLIST)
-依赖: paramiko (主控站 hermes venv Python 3.11 已装)
-      C:\\Users\\Peng\\.hermes\\hermes-agent\\venv\\Scripts\\python.exe
+依赖: paramiko (主控 `py -3` 环境已装)
 """
 import os
 import sys
@@ -155,7 +156,7 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
+    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
 )
 
 
@@ -168,7 +169,7 @@ from cluster_ssh import (  # noqa: E402
 
 # ── ops 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
 from cluster_ops import (  # noqa: E402
-    INBOX_ROOT, INBOX_U1_NS, INBOX_U1_VER, PORTS_YAML, TTL_BIN, TTL_CONF, TTL_DEFAULT_S, TTL_TIMER, _DOCKER_DAEMON_JSON, _INBOX_YAML, _MANIFEST_LINE_RE, _PROBE_CMD, _containers_status, _inbox_seal, _inbox_truth, _ports_yaml, _ttl_parallel, _ttl_probe, _ttl_row, _u1_decl_line, _u1_identity, cmd_containers, cmd_inbox, cmd_ttl, containers_install_cmd, containers_port_audit, docker_published_ports, format_containers_station, parse_containers_probe, parse_docker_images, parse_docker_ps, parse_manifest, parse_u1_track, registered_host_ports, verify_manifest,
+    INBOX_ROOT, INBOX_U1_NS, INBOX_U1_VER, PORTS_YAML, TTL_BIN, TTL_CONF, TTL_DEFAULT_S, TTL_TIMER, _DOCKER_DAEMON_JSON, _INBOX_YAML, _MANIFEST_LINE_RE, _PROBE_CMD, _containers_status, _inbox_seal, _inbox_truth, _ports_yaml, _ttl_parallel, _ttl_probe, _ttl_row, _u1_decl_line, _u1_identity, cmd_containers, cmd_inbox, cmd_strixfold, cmd_ttl, containers_install_cmd, containers_port_audit, docker_published_ports, format_containers_station, parse_containers_probe, parse_docker_images, parse_docker_ps, parse_manifest, parse_u1_track, registered_host_ports, strixfold_prune_plan, verify_manifest,
 )
 
 # ── agent 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
@@ -183,7 +184,7 @@ from cluster_flow import (  # noqa: E402
 
 # ── runtime 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
 from cluster_runtime import (  # noqa: E402
-    AliasError, FRAME_CMD, RPC_WORKER_STATIONS, _ENGINE_CHARS, _KV_BPE, _METRICS_CMD, _active_rpc_workers, _build_infer_load_cmd, _capacity_ok, _cmd_load_c, _conf_rpc_target, _container_cleanup_cmd, _engine_ok, _engine_port, _fallback_conf, _frame_status, _guard_capacity, _guard_port, _guard_worker_conflict, _host_path_for, _load_container_model, _load_ds4_pp, _load_rpc, _model_port, _parse_conf, _planes_compact, _port_clash, _pp_listen_ip, _probe_map, _reclaim_containers, _station_gtt, _station_mem, _station_model_ports, _uma_fit, _worker_conflict, classify_container_assets, classify_worker_probe, cmd_estimate, cmd_frames, cmd_load, cmd_load_on, cmd_status, cmd_unload, cmd_unload_on, collect_frames, collect_status, containers_plan, estimate_load, parse_worker_busy, preflight_container, probe_frames, probe_metrics, probe_worker_state, reclaim_and_unload, render_html, resolve_alias, resolve_rpc_worker, sh_single_quote,
+    AliasError, FRAME_CMD, RPC_WORKER_STATIONS, _ENGINE_CHARS, _KV_BPE, _METRICS_CMD, _active_rpc_workers, _build_infer_load_cmd, _capacity_ok, _cmd_load_c, _conf_rpc_target, _container_cleanup_cmd, _engine_ok, _engine_port, _fallback_conf, _frame_status, _guard_capacity, _guard_port, _guard_strixfold_conflict, _guard_worker_conflict, _host_path_for, _load_container_model, _load_ds4_pp, _load_rpc, _load_strixfold, _model_port, _parse_conf, _planes_compact, _port_clash, _pp_listen_ip, _probe_map, _reclaim_containers, _station_gtt, _station_mem, _station_model_ports, _strixfold_first_light_cmd, _strixfold_health, _strixfold_key, _strixfold_node_stations, _strixfold_preflight, _strixfold_proc_state, _strixfold_running_any, _strixfold_stop_if_running, _uma_fit, _worker_conflict, classify_container_assets, classify_worker_probe, cmd_estimate, cmd_frames, cmd_load, cmd_load_on, cmd_status, cmd_unload, cmd_unload_on, collect_frames, collect_status, containers_plan, estimate_load, parse_worker_busy, preflight_container, probe_frames, probe_metrics, probe_worker_state, reclaim_and_unload, render_html, resolve_alias, resolve_rpc_worker, sh_single_quote, strixfold_pair_status,
 )
 
 # ── catalog 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
@@ -218,6 +219,8 @@ from cluster_secrets import (  # noqa: E402
     SECRETS_ROOT, STATION_MINTED, _api_key_form, _claude_forms, _ep_form,
     _master_minted_fp, _remote_secret, _secrets_pull, _secrets_push,
     _secrets_verdict, cmd_providers, cmd_secrets, probe_providers, probe_secrets,
+    AGENT_MODEL_DEFAULT, claude_profiles, probe_agent_models, update_opencode_sha_baseline,
+    switch_opencode_model, update_claude_sha_baseline, switch_claude_profile,
 )
 
 
@@ -345,6 +348,8 @@ def main() -> int:
         return cmd_inbox(args[1:])
     if sub == "containers":
         return cmd_containers(args[1:])
+    if sub == "strixfold":
+        return cmd_strixfold(args[1:])
     if sub == "e2e":
         return cmd_e2e()
     if sub == "secrets":

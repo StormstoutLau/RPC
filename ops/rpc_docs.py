@@ -835,6 +835,118 @@ def check_doc_status(ctx=None, doc=None, pairs=None, sites=None):
     if bad:
         return "FAIL", " · ".join(notes) if notes else "见明细", bad
     return "PASS", " · ".join(notes), []
+# ── doc-frontmatter（P1 · 2026-11-18）：新增文档必须可机读 ──────────────────
+DOC_FM_INV = ROOT / "inventory" / "doc-frontmatter.yaml"
+DOC_FM_DIRS = ("docs",)
+DOC_FM_SKIP_PARTS = {"archive", "inputs", "dogfood-cards", "test-cards"}
+DOC_FM_SKIP_NAMES = {"README.md", "INDEX.md", "派生视图_端口分配.md"}
+DOC_FM_KEYS = ("id", "type", "version", "status", "date")
+_DFM_SEP = re.compile(r"^-{3,}\s*$")
+_DFM_KV = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$")
+_DFM_RECORD = re.compile(r"^(?:(?:\d{4}-\d{2}-\d{2}_.+)|DEV-LOG-\d+.*|.+_\d{8})\.md$")
+def parse_frontmatter(text):
+    """返回 front-matter 键值映射；**无 front-matter ⇒ None**。
+
+    ★ 必须锚「**第 1 行**就是 `---`」—— 用 `re.search` 找 `---` 会把正文里的水平分割线
+      误判成 front-matter（2026-11-18 实测：63 篇本该计入的文档因此被漏掉）。
+    """
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or not _DFM_SEP.match(lines[0]):
+        return None
+    meta = {}
+    for ln in lines[1:60]:
+        if _DFM_SEP.match(ln):
+            return meta
+        m = _DFM_KV.match(ln)
+        if m:
+            meta[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    return None
+def check_doc_frontmatter(ctx=None):
+    """P1：`docs/` 活文档五键齐全；记录可按命名豁免；存量豁免显式登记且防腐化。"""
+    try:
+        import yaml
+    except Exception:
+        return "WARN", "缺 pyyaml, 跳过 doc-frontmatter 断言", []
+    if not DOC_FM_INV.exists():
+        return "FAIL", "inventory/doc-frontmatter.yaml 缺失（本断言的豁免登记）", []
+    try:
+        inv = yaml.safe_load(_read_text(DOC_FM_INV)) or {}
+        legacy = {_s(x) for x in (inv.get("legacy_living") or [])}
+    except Exception as e:
+        return "FAIL", f"inventory/doc-frontmatter.yaml 解析失败: {type(e).__name__}: {e}", []
+
+    bad, warn, seen = [], [], set()
+    n_doc = n_fm = n_record = n_legacy = 0
+    for d in DOC_FM_DIRS:
+        base = ROOT / d
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*.md")):
+            rp = p.relative_to(ROOT)
+            if p.name in DOC_FM_SKIP_NAMES or any(x in rp.parts for x in DOC_FM_SKIP_PARTS):
+                continue
+            rel = rp.as_posix()
+            n_doc += 1
+            meta = parse_frontmatter(_read_text(p))
+            if meta is not None:
+                miss = [k for k in DOC_FM_KEYS if not _s(meta.get(k))]
+                if miss:
+                    bad.append(f"`{rel}` front-matter **缺键** {miss} ⇒ 五键必须齐全"
+                               f"（缺了 INDEX 会渲染成 `—`）")
+                else:
+                    n_fm += 1
+                if rel in legacy:
+                    seen.add(rel)
+                    warn.append(f"(豁免**可移除**) `{rel}` 已有 front-matter ⇒ 从 legacy_living 删掉")
+                continue
+            if _DFM_RECORD.match(p.name):
+                n_record += 1
+                continue
+            if rel in legacy:
+                n_legacy += 1
+                seen.add(rel)
+                continue
+            bad.append(f"★ `{rel}` 既无 front-matter，也不符合记录命名 ⇒ **新文档必须二选一**："
+                       f"① 补 `id/type/version/status/date`；② 改名 `YYYY-MM-DD_主题.md`")
+    for f_ in sorted(legacy - seen):
+        warn.append(f"(豁免**腐化**) `{f_}` 已不存在 ⇒ 从 legacy_living 删掉")
+    note = (f"扫描 {n_doc} 篇 · 有 fm {n_fm} · 记录命名免 fm {n_record} · "
+            f"存量活文档豁免 {n_legacy} · 违规 {len(bad)}")
+    if bad:
+        return "FAIL", note, bad + warn
+    if warn:
+        return "WARN", note, warn
+    return "PASS", note, []
+RESEARCH_DIR = ROOT / "docs" / "research"
+RESEARCH_README = RESEARCH_DIR / "README.md"
+def check_research_index(ctx=None):
+    """research-index：`docs/research/` 每篇文档都必须在 README 主题路由里登记。
+
+    ⚠ 只查「**有没有被链接**」，不查主题归类是否正确 / 链接文字是否准确 —— 那要人读。
+    ★ 判据用**解析后的真实路径**比对（而非文件名子串）：防止 README 里写了同名但指向别处的链接造成假绿。
+    """
+    if not RESEARCH_README.is_file():
+        return "FAIL", "docs/research/README.md 缺失（主题路由入口）", []
+    try:
+        text = _read_text(RESEARCH_README)
+    except Exception as e:
+        return "FAIL", f"读取 docs/research/README.md 失败: {type(e).__name__}: {e}", []
+    linked = set()
+    for m in re.finditer(r"\]\(([^)]+?\.md)(?:#[^)]*)?\)", text):
+        t = m.group(1).strip()
+        if "://" in t:
+            continue
+        try:
+            p = (RESEARCH_DIR / t).resolve()
+            linked.add(os.path.normcase(os.path.relpath(p, RESEARCH_DIR)))
+        except Exception:
+            continue
+    docs = sorted(p.name for p in RESEARCH_DIR.glob("*.md") if p.name != "README.md")
+    missing = [n for n in docs if os.path.normcase(n) not in linked]
+    detail = [f"`docs/research/{n}` 未在 [docs/research/README.md](file:///d:/RPC/docs/research/README.md) 登记 ⇒ "
+              f"按分区补一行（已并入的写「指针」，不要重复维护正文）" for n in missing]
+    note = f"research {len(docs)} 篇 · README 已登记 {len(docs) - len(missing)} · 漏登 {len(missing)}"
+    return ("FAIL" if missing else "PASS"), note, detail
 MD_TABLES_INV = ROOT / "inventory" / "md-tables.yaml"
 def _md_cols(line):
     """一行 markdown 表格的**格数**（**含空单元格**）。`\\|` 计为内容，不拆格。"""
@@ -1256,3 +1368,23 @@ def check_executor_trace(ctx):
     if n_run == 0:
         note += " · 0 个 ⇒ 本件尚未经真派发，覆盖率**未验**（报数不入分母）"
     return ("FAIL" if detail else "PASS"), note, detail
+
+
+def check_doc_index(ctx=None):
+    """doc-index：`docs/INDEX.md` 是生成物，必须与 front-matter 重算逐字节一致。
+
+    为什么需要（2026-11-18 文档治理 P0）：索引由 `ops/rpc_doc_index.py --write` 生成，
+    但此前**没有任何断言调用 `--check`** ⇒ 索引可静默过期（实测 2026-11-18 FAIL）。
+    """
+    script = ROOT / "ops" / "rpc_doc_index.py"
+    if not script.is_file():
+        return ("FAIL", "ops/rpc_doc_index.py 缺失 —— 无法校验文档索引", [])
+    try:
+        p = subprocess.run([sys.executable, str(script), "--check"],
+                           cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+    except Exception as e:
+        return ("FAIL", f"rpc_doc_index.py --check 执行失败: {type(e).__name__}: {e}", [])
+    out = (p.stdout or "").strip() or (p.stderr or "").strip()
+    if p.returncode == 0:
+        return ("PASS", out.splitlines()[-1] if out else "docs/INDEX.md 新鲜", [])
+    return ("FAIL", "docs/INDEX.md 与重算结果不一致（生成物过期）", out.splitlines()[-6:])

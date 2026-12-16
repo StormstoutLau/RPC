@@ -11,9 +11,12 @@ cluster_web.py — cluster.py web 子命令: 傻瓜式推理框架管理 Web UI 
     GET  /            单页 HTML (公开)
     GET  /api/status  三站框架状态 + 引擎 :8080 + 加载实例  (需 token)
     GET  /api/ttl     三站空闲 TTL 状态 (开关/阈值/定时器/空闲秒/最近动作)  (需 token)
-    POST /api/load    {alias, backend?} 加载模型            (需 token)
+    GET  /api/agent-models  三站 opencode 默认模型/可选项/健康 + Claude 只读  (需 token)
+    POST /api/load    {alias, station?} 加载模型（引擎由模型专用配方自动判定） (需 token)
     POST /api/unload  三站并行卸载                          (需 token)
-    POST /api/backend {alias, backend} 切换后端一次命令      (需 token)
+    POST /api/backend {alias, backend} 显式后端覆盖（legacy 兼容入口） (需 token)
+    POST /api/agent-model {station, model} 切换单站 opencode 默认模型（同步 sha 基线） (需 token)
+    POST /api/claude-profile {station, profile} 切换单站 Claude Code 入口 profile（同步 sha 基线） (需 token)
     POST /api/ttl-toggle {station?, action:enable|disable, ttl?, dry_run?} 开关空闲 TTL (需 token)
 
 鉴权: X-Auth-Token header; 首次 401 前端弹 token 存 localStorage。
@@ -61,7 +64,7 @@ def _collect_status():
         f = fd.get(st, {})
         ps = st_status["stations"].get(st, {})
         fr = {}
-        for name in ("llama", "unsloth", "vllm", "litellm", "opencode", "claude"):
+        for name in ("llama", "unsloth", "vllm", "litellm", "opencode", "claude", "strixfold"):
             status, detail = f.get("frames", {}).get(name, ("Unknown", ""))
             fr[name] = {"status": status, "detail": detail}
         base["stations"][st] = {
@@ -175,6 +178,58 @@ def _station_models(st: str) -> dict:
             "quant_src": quant_src,
             "params": conf_params.get(alias) or {},
         })
+    # ── 2026-12-14: 容器化模型（Qwen 系列）并入清单 ──────────────────────────
+    # 为什么必须单独并: 它们是 `.hgn` + docker 容器，**不在 GGUF 扫描/聚合视图**里，
+    # 于是页面上完全看不到、也没有加载入口（用户 2026-12-14 反馈）。
+    # 配方单一真值 = cluster.CONTAINER_MODELS；size 取配方 assets 下限之和（页面标 ≥）。
+    for _al in sorted(cluster.CONTAINER_MODELS):
+        _spec = cluster.CONTAINER_MODELS[_al]
+        _env = dict(e.split("=", 1) for e in (_spec.get("env") or []) if "=" in e)
+        _gb = sum(int(a.get("min_bytes") or 0) for a in (_spec.get("assets") or [])) / 1073741824.0
+        d["models"].append({
+            "alias": _al,
+            "display": _al,
+            "repo": "container: " + str(_spec.get("image", "")).split("/")[-1].split("@")[0],
+            "size_gb": round(_gb, 1) if _gb else 0,
+            "size_note": "≥" if _gb else "",
+            "has_conf": True,          # 配方即参数，站点不需要 conf
+            "container": True,
+            "backend": _spec.get("backend") or "halogen",
+            "loaded": bool(loaded_low) and _al in loaded_low,
+            "ctx_native": None,
+            "arch": "hgn",
+            "quant": None,
+            "quant_src": None,
+            "params": {"ctx": _env.get("HALOGEN_CTX"), "backend": _spec.get("backend"),
+                       "port": "8080"},
+        })
+    # ── 2026-12-16 (ADR-0018): StrixFold 双机 pair 条目（A/B 两站可见同一别名）────────
+    # 与容器模型同样是「不在 GGUF 扫描/聚合视图里」的配方模型：配方单一真值 =
+    # cluster.STRIXFOLD_MODELS；loaded 由 probe_station 的 strixfold 探测（A health / 两站进程）。
+    for _al in sorted(getattr(cluster, "STRIXFOLD_MODELS", {}) or {}):
+        _spec = cluster.STRIXFOLD_MODELS[_al]
+        if st not in (_spec.get("rank0"), _spec.get("rank1")):
+            continue
+        _sz = _spec.get("size_gb") or {}
+        _gb = _sz.get(st, 0) if isinstance(_sz, dict) else _sz
+        d["models"].append({
+            "alias": _al,
+            "display": _al,
+            "repo": "strixfold: pair %s+%s" % (_spec.get("rank0"), _spec.get("rank1")),
+            "size_gb": _gb or 0,
+            "size_note": "≈" if _gb else "",
+            "has_conf": True,
+            "container": False,
+            "pair": True,
+            "backend": _spec.get("backend") or "strixfold",
+            "loaded": bool(ps.get("strixfold")),
+            "ctx_native": 1048527,
+            "arch": "strixfold",
+            "quant": "EXL3-2.9bpw",
+            "quant_src": None,
+            "params": {"ctx": 1048527, "backend": _spec.get("backend"),
+                       "port": _spec.get("port")},
+        })
     return d
 
 
@@ -241,6 +296,7 @@ def _collect_reqlog(n: int = 200):
         agg = cluster._reqlog_aggregate(recs) if recs else None
         if agg:
             agg["ports"] = sorted(agg["ports"])
+            agg["engines"] = sorted(agg.get("engines") or [])
         out[st] = {"ok": bool(r.get("ok")), "samples": len(recs), "agg": agg}
     return {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "stations": out,
             "file": "~/.local/share/rpc/reqlog.jsonl"}
@@ -252,6 +308,10 @@ def _collect_ttl():
     状态解析复用 cluster._ttl_parallel (与 CLI `ttl status` 同一份实现) —— 单一定义点。
     """
     res = cluster._ttl_parallel(["A", "B", "C"])
+    try:
+        sf_pairs = cluster.strixfold_pair_status()
+    except Exception:
+        sf_pairs = {}
     out = {}
     for st in ("A", "B", "C"):
         r = res.get(st) or {}
@@ -263,7 +323,8 @@ def _collect_ttl():
                    "engine_pid": s.get("engine_pid"), "engine_port": s.get("engine_port"),
                    "idle_s": s.get("idle_s"), "gtt_gib": s.get("gtt_gib"),
                    "last_action": s.get("last_action")}
-    return {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "stations": out}
+    return {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "stations": out,
+            "strixfold_pairs": sf_pairs}
 
 
 def _collect_agent(limit: int = 20):
@@ -364,10 +425,30 @@ def _collect_planes():
         state, note = cluster._secrets_verdict(sec.get(st, {}))
         out["secrets"][st] = {"state": state, "note": note}
         d = pv.get(st, {}) or {}
-        out["providers"][st] = {"opencode": d.get("opencode", {}), "claude": d.get("claude", {})}
+        out["providers"][st] = {"opencode": d.get("opencode", {}), "claude": d.get("claude", {}),
+                                "strixfold": {"tunnel": d.get("tunnel", {}),
+                                              "wrapper": d.get("wrapper", {})}}
         r = eg.get(st, {}) or {}
         out["egress"][st] = {"http": r.get("http"), "time": r.get("time"), "info": r.get("info", {})}
     return out
+
+
+def _collect_agent_models():
+    """三站 Agent 模型聚合 (并行, 只读): opencode 默认模型/可选/健康 + Claude 只读。
+
+    写操作走 POST /api/agent-model → cluster.switch_opencode_model（实现复用 cluster_secrets：
+    只改顶层 "model"、原子写、同步 inventory/agent-runtime.yaml 逐站 sha256 基线）。
+    """
+    res = {}
+    threads = [threading.Thread(target=lambda s=st: res.__setitem__(s, cluster.probe_agent_models(s)))
+               for st in ("A", "B", "C")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "default": getattr(cluster, "AGENT_MODEL_DEFAULT", ""),
+            "stations": {st: res.get(st, {}) for st in ("A", "B", "C")}}
 
 
 def _run_capture(fn):
@@ -552,6 +633,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return self._json(401, {"error": "unauthorized"})
             return self._json(200, _collect_inbox())
+        if path == "/api/agent-models":
+            if not self._auth_ok():
+                return self._json(401, {"error": "unauthorized"})
+            return self._json(200, _collect_agent_models())
         return self._json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -665,6 +750,29 @@ class Handler(BaseHTTPRequestHandler):
                     argv.append("--dry-run")
             res = _run_capture(lambda: cluster.cmd_ttl(argv))
             return self._json(200 if res["rc"] == 0 else 400, res)
+        if path == "/api/agent-model":
+            # 三站 Agent 模型切换 (2026-12-16): 只改站上 opencode.jsonc 顶层 "model",
+            # 并同步仓库侧 inventory/agent-runtime.yaml 的逐站 sha256 基线。
+            # Claude Code 入口只读展示（settings.json 不动）。
+            station = (body.get("station") or "").strip().upper()
+            model = (body.get("model") or "").strip()
+            if station not in ("A", "B", "C"):
+                return self._json(400, {"error": f"bad station '{station}'"})
+            if not model:
+                return self._json(400, {"error": "model required"})
+            r = cluster.switch_opencode_model(station, model)
+            return self._json(200 if r.get("ok") else 400, r)
+        if path == "/api/claude-profile":
+            # 三站 Claude Code 入口 profile 切换 (2026-12-16): 只改 settings.json env 三项
+            # （BASE_URL / 上下文 / 输出）+ 同步 inventory/agent-runtime.yaml 逐站 sha 基线。
+            station = (body.get("station") or "").strip().upper()
+            profile = (body.get("profile") or "").strip()
+            if station not in ("A", "B", "C"):
+                return self._json(400, {"error": f"bad station '{station}'"})
+            if not profile:
+                return self._json(400, {"error": "profile required"})
+            r = cluster.switch_claude_profile(station, profile)
+            return self._json(200 if r.get("ok") else 400, r)
         return self._json(404, {"error": "not found"})
 
     def log_message(self, fmt, *args):  # 静默访问日志, 保持控制台干净
@@ -764,8 +872,7 @@ details[open]>summary{border-bottom:1px solid var(--line)}
 <header>
   <h1>三机推理集群 · 模型与框架管理</h1>
   <span class="spacer"></span>
-  <span class="mut">后端</span>
-  <select id="backendSel">{{BACKEND_OPTIONS}}</select>
+  <span class="mut" title="引擎由模型专用配方自动判定：Qwen→halogen 容器、deepseek-v4-flash-1214→StrixFold pair、glm-5.3-flash→llama.cpp RPC、其余→单站 llama.cpp。">引擎：按模型专用配方自动判定</span>
   <button class="danger" onclick="doUnloadAll()" id="bUnloadAll">三站全部卸载</button>
   <button onclick="doPush()" id="bPush">凭据重下发</button>
   <span class="badge" id="foot">连接中…</span>
@@ -779,6 +886,15 @@ details[open]>summary{border-bottom:1px solid var(--line)}
 
 <div class="wrap">
   <div class="grid" id="stations"></div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <b>A/B/C 三站 Agent 模型</b>
+      <span class="mut">opencode 默认模型 / Claude Code 入口逐站切换（改配置并同步 inventory 逐站 sha 基线）</span>
+      <span class="spacer"></span>
+      <span class="mut" id="agentModelsTime"></span>
+    </div>
+    <div class="card-body" id="agentModels" style="max-height:none"></div>
+  </div>
   <details>
     <summary>框架运行状态 (llama / unsloth / vLLM / litellm / opencode / claude)</summary>
     <div id="panels"></div>
@@ -857,8 +973,22 @@ function engineDot(e){
 
 // 引擎实时指标行 (数据源: llama.cpp 原生 /metrics + /slots, 经内层端口)
 function metricsLine(mt){
+  if(mt && mt.engine==='strixfold-rank1') return '<div class="metrics"><span class="mut">指标: StrixFold rank1（无本地 API，指标见 A 站 :18080）</span></div>';
   if(!mt || !mt.port) return '<div class="metrics"><span class="mut">指标: 引擎未运行</span></div>';
   const m = mt.metrics || {};
+  if(mt.engine==='strixfold'){
+    const nv = k => (m[k]!==undefined ? Number(m[k]) : null);
+    let s = '<div class="metrics">'
+          + '<span class="badge">端口 '+mt.port+'</span>'
+          + '<span class="badge">引擎 strixfold</span>'
+          + '<span class="badge">running '+(nv('requests_running')===null?'—':nv('requests_running'))+' / waiting '+(nv('requests_waiting')===null?'—':nv('requests_waiting'))+'</span>'
+          + '<span class="badge">ctx '+(mt.ctx||0)+'</span>';
+    if(nv('device_memory_bytes')!==null) s += '<span class="badge">GTT '+(nv('device_memory_bytes')/1e9).toFixed(1)+'G</span>';
+    if(nv('request_prefill_seconds_count')>0) s += '<span class="badge">prefill avg '+(nv('request_prefill_seconds_sum')/nv('request_prefill_seconds_count')).toFixed(2)+'s/req</span>';
+    if(nv('mtp_drafted_total')>0) s += '<span class="badge">MTP '+(100*nv('mtp_accepted_total')/nv('mtp_drafted_total')).toFixed(0)+'%</span>';
+    if(Object.keys(m).length===0) s += '<span class="badge noconf">/metrics 未启用</span>';
+    return s + '</div>';
+  }
   const f = k => (m[k]!==undefined ? Number(m[k]).toFixed(1) : '—');
   let s = '<div class="metrics">'
         + '<span class="badge">端口 '+mt.port+'</span>'
@@ -901,17 +1031,22 @@ function stationCard(st, s, mt){
   else {
     h += '<table><tr><th>模型</th><th>大小</th><th>状态</th><th style="text-align:right">操作</th></tr>';
     for(const m of s.models){
-      const badge = m.has_conf ? '<span class="badge conf">conf ✓</span>'
-                               : '<span class="badge noconf">加载时自动生成 conf</span>';
+      const badge = m.container ? '<span class="badge conf">容器配方</span>'
+                    : (m.pair ? '<span class="badge conf">双机配方</span>'
+                              : (m.has_conf ? '<span class="badge conf">conf ✓</span>'
+                                            : '<span class="badge noconf">加载时自动生成 conf</span>'));
       const stt = m.loaded ? ' <span class="badge">已加载</span>' : '';
       h += '<tr class="'+(m.loaded?'loaded':'')+'">'
          + '<td><div>'+esc(m.display)+'</div>'
          + '<div class="mut">'+esc(m.alias)+' · '+esc(m.repo)+'</div>'
          + metaLine(m) + '</td>'
-         + '<td class="mut">'+m.size_gb+'G</td>'
+         + '<td class="mut">'+(m.size_note||'')+m.size_gb+'G</td>'
          + '<td>'+badge+stt+'</td>'
          + '<td class="acts">'
-         + '<button class="mini" onclick="doEstimate(\''+st+'\',\''+esc(m.alias)+'\')">预估</button> '
+         // 2026-12-14: 容器模型（Qwen 系列）不适用「预估」（1M/4 槽由配方固定），
+         // 且加载必须带配方后端（halogen），否则会落到 llama 路径。
+         // 2026-12-16: StrixFold 双机 pair 同理（固定配方/双机资源）。
+         + ((m.container || m.pair) ? '' : '<button class="mini" onclick="doEstimate(\''+st+'\',\''+esc(m.alias)+'\')">预估</button> ')
          + '<button class="mini" onclick="doLoad(\''+st+'\',\''+esc(m.alias)+'\')">加载</button>'
          + (m.loaded ? ' <button class="mini danger" onclick="doUnload(\''+st+'\')">卸载</button>' : '')
          + '</td></tr>';
@@ -960,7 +1095,7 @@ async function loadStatus(){
   if(statusBusy) return; statusBusy=true;
   try{
     const d = await api('GET','/api/status');
-    const names=['llama','unsloth','vllm','litellm','opencode','claude'];
+    const names=['llama','unsloth','vllm','litellm','opencode','claude','strixfold'];
     let h='<table><tr><th>站</th>'+names.map(n=>'<th>'+n+'</th>').join('')+'</tr>';
     for(const st of ['A','B','C']){
       const s=d.stations[st]||{};
@@ -983,17 +1118,21 @@ async function loadPlanes(){
   try{
     const d = await api('GET','/api/planes');
     let h='<table><tr><th>站</th><th>凭据 (~/.config/rpc)</th><th>opencode 默认模型</th>'
-         +'<th>claude 凭据</th><th>出站 OpenRouter</th></tr>';
+         +'<th>claude 凭据</th><th>StrixFold 访问面</th><th>出站 OpenRouter</th></tr>';
     for(const st of ['A','B','C']){
       const s=d.secrets[st]||{}, p=d.providers[st]||{}, e=d.egress[st]||{};
       const oc=(p.opencode&&(p.opencode.model||p.opencode.error))||'?';
       const cl=(p.claude&&(p.claude.token_form||p.claude.error))||'?';
       const eg=(e.http==='200')?('OK '+(e.time||'')+'s'):('FAIL '+e.http);
+      const sf=p.strixfold||{}, tw=sf.tunnel||{}, wr=sf.wrapper||{};
+      const sft=':18084 listen='+(tw.listen||'?')+' health='+(tw.health||'?')
+               +' · wrapper '+(wr.present?(wr.sha16||'present'):'absent');
       h+='<tr><td><b>'+st+'</b></td>'
        + '<td><span class="dot '+(s.state==='OK'?'ok':'err')+'"></span> '+esc(s.state)
        + ' <span class="mut">'+esc(s.note||'')+'</span></td>'
        + '<td class="mut">'+esc(oc)+'</td>'
        + '<td class="mut">'+esc(cl)+((p.claude&&p.claude.helper)?' +apiKeyHelper':'')+'</td>'
+       + '<td class="mut">'+esc(sft)+'</td>'
        + '<td class="mut">'+esc(eg)+'</td></tr>';
     }
     document.getElementById('planes').innerHTML=h+'</table>';
@@ -1071,7 +1210,8 @@ async function doEstimate(st, alias){
 async function doLoad(st, alias){
   if(busy) return;
   busy=true; setBtns(true);
-  const bd = document.getElementById('backendSel').value;
+  // 2026-12-16: 引擎由模型专用配方自动判定（容器 halogen / StrixFold pair / RPC / 单站 llama），
+  // 不再由顶部统一下拉框传递 backend。
   // 加载前自动预估: NO_FIT 时把原因与建议放进确认框 (预估失败不阻断加载)
   let warn = '';
   try{
@@ -1087,12 +1227,12 @@ async function doLoad(st, alias){
       }
     }
   }catch(e){ /* 预估不可用则跳过 */ }
-  if(!confirm('在 '+st+' 站加载 '+alias+' ?\n\n'+warn+'\n会先卸载该站当前引擎; 大模型可能需 1-3 分钟。')){
+  if(!confirm('在 '+st+' 站加载 '+alias+'（引擎按模型专用配方自动判定） ?\n\n'+warn+'\n会先卸载该站当前引擎; 大模型可能需 1-3 分钟。')){
     busy=false; setBtns(false); showLog('已取消'); return;
   }
   showLog('['+st+'] 加载 '+alias+' 中… (大模型请耐心等待, 完成后此处显示日志)');
   try{
-    const res = await api('POST','/api/load',{station:st, alias:alias, backend:bd||undefined});
+    const res = await api('POST','/api/load',{station:st, alias:alias});
     showLog((res.log||'').trim()+'\n[exit '+res.rc+']');
   }catch(e){ showLog('失败: '+e.message); }
   finally{ busy=false; setBtns(false); setTimeout(loadModels,600); setTimeout(loadStatus,600); }
@@ -1175,6 +1315,23 @@ async function loadVersions(){
                         :'<span class="badge err">漂移</span>')+'</td></tr>';
     }
     h += '</table>';
+    const sfS = s => (s && s.strixfold && s.strixfold.deployed) ? s.strixfold : null;
+    if(sfS(S.A)||sfS(S.B)){
+      const sfDims = [
+        ['StrixFold deploy', s=>(sfS(s)||{}).deploy_commit||'—', s=>(sfS(s)||{}).deploy_created||''],
+        ['StrixFold conf sha', s=>(sfS(s)||{}).conf_sha256||'—', null],
+        ['StrixFold bundle sha', s=>(sfS(s)||{}).bundle_sha256||'—', null],
+      ];
+      h += '<table style="margin:8px 12px"><tr><th>StrixFold 1214 (A+B pair)</th><th>A</th><th>B</th><th>一致</th></tr>';
+      for(const [name,keyf,extf] of sfDims){
+        const va=keyf(S.A||{}), vb=keyf(S.B||{});
+        const same=(va===vb);
+        h += '<tr><td>'+esc(name)+'</td><td>'+esc(String(va).slice(0,12))
+           + (extf&&extf(S.A||{})?'<div class="mut">'+esc(String(extf(S.A||{})))+'</div>':'') + '</td>'
+           + '<td>'+esc(String(vb).slice(0,12))+'</td><td>'+(same?'<span class="badge ok">一致</span>':'<span class="badge err">漂移</span>')+'</td></tr>';
+      }
+      h += '</table>';
+    }
     document.getElementById('versions').innerHTML = h;
   }catch(e){
     if(e.message!=='unauthorized')
@@ -1215,11 +1372,17 @@ async function loadReqlog(){
       if(a.cached_tok)
         h += '<tr><td></td><td colspan="9" class="mut">KV 前缀缓存命中 '
            + a.cached_tok.toFixed(0)+' tok · 端口 '+(a.ports||[]).join(',')+'</td></tr>';
+      if((a.engines||[]).includes('strixfold') || a.mtp_drafted){
+        let extra = 'engine '+esc((a.engines||[]).join(','));
+        if(typeof a.requests==='number') extra += ' · 完成请求 '+a.requests.toFixed(0)+'（latency_count 差分）';
+        if(a.mtp_drafted) extra += ' · MTP 接受 '+a.mtp_accepted.toFixed(0)+'/'+a.mtp_drafted.toFixed(0)+' ('+Math.round(100*(a.mtp_accept_ratio||0))+'%)';
+        h += '<tr><td></td><td colspan="9" class="mut">'+extra+'</td></tr>';
+      }
     }
     h += '</table>';
     h += '<div class="mut" style="padding:0 12px 8px">'
        + '站上落点 '+esc(d.file||'')+' · 聚合时间 '+esc(d.time||'')
-       + (any ? '' : ' · /metrics 无 requests 计数器, 故不给「请求数」') + '</div>';
+       + (any ? '' : ' · llama /metrics 无 requests 计数器；StrixFold 用 request_latency_seconds_count 表示完成请求') + '</div>';
     document.getElementById('reqlog').innerHTML = h;
   }catch(e){
     if(e.message!=='unauthorized')
@@ -1246,6 +1409,7 @@ async function loadTtl(){
   try{
     const d = await api('GET','/api/ttl');
     const S = d.stations||{};
+    const pairs = d.strixfold_pairs||{};
     let h = '<table style="margin:8px 12px"><tr><th>站</th><th>开关</th><th>阈值</th>'
           + '<th>定时器<div class="mut">enabled/active</div></th><th>引擎</th>'
           + '<th>空闲/阈值</th><th>最近动作</th><th style="text-align:right">操作</th></tr>';
@@ -1257,7 +1421,10 @@ async function loadTtl(){
         continue;
       }
       const on = s.enabled===true;
-      const eng = s.engine_pid ? ('pid='+s.engine_pid+':'+s.engine_port) : '<span class="mut">无</span>';
+      const pair = pairs[st];
+      const eng = s.engine_pid ? ('pid='+s.engine_pid+':'+s.engine_port)
+                : (pair ? '<span class="badge conf">StrixFold '+esc(pair.role||'?')+'</span> <span class="mut">人工管理</span>'
+                        : '<span class="mut">无</span>');
       const idle = (s.idle_s==null) ? '<span class="mut">未比对</span>'
                                     : (s.idle_s+'s / '+s.ttl_s+'s');
       const la = s.last_action||{};
@@ -1277,6 +1444,11 @@ async function loadTtl(){
          + '<td class="acts">'+btn+'</td></tr>';
     }
     h += '</table>';
+    if(Object.keys(pairs).length){
+      h += '<div class="mut" style="padding:0 12px 4px">★ StrixFold pair 运行中（'
+         + Object.keys(pairs).map(k=>k+':'+(pairs[k].role||'?')).join(', ')
+         + '）—— 由人工/cluster.py 管理；pair-aware TTL 暂不实现（ADR-0019 D5/B-4 只读）</div>';
+    }
     h += '<div class="mut" style="padding:0 12px 10px">'
        + '默认关。开启后站上 <b>cluster-ttl</b> 每 60s 判一次: 引擎空闲 ≥ 阈值即执行 '
        + '<b>infer-unload</b> (会一并停掉 RPC worker)。空闲判据是 /metrics 累计计数器的'
@@ -1456,16 +1628,144 @@ async function loadInbox(){
   }finally{ inboxBusy=false; setTimeout(loadInbox, 15000); }
 }
 
-function refreshAll(){ loadModels(); loadStatus(); loadPlanes(); loadVersions(); loadReqlog(); loadTtl(); loadAgent(); loadInbox(); }
+// ── 三站 Agent 模型切换 (2026-12-16) ────────────────────────────
+// opencode: 写 ~/.config/opencode/opencode.jsonc 顶层 "model" + 同步 inventory 逐站 sha 基线。
+// Claude Code: 写 ~/.claude/settings.json 的 env 三项（BASE_URL/ctx/out）+ 同步逐站 sha 基线；
+//   不改 permissions/apiKeyHelper/modelOverrides；cc-switch 不参与逐站切换。
+let agentModelsBusy=false;
+function agentHealthBadge(code, label){
+  const ok = String(code)==='200';
+  return '<span class="badge'+(ok?' ok':' warnb')+'">'+esc(label)+' '+(code?esc(code):'—')+'</span>';
+}
+async function loadAgentModels(){
+  if(agentModelsBusy) return; agentModelsBusy=true;
+  try{
+    const d = await api('GET','/api/agent-models');
+    let h = '<div class="mut" style="padding:9px 12px 4px"><b>opencode 默认模型</b>（写 opencode.jsonc 顶层 model，新会话生效）</div>';
+    h += '<table><tr><th>站</th><th>当前默认模型</th><th>切换为</th>'
+       + '<th>引擎健康</th><th style="text-align:right">操作</th></tr>';
+    for(const st of ['A','B','C']){
+      const s = ((d.stations||{})[st])||{};
+      if(!s.reachable){
+        h += '<tr><td><b>'+st+'</b></td><td colspan="4" class="mut">站不可达</td></tr>';
+        continue;
+      }
+      if(!s.ok){
+        h += '<tr><td><b>'+st+'</b></td><td colspan="4" class="mut">opencode 配置解析失败: '+esc(s.error||'?')+'</td></tr>';
+        continue;
+      }
+      const opts = s.options||[];
+      let sel = '<select id="agentSel'+st+'">';
+      for(const o of opts){
+        const cur = o.id===s.model ? ' selected' : '';
+        sel += '<option value="'+esc(o.id)+'" title="'+esc(o.hint||'')+'"'+cur+'>'+esc(o.label||o.id)+'</option>';
+      }
+      sel += '</select>';
+      const hd = s.health||{};
+      const hl = agentHealthBadge(hd.local, ':8080');
+      const hs = agentHealthBadge(hd.strixfold, ':18084');
+      h += '<tr><td><b>'+st+'</b></td>'
+         + '<td><code>'+esc(s.model||'')+'</code>'
+         + '<div class="mut mmeta">sha '+esc((s.sha256||'').slice(0,12))+'…</div></td>'
+         + '<td>'+sel+'</td>'
+         + '<td>'+hl+' '+hs+'</td>'
+         + '<td class="acts"><button class="mini primary" onclick="doSwitchAgentModel(\''+st+'\')">切换</button></td>'
+         + '</tr>';
+    }
+    h += '</table>';
+
+    h += '<div class="mut" style="padding:11px 12px 4px"><b>Claude Code 默认入口</b>'
+       + '（写 ~/.claude/settings.json 的 env 三项并同步 sha 基线；不改 permissions/apiKeyHelper）</div>';
+    h += '<table><tr><th>站</th><th>当前入口</th><th>切换为</th>'
+       + '<th>会话模型 / 窗口</th><th style="text-align:right">操作</th></tr>';
+    for(const st of ['A','B','C']){
+      const s = ((d.stations||{})[st])||{};
+      if(!s.reachable){
+        h += '<tr><td><b>'+st+'</b></td><td colspan="4" class="mut">站不可达</td></tr>';
+        continue;
+      }
+      const cl = s.claude||{};
+      if(cl.error){
+        h += '<tr><td><b>'+st+'</b></td><td colspan="4" class="mut">claude settings 解析失败: '+esc(cl.error)+'</td></tr>';
+        continue;
+      }
+      const profs = s.claude_profiles||[];
+      let csel = '<select id="claudeSel'+st+'">';
+      for(const p of profs){
+        const cur = p.active ? ' selected' : '';
+        csel += '<option value="'+esc(p.id)+'" title="'+esc(p.hint||'')+'"'+cur+'>'+esc(p.label||p.id)+'</option>';
+      }
+      csel += '</select>';
+      const curProf = s.claude_profile ? '<code>'+esc(s.claude_profile)+'</code>' : '<span class="badge warnb">自定义入口</span>';
+      const curMeta = '<div class="mut mmeta">'+esc(cl.base_url||'?')
+                    + ' · sha '+esc((cl.sha256||'').slice(0,12))+'…</div>';
+      const winTxt = (cl.model||'?') + (cl.max_ctx ? ' · ctx '+cl.max_ctx+'/'+(cl.max_out||'?') : '');
+      h += '<tr><td><b>'+st+'</b></td>'
+         + '<td>'+curProf+(cl.wrapper?' <span class="badge">claude-1214 ✓</span>':'')+curMeta+'</td>'
+         + '<td>'+csel+'</td>'
+         + '<td class="mut">'+esc(winTxt)+'</td>'
+         + '<td class="acts"><button class="mini primary" onclick="doSwitchClaudeProfile(\''+st+'\')">切换</button></td>'
+         + '</tr>';
+    }
+    h += '</table>';
+    const anyOpts = ((d.stations||{}).A||{}).options||[];
+    h += '<div class="mut" style="padding:8px 12px">'
+       + (anyOpts.length ? 'opencode 选项: '
+          + esc(anyOpts.map(function(o){ return o.id+(o.hint?(' — '+o.hint):''); }).join(' · ')) + '。' : '')
+       + '切换后已开会话需重启/新会话生效；`claude-1214` wrapper 仍可显式 opt-in 18084。</div>';
+    document.getElementById('agentModels').innerHTML = h;
+    const t = document.getElementById('agentModelsTime');
+    if(t) t.textContent = '更新于 '+(d.time||'');
+  }catch(e){
+    if(e.message!=='unauthorized')
+      document.getElementById('agentModels').innerHTML =
+        '<div class="mut" style="padding:12px">加载失败: '+esc(e.message)+'</div>';
+  }finally{ agentModelsBusy=false; setTimeout(loadAgentModels, 30000); }
+}
+async function doSwitchAgentModel(st){
+  if(busy) return;
+  const sel = document.getElementById('agentSel'+st);
+  if(!sel) return;
+  const model = sel.value;
+  if(!model) return;
+  if(!confirm('把 '+st+' 站 opencode 默认模型切换为 '+model+' ?\n\n'
+      + '将写 ~/.config/opencode/opencode.jsonc 顶层 "model"，并同步 inventory/agent-runtime.yaml 的逐站 sha256 基线。\n'
+      + '当前已开 opencode 会话需重启生效；不影响正在运行的推理引擎。')) return;
+  busy=true; setBtns(true); showLog('['+st+'] 切换 opencode 默认模型 → '+model+' 中…');
+  try{
+    const r = await api('POST','/api/agent-model',{station:st, model:model});
+    showLog((r.log||'') + (r.ok ? '' : ('\n失败: '+(r.error||'未知'))));
+  }catch(e){ showLog('失败: '+e.message); }
+  finally{ busy=false; setBtns(false); setTimeout(loadAgentModels, 600); }
+}
+async function doSwitchClaudeProfile(st){
+  if(busy) return;
+  const sel = document.getElementById('claudeSel'+st);
+  if(!sel) return;
+  const profile = sel.value;
+  if(!profile) return;
+  if(!confirm('把 '+st+' 站 Claude Code 默认入口切换为 '+profile+' ?\n\n'
+      + '将改 ~/.claude/settings.json 的 env（ANTHROPIC_BASE_URL / CLAUDE_CODE_MAX_CONTEXT_TOKENS / CLAUDE_CODE_MAX_OUTPUT_TOKENS），\n'
+      + '并同步 inventory/agent-runtime.yaml 的逐站 sha256 基线。不改 permissions / apiKeyHelper / modelOverrides；\n'
+      + '已开 Claude Code 会话需重启生效；不影响正在运行的推理引擎。')) return;
+  busy=true; setBtns(true); showLog('['+st+'] 切换 Claude Code 入口 → '+profile+' 中…');
+  try{
+    const r = await api('POST','/api/claude-profile',{station:st, profile:profile});
+    showLog((r.log||'') + (r.ok ? '' : ('\n失败: '+(r.error||'未知'))));
+  }catch(e){ showLog('失败: '+e.message); }
+  finally{ busy=false; setBtns(false); setTimeout(loadAgentModels, 600); }
+}
+
+function refreshAll(){ loadModels(); loadStatus(); loadPlanes(); loadVersions(); loadReqlog(); loadTtl(); loadAgent(); loadInbox(); loadAgentModels(); }
 refreshAll();
 </script></body></html>"""
 
 
 def _build_page():
     # ALIAS_OPTIONS 已废弃 (2026-09-15): 模型列表由前端 /api/models 动态渲染。
-    backend_opts = "".join(f'<option value="{b}">{b}</option>' for b in sorted(cluster.BACKENDS))
-    return (PAGE_HTML.replace("{{BACKEND_OPTIONS}}", backend_opts)
-                     .replace("{{INBOX_BADGE}}", json.dumps(_INBOX_BADGE, ensure_ascii=False)))
+    # 2026-12-16: 顶部「后端」统一下拉框移除 —— 模型数量收敛后各模型已有专用引擎配方
+    # （halogen 容器 / StrixFold pair / llama.cpp RPC / 单站 llama.cpp），由后端自动判定。
+    return PAGE_HTML.replace("{{INBOX_BADGE}}", json.dumps(_INBOX_BADGE, ensure_ascii=False))
 
 
 def serve(argv=None):

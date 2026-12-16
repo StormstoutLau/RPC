@@ -22,46 +22,46 @@
 #   stations 与 conf 不一致 = 已知漂移, 记在文件末尾 known_issues
 # ============================================================================
 version: 1
-updated: 2026-10-17
+updated: 2026-12-16
 
 models:
   - alias: gpt-oss-120b
     engine_id: lmstudio-community/gpt-oss-120b-GGUF
     quant: MXFP4
-    stations: [A, B, C]
-    conf: [A, B, C]
-    route: A
-    note: 速度档 (A 站单机 decode 58-64 t/s); 三站齐备, 是唯一完全一致的模型
+    stations: []
+    conf: []
+    note: 2026-12-10 清理：A 站副本转 E:\LLM Model 冷存，B/C 站副本与 conf 已删；全集群无热副本，本条保留为退役记录
 
   - alias: gpt-oss-20b
     engine_id: gpt-oss-20b-MXFP4
-    stations: [B]
-    conf: [B]
-    note: |
-      B 站 2026-09-14 实测常驻加载的就是它。engine_id 是"量化名"形态而非 repo 全名,
-      与其他条目不一致 (历史遗留); 引擎忽略请求里的 model 字段, 故不影响调用。
+    stations: []
+    conf: []
+    note: 2026-12-10 B 站权重与 conf 已删除；本条保留为退役记录。
 
   - alias: gpt-oss-120b-fable-5-distilled
     engine_id: autotrust/gpt-oss-120b-Fable-5-Distilled-GGUF
-    stations: [B]
-    conf: [B]
+    stations: []
+    conf: []
+    note: 2026-12-10 B 站权重与 conf 已删除；A 站副本已转 E:\LLM Model 冷存；本条保留为退役记录。
 
   - alias: nvidia-nemotron-3-super-120b-a12b
     engine_id: lmstudio-community/NVIDIA-Nemotron-3-Super-120B-A12B-GGUF
-    stations: [A, B, C]
-    conf: [B, C]
-    route: B
-    note: 主力 (1M ctx)。A 站有模型库条目但无 conf
+    stations: []
+    conf: []
+    note: 2026-12-10 清理：A 站副本转 E:\LLM Model 冷存，B/C 站副本与 conf 已删；全集群无热副本，本条保留为退役记录
 
   - alias: nvidia-nemotron-3.5-super-vl-120b-a12b
     engine_id: unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF
     quant: UD-Q4_K_XL
-    stations: [B]
-    conf: [B]
+    stations: []
+    conf: []
     note: |
+      2026-12-10 已转主控站 E:\LLM Model 冷存，B 站热副本与 conf 已删。
+      以下为原登记信息，仅存档：
       2026-10-17 登记 —— 替换 `nvidia-nemotron-3-super-120b-a12b` 的**候选**（替换评估进行中）。
       权重 = `unsloth/…-GGUF` 的 UD-Q4_K_XL（3 分片）已用 `llama-gguf-split --merge` 合并为单文件
-      86,907,243,200 B / 781 tensors，另有 `mmproj-BF16.gguf`（视觉投影器）。
+      （86,907,243,200 B / 781 tensors）；★ 2026-11-17 分片已删除（sha256 留档在
+      `/data/backup/llama-cleanup-20261117/nemotron35-shards.sha256`），仅保留合并文件；另有 `mmproj-BF16.gguf`（视觉投影器）。
       ★ 该 alias 的 conf **必须**有两处非默认设置（缺任一即退化）：
         ① `LLAMA_SERVER_BIN=/opt/llama.cpp-v0.7.0-620d2225/llama-server` —— 视觉投影器
            `nemotron-omni` 只在 **v0.7.0 起**才有；用现役 `/opt`(23b0202a) 或 studio 自带引擎都读不到。
@@ -77,39 +77,104 @@ models:
 
   - alias: deepseek-v4-flash-0731
     engine_id: lmstudio-community/DeepSeek-V4-Flash-0731-GGUF
+    stations: []
+    conf: []
+    note: |
+      RPC 双机形态 (head=B / worker=A, `--tensor-split 0.55,0.45`, 1M ctx). 历史形态: A 站只有模型库条目、
+      无 conf, worker 端引擎经 conf 的 `LLAMA_RPC_SERVER_BIN` + rpc-nodes 透传.
+      ★ 2026-12-15 **退役（全集群已无热副本）**: A/B 两站按用户指示删除权重与缓存 ——
+      `lmstudio-community/DeepSeek-V4-Flash-0731-GGUF`(156,378,345,088 B; `/data/models/gguf` 聚合视图
+      + `~/.lmstudio/models` 物理库) + `6block/.../dspark-DeepSeek-V4-Flash-0731-BF16.gguf`
+      (10,896,057,568 B) + `/data/rpccache/deepseek-v4-flash-0731`; C 站同一组文件于同日早些时候已删。
+      ⇒ `stations` 由 [A,B,C] 收敛为 []，三站模型库均无该权重（C 站仍可作 RPC worker，worker 不需要本地权重）。
+      ★ 2026-12-15 收尾（用户批准后执行）: B 站 conf `/etc/llama-instances/deepseek-v4-flash-0731.env`
+      (649 B, 2026-11-22; 两个 unit 均 inactive、无进程) 已删除 ⇒ `conf: []`;
+      `ops/cluster_const.py` 的 `RPC_MODELS` 与 `STATION_ROUTES['deepseek-v4-flash-0731-b']` 同步摘除。
+      冷存侧无可用副本: 主控 `E:\LLM Model\A\...MXFP4.gguf` 因校验时 CRC 读失败已删(见 cold_archive 同条)。
+      以下 ①–⑤ 为 2026-11-22 / 12-10 的历史配置留档（对应权重已不存在）。
+      ★ 2026-11-22 固化 **DSpark 推测解码** (实测 decode 14.23 → 22.17 t/s, **+55.8%**, 接受率 68.7–76.6%):
+        ① 引擎必须钉 **`/opt/llama.cpp-dspark2-20261122`** (head/worker 同版; `load` **不要**再带 `--engine`,
+           conf 里的 `LLAMA_SERVER_BIN`/`LLAMA_RPC_SERVER_BIN` 即真值).
+        ② `EXTRA_FLAGS` 含 `-md <draft> -devd Vulkan0 -ngld 99 --spec-type draft-dspark`; 缺 `--spec-type`
+           会静默不启用 (slots 的 `speculative` 为 false). draft =
+           `/data/models/gguf/6block/DeepSeek-V4-Flash-0731-GGUF/dspark-DeepSeek-V4-Flash-0731-BF16.gguf`
+           (10,896,057,568 B, md5 330d2011be80d7b167dc3b699d934104).
+        ③ 变体 `dspark2-20261122` = B 站 `~/build/llama-v1.0.0` 增量重编: 去掉 `ggml-alloc.c` 调试打印
+           `[VBUF] ... %s` 对 `g_alloc_rec[].name` 的解引用 (该字段是**野指针**而非 NULL, 空判断不够;
+           开 draft 后触发, 基线形态不触发). 生产 symlink `/opt/llama.cpp` 未动;
+           回退 = 备份 `/etc/llama-instances/deepseek-v4-flash-0731.env.bak-dspark2`.
+        ④ 实测 `DFlash target features via device buffer` (RPC 下未退化为 host copies), 无 GGML_ASSERT.
+        ⑤ 2026-12-10 同质化: C 站补齐权重 (156,378,345,088 B, A→C USB4 直连) + dspark draft
+           (10,896,057,568 B); 三站权重尺寸一致、GGUF magic 通过.
+
+  - alias: deepseek-v4-flash-1214
+    engine_id: dsv41
+    quant: EXL3-2.9bpw
     stations: [A, B]
-    conf: [B]
-    note: A 站有模型库条目但无 conf
+    conf: []
+    note: |
+      2026-12-16: **StrixFold 双机 TP2（A=rank0/API + B=rank1/控制站）** 纳入统一管理
+      （ADR-0018 阶段 A；别名 deepseek-v4-flash-1214 / 后端 strixfold）。
+      配方单一真值 = `ops/cluster_const.py` 的 `STRIXFOLD_MODELS`（不在 GGUF 扫描面，不是 llama conf）。
+      conf = `/etc/strixfold/pair-1214.conf`（两站同 sha256，pin 在 STRIXFOLD_MODELS.conf_sha256）；
+      部署 = `/opt/strixfold/deploy/current`（commit `a58d64d96274`）；部署树工具 = `.../tools/dsv41-hip`。
+      权重/输入 = `/data/models/tf-port/` 下 `inputs-tp2-nixlab1214-307f7d7c`（bundle_sha256 `c544315c…`）、
+      `ds1214-1589ebaa`（Engram）、`vision-nixlab1214-307f7d7c`（视觉塔 sidecar）、
+      `nixlab-1214-2.9bpw-307f7d7c`（原始 EXL3 pack，运行时不读）。
+      API 仅 A 站 `127.0.0.1:18080`（`/health` model=dsv41、context_length=1046510、/v1/models id=dsv41）；
+      `/metrics` 为 `tensorfold:*` 指标。pair 占满 A+B（各约 114 GiB GTT），无单站回退路径；
+      pair 无单站 route 语义（不写 `route` 字段）；起停走 `cluster.py load/unload deepseek-v4-flash-1214`。
+      运行目录 `/var/lib/strixfold/serve`；WRAP 注入 `/opt/strixfold/bin/hip-env.sh`。
+      阶段 A 访问面仅统一管理面（不含三站 agent provider）；阶段 B 另行调研（见ADR-0018 D4）。
+      证据：docs/research/2026-12-11_StrixFold… §5.4.9（性能）+ 2026-12-16_StrixFold-1214统一纳管调研与方案.md。
 
   - alias: glm-5.3-flash
     engine_id: unsloth/GLM-5.3-Flash-GGUF
     quant: UD-IQ4_XS
-    stations: [B]
+    stations: [A, B]
     conf: [B]
     note: |
       2026-09-29 重新启用: 146.1 GiB **单文件** > 单站 124 GiB ⇒ 走 **RPC 双机层切分**
       (已入 cluster.py 的 RPC_MODELS; 按站路由 glm-5.3-flash-b)。权重在 B 站
       ~/models/glm53/GLM-5.3-Flash-UD-IQ4_XS.gguf, 经软链进模型库
       /data/models/gguf/unsloth/GLM-5.3-Flash-GGUF/ (站上别名由目录名派生)。
-      ★ 引擎 = **未进主线**的 glm5next 特性分支 ⇒ 加载**必须**带 `--engine glm5next-20260928`
-      (head 与 worker 两端同版, 由 conf 的 LLAMA_SERVER_BIN/LLAMA_RPC_SERVER_BIN + rpc-nodes 透传)。
-      详见 docs/research/2026-09-28_GLM系列本地推理部署.md。
+      ★ 2026-12-11 起引擎回归主线: 生产 conf 的 MODEL_PATH 改指 **mainline 5 分片**
+      (`.../UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00001-of-00005.gguf`, A/B 各一份,
+      B 侧 sha256 5/5 = ModelScope LFS oid), LLAMA_SERVER_BIN/LLAMA_RPC_SERVER_BIN 由
+      glm5next-20260928 改为 `/opt/llama.cpp/*` (master-d521ac52, arch 名 `glm5-next`)。
+      影子四组 + 生产 infer-load 验收: 32k 下 prefill +21.8%/decode +21.1% (对旧引擎同 MTP 口径),
+      1M 加载成功 (n_ctx_slot=1048576) 且 37,435 tok needle 命中; MTP 走权重内嵌 nextn
+      (外部 neuralll MTP GGUF 缺 token_embd, 不可作 -md)。
+      旧单文件与旧引擎已于同日（2026-12-11）三站删除：旧单文件 156,822,110,624 B
+      （A `/data/models/.../GLM-5.3-Flash-UD-IQ4_XS.gguf`、B `~/models/glm53/*` 软链+实体、
+      C `~/models/glm53/*`）、`/opt/llama.cpp-glm5next-20260928`（73M×3，见
+      inventory/engine-versions.yaml 的 retired 段）⇒ **回滚到旧引擎/旧单文件已不可用**，
+      恢复手段 = 重下 mainline（权重等价）或从 B 站源码重建旧引擎。
+      旧 conf 备份 `.bak-pre-mainline-20261211` 已于 2026-12-11 随三站 `.bak*` 一并清空
+      （清单+md5 留档 `/data/backup/glm53-shadow/conf-bak-manifest-20261211.txt`），
+      不可再据此回滚。
+      C 站已无 GLM 权重（原旧打包单文件已删），故 stations 由 [A,B,C] 收敛为 [A,B]。
+      详见 docs/2026-12-11_GLM-5.3-Flash-mainline引擎回归主线.md。
       (本条目 2026-09-14 曾因"conf 的 MODEL_PATH 指向不存在的 unsloth/ 目录"被移除; 今次该目录为实建。)
+      (2026-12-10 同质化: A/B/C 三站权重尺寸一致 156,822,110,624 B; C 站由 B→C USB4 补齐;
+       GLM-5.3-Flash-MTP draft 4,588,592,064 B 已同步 B 站。)
+      (2026-12-11 二次裁定: A/B 站 `neuralll/GLM-5.3-Flash-MTP-GGUF`（4.3G/站）已删除，
+       空目录一并移除；`glm-5.3-flash-mtp` 别名随之消失。)
+      (A 站 `mmproj-F16.gguf` 1,128,047,200 B 已于同日删除：其
+       `clip.projector_type=glm5next`，主线 libmtmd 仅识别 `glm4v`/`glm5v`，且无任何 conf 使用
+       `--mmproj`；旧引擎已删，故无兼容加载路径。)
 
   - alias: qwen3.8-27b-mtp
     engine_id: Jackrong/Qwen3.8-27B-MTP-GGUF
-    stations: [B, C]
-    conf: [B, C]
-    route: C
-    note: |
-      C 站常驻主力。注意 cluster.py 的 ROUTE 用的是 `qwen3.8-27b` (无 -mtp 后缀),
-      与站上实际别名不一致 —— 见 known_issues。
+    stations: []
+    conf: []
+    note: 2026-12-10 清理：B/C 站副本与 conf 已删；~/.lmstudio 残副本与 v2-test 同批清理；全集群无热副本，本条保留为退役记录。
 
   - alias: qwen3.8-flash-next
-    engine_id: peonist-ai/halogen-qwen3.8-flash-next
+    engine_id: halogen-qwen3.8-flash-next
     quant: hgn-v2
     stations: [A, B, C]
-    conf: [C]
+    conf: []
     route: B
     note: |
       2026-10-25: **生产权重切 v2 `.hgn`，三站全走 halogen** (ADR-0014 §V6.4/§V6.6):
@@ -118,11 +183,67 @@ models:
       + tokenizer 目录 (22 MB, HALOGEN_TOKENIZER=/tokenizer)。
       同镜像只换 checkpoint 实测 decode 58.16 / 54.25 vs GGUF 39.42 / 35.97 (**1.48× / 1.51×**)。
       配方单一真值 = ops/cluster_const.py 的 CONTAINER_MODELS (发布 127.0.0.1:8080->8731 + 8731->8731)。
-      **GGUF 三片退役 (方案乙)**: 生产不再使用; 仅 **C 站**保留 conf 作冷回退
-      (`python ops/cluster.py load qwen3.8-flash-next-c --backend unsloth`), A/B 的 llama.cpp conf 已停用。
+      **GGUF 三片退役 (方案乙)**: 生产不再使用; 2026-12-10 清理后三站均无 llama.cpp conf，权重已删
+      （2026-12-04 核对：C 站 /data/models/gguf 下已无 Qwen3.8 GGUF，
+      `load qwen3.8-flash-next-c --backend unsloth` 实际无权重可退）；生产走 halogen 容器配方。
       历史: 2026-09-14 conf MODEL_PATH 修正; 2026-09-15 单机加载不走 RPC;
       2026-09-16 三站齐备 + 按站路由 -a/-b/-c; 2026-10-21 默认引擎改 halogen。
       (旧记「长 ctx 塌缩 5.5-6.1」是 HIP 路径读数, 已作废; v2 + YaRN 1M 实测见 O-138。)
+      ★ 2026-11-25 三站实测 `/v1/models` 的 id = `halogen-qwen3.8-flash-next`（无 repo 前缀，
+        `engine_id` 已按此更正），`max_model_len=1048576`；A/B 亦已按 1M 运行（见下一条）。
+
+  - alias: qwen3.8-flash-next-1m
+    engine_id: halogen-qwen3.8-flash-next
+    quant: hgn-v2
+    stations: [C]
+    conf: []
+    route: C
+    note: |
+      2026-11-18: C 站 stock + 1M 的正式容器配方（CONTAINER_MODELS["qwen3.8-flash-next-1m"]）。
+      权重同 stock v2（qwen38-flash-next-v2.hgn + ngram），env 加
+      HALOGEN_CTX=1048576 / HALOGEN_ROPE_YARN=4 / HALOGEN_KV8=1 / HALOGEN_MAX_TOK=16384，KV_SLOTS=4。
+      实测 context=kv_pool_positions=1048576、kv_cache=int8；与 stock / abliterated 共用容器名 halogen
+      与 8080/8731 ⇒ **同站互斥**。载入：`python ops/cluster.py load qwen3.8-flash-next-1m-c`。
+      ★ 2026-11-25: A/B 停 DeepSeek 后也以同一 1M env 运行（容器实况，含
+        `HALOGEN_KV_POOL_POSITIONS=1048576`）；本条目 `stations` 仍按 infer-list 口径只记 C。
+
+  - alias: qwen3.8-flash-next-abl-1m
+    engine_id: Quat3rnion/halogen-qwen3.8-flash-next-v2-abliterated
+    quant: hgn-v2-abl
+    stations: [A, B, C]
+    conf: []
+    route: B
+    note: |
+      2026-11-09: **无审查 abliterated r2 `.hgn` + 1M 能力档**, A/B 两站在跑。
+      2026-12-10 盘点：C 站同路径也有 83G 权重（历史副本），但未纳入运行配方（无 conf / 无 -c 路由）。
+      权重 = /data/models/hgn/abliterated-v2/qwen38-flash-next-v2-abliterated.hgn
+      (88,737,777,792 B, sha256 7bbac319…; A 站副本由 B 站经雷电 rsync + sha256 校验)。
+      1M = HALOGEN_CTX=1048576 / HALOGEN_ROPE_YARN=4 / HALOGEN_KV8=1 / HALOGEN_KV_SLOTS=1;
+      实测 context=kv_pool_positions=1048576, kv_cache=int8, max_tok 32768→16384。
+      配方单一真值 = ops/cluster_const.py 的 CONTAINER_MODELS[qwen3.8-flash-next-abl-1m]。
+      ⚠ 与 stock `qwen3.8-flash-next` 互斥(同名容器 halogen + 同端口 8080/8731):
+      `load qwen3.8-flash-next --backend halogen` 会覆盖无审查档; 回切 = `load qwen3.8-flash-next-abl-1m-b`。
+      质量: capbench 18/19 与 stock 同集合(唯一 fail 均为 math-crt); 吞吐与 stock 同档(47.27–47.96 t/s, E1)。
+      依据: docs/2026-10-27_GLM1M_Qwen1M_启动与cc-switch接入.md §10 · docs/research/2026-11-05_halogen无审查Qwen3.8-Flash-B站试点.md
+
+  - alias: qwen4-35b-a3b
+    engine_id: halogen-qwen4-35b-a3b
+    quant: hgn-ht4
+    stations: [A, B, C]
+    conf: []
+    route: B
+    note: |
+      2026-12-14: **Qwen4-35B-A3B 正式容器配方**（CONTAINER_MODELS["qwen4-35b-a3b"]，halogen `0.23.4`）。
+      「双 halogen 版本」的新版本侧：旧版 `0.20.7` 跑 Qwen3.8 Flash-Next（保持不变），新版跑本档。
+      权重三站同路径 /data/models/hgn/peonist-ai/halogen-qwen4-35b-a3b-ht4/：
+      qwen4-35b-a3b-ht4.hgn 18,395,858,880 B · ht4-ngram 20,480,459,136 B ·
+      drafter v1 55,716,032 B · vision 893,196,800 B · tokenizer/。
+      1M 原生（HALOGEN_CTX / KV_POOL_POSITIONS = 1048576，bf16 KV，4 slots，max_tok 16384）。
+      ⚠ 与 Flash-Next 配方**同站互斥**（同名容器 `halogen` + 同 8080/8731；GTT 117 GiB 装不下两档同时驻留）。
+      实测（A 站 0.23.4，Q4-AB-01）：prefill 8k 3,794 / 32k 4,938 t/s · decode 189.6 t/s · 8 并发聚合 371.7 t/s。
+      版本依据 = TRACKER §1.30 ④：0.22.2 → 0.23.4 prefill +5.2%/+9.0%、decode +11.3%、8 并发 +8.0%
+      ⇒ **0.22.2 弃用**（2026-12-14 用户裁定：**三站镜像已删**，回滚需 `docker pull` 重拉 `ghcr.nju.edu.cn/…:0.22.2`，digest `sha256:7800397906fd…a3767`）；`/v1/models` 的 id 实测 = `halogen-qwen4-35b-a3b`。
+      历史：2026-12-07 A 站 0.22.2 首发实测；2026-12-12 C 站 0.22.2 冒烟容器 halogen-qwen4-test（8742）。
 
   - alias: m27-q4ks
     engine_id: lmstudio-community/MiniMax-M2.7-GGUF
@@ -153,17 +274,15 @@ models:
 
   - alias: all-minilm-l6-v2-embedding
     engine_id: second-state/All-MiniLM-L6-v2-Embedding-GGUF
-    stations: [B]
+    stations: [A, B]
     conf: []
-    note: 嵌入模型, 非生成模型
+    note: 嵌入模型, 非生成模型；2026-12-10 A 站同步（25,008,064 B）
 
   - alias: davidau-q38-27b-q4k
     engine_id: DavidAU/Qwen3.8-27B-Cold-Fusion-GAIN-V1.1-NM-DAU-NEO-MAX-MTP-GGUF
     stations: []
-    conf: [B]
-    note: |
-      有 conf 但模型库无条目。engine_id 由 archive/station-bin-probes/_davidau_download.sh 的
-      repo 引用推定, **未经引擎实测确认** —— 标为待核实。
+    conf: []
+    note: 2026-12-10 B 站权重与 conf 已删除；本条保留为退役记录。
 
 # ── 非模型 conf (同目录, 但 infer-load 不用它) ──────────────────────
 # /etc/llama-instances/ 里并非所有 *.env 都是模型实例。显式登记, 以免被当成漂移。
@@ -172,14 +291,16 @@ non_model_conf:
     conf: [B]
     purpose: RPC 节点声明清单
     content: |
-      RPC_NODES="10.10.10.1:50052 10.10.11.3:50052"
+      RPC_NODES="10.10.10.1:50052"
       RPC_USER=scott-lau
     owner: /usr/local/bin/rpc-nodes (被其读取)
     note: |
+      2026-12-16 (ADR-0019 B-5): C 已摘出 USB4 环（仅 LAN），移除陈旧节点 10.10.11.3:50052
+      （消除 B 站 infer-unload 每次 ~2m14s SSH 超时；实测 dummy 0.39s）；repo ops/nodes.env
+      与 B 站 /etc/llama-instances/nodes.env（备份 .bak-20261216）同步。若切回三角环并恢复 C 作
+      RPC worker，再把 C 节点加回并确认可达/超时设置。
       2026-09-14 查证: 内容是集群 RPC 节点清单 (B5q-1, spec/cluster-bench DESIGN §3),
       由 rpc-nodes 读取, **不是模型实例、也不是误建**。
-      (此前在 known_issues 里误判为"疑似误建的伪条目", 已更正 —— 该误判源于只看
-      文件名与 infer-list 的差集, 没有打开文件看内容。)
 
   - alias: ttl
     conf: [A, B, C]
@@ -195,16 +316,59 @@ non_model_conf:
 # 断言 stations 的 (e) 子项检出。已登记 => WARN (可见但不阻断); **新出现的缺失 => FAIL**。
 # 处置二选一: ① 补下载权重  ② 删除该 conf。
 #
-# 2026-09-14 首跑查出的两处均已处置, 故当前为空:
+# 2026-09-14 首跑查出的两处均已处置:
 #   · glm-5.3-flash        —— conf 已移除 (MODEL_PATH 指向的 unsloth/ 目录根本不存在)
 #   · qwen3.8-flash-next   —— MODEL_PATH 已修正为实际权重路径 (misc/ 目录不存在, 权重在 lmstudio-community/ 下)
+# 2026-12-15 0731 的 B 站 conf 曾短暂登记于此, 同日已删除 (退役处理) ⇒ 当前为空。
 known_broken_conf: []
 
 # ── 已知漂移 (登记而非隐瞒; 处置见 spec/d2-cluster-cli/CHECKLIST.md F4) ──
 known_issues:
   - "2026-09-14 已处置两处坏 conf: `glm-5.3-flash` 的 conf 已移除 (权重目录 unsloth/ 不存在); `qwen3.8-flash-next` 的 MODEL_PATH 已修正为实际权重路径"
   - "2026-09-29 `glm-5.3-flash` **重新启用** (权重就位, 软链进 unsloth/GLM-5.3-Flash-GGUF) ⇒ 上面那条只保留为历史; 见本表 glm-5.3-flash 条目"
-  - "B 站 conf 与**模型库(infer-list 反映磁盘 gguf)** 不一致: conf-only = {davidau-q38-27b-q4k}; model-only = {qwen2.5-7b-instruct, qwen3-coder-next, all-minilm-l6-v2-embedding}"
+  - "2026-12-10 清理：B 站已删除 Nemotron-3 / Fable / 27B / davidau / gpt-oss-20b / gpt-oss-120b 及对应 conf；C 站同批删除 27B / gpt-oss-120b / Nemotron-3 及对应 conf；⇒ gpt-oss-120b / Nemotron-3 / 27B 全集群已无热副本（A 仅冷存 gpt-oss/Nemotron-3）"
   - "`nodes` 不属该漂移 —— 它是 non_model_conf (RPC 节点清单), 已单列"
-  - "A 站 conf 2026-09-14 时只有 1 个 (gpt-oss-120b); 2026-09-16 补入 qwen3.8-flash-next 与 m27-q4ks, 并已有 nvidia-nemotron-3-super-120b-a12b —— 仍缺 deepseek-v4-flash-0731 的 conf"
+  - "2026-12-10 清理：A 站 gpt-oss-120b 已转 E:\LLM Model 冷存并移除 conf；A 站现仅保留 m27-q4ks conf；ROUTE 现仅保留 m27-q4ks → C"
   - "cluster.py ROUTE 的键曾是 `qwen3.8-27b` (与站上别名 `qwen3.8-27b-mtp` 不一致) —— 已于 2026-09-14 修复, 并由 aliases 断言 + stations 断言的 conf 存在性双向护栏"
+  - "2026-12-15 `deepseek-v4-flash-0731` 退役: A/B 站权重与缓存按用户指示删除 (C 站同日早些时候已删) ⇒ `stations: []` 与站上一致; B 站 conf (`/etc/llama-instances/deepseek-v4-flash-0731.env`, 649 B) 后经用户批准删除 ⇒ `conf: []`，`ops/cluster_const.py` 的 `RPC_MODELS` 与 `STATION_ROUTES['deepseek-v4-flash-0731-b']` 同步摘除，全链路不再可寻址 (裸名落到 DEFAULT_STATION=B 也无权重可载)。冷存侧: 主控 E: 冷存主档 156,378,345,088 B 校验时 CRC 读失败已删 (SMART: Disk 1 不可纠正读错误 1 次), 仅剩 dspark draft 未复验 ⇒ **全集群无可用副本, 回退面为零**"
+
+cold_archive:
+  - model: gpt-oss-120b
+    from: A
+    path: 'E:\LLM Model\A\lmstudio-community\gpt-oss-120b-GGUF'
+    date: 2026-12-10
+    sha256: 00b73929bf84be6101eb0c5673dea90221ccc4469348d8ed56363139dcb2f417
+    status: size-verified
+    note: 源为本地合并档，HF 只有分片 hash，故仅校验大小+本地 hash
+  - model: nvidia-nemotron-3-super-120b-a12b
+    from: A
+    path: 'E:\LLM Model\A\lmstudio-community\NVIDIA-Nemotron-3-Super-120B-A12B-GGUF'
+    date: 2026-12-10
+    sha256: [2cf8e99b9b71babc5932eb594b1fe1f9b9e407a460a5b49b0625f0c25e0ba799, 770b505e6fe3b19b422b5b0dd06201b07218d0af99e72e69086208983fe54219, 7420107ccfc77230deaf57971ae84a58a18c4e6e035aa99cf0e25fbbc4c7614a]
+    status: sha256-verified
+  - model: gpt-oss-120b-fable-5-distilled
+    from: A
+    path: 'E:\LLM Model\A\autotrust\gpt-oss-120b-Fable-5-Distilled-GGUF'
+    date: 2026-12-10
+    sha256: e1e9238376dfe63559c4aa5767c96ec911f9ad6c3ba1ad69cfb9732b9f1d84a4
+    status: sha256-verified
+  - model: nvidia-nemotron-3.5-super-vl-120b-a12b
+    from: B
+    path: 'E:\LLM Model\B\unsloth\NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF'
+    date: 2026-12-10
+    sha256: 526bf7224fdf24ff54c2dc21212bfa4c1a0d9826d21c74ff8740d32697dd1266
+    status: size-verified
+    note: 主档为本地 merge，无上游 hash；mmproj 本地 9c09381a5744d0ea9a30048c94922f6f25ee0d63842de9c45779eca4fb5924d9 与 HF LFS 一致
+  - model: deepseek-v4-flash-0731
+    from: A
+    path: 'E:\LLM Model\A\lmstudio-community\DeepSeek-V4-Flash-0731-GGUF'
+    date: 2026-12-15
+    sha256: null
+    status: crc-read-failed-deleted
+    note: |
+      主档 `DeepSeek-V4-Flash-0731-MXFP4.gguf` (156,378,345,088 B) 转存后 `Get-FileHash` 抛
+      CRC 错误 (Data error (cyclic redundancy check)) ⇒ sha256 从未算出; `chkdsk E: /scan` 只验元数据
+      (报"无问题、坏扇区 0 KB"), SMART 指向 Disk 1 (WDC WD4000FYYZ 4TB): ReadErrorsTotal=1 /
+      Uncorrected=1 ⇒ 按用户指示删除该档 (**当前 cold_archive 无 0731 主档可回退**)。
+      残留未复验: `E:\LLM Model\A\6block\DeepSeek-V4-Flash-0731-GGUF\dspark-DeepSeek-V4-Flash-0731-BF16.gguf`
+      (10,896,057,568 B, 2026-12-15 实测仍在) —— 只是推测解码 draft, 不构成可服务的模型副本。

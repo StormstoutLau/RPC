@@ -29,13 +29,17 @@ def chk(name, cond, extra=""):
 
 
 # ── 1. _pp_listen_ip ────────────────────────────────────────────
+# ★ 2026-12-16 断言更新（真值变更，非回退代码）: 2026-12-15 双缆改造后 A-B 双缆
+#   （10.10.10/24 + 10.10.13/24），C 已摘出 USB4 环（仅 LAN） ⇒ inventory/net.yaml 不再有
+#   B-C / A-C 直连段；ds4 PP 的 B↔C listen 取不到直连段 IP 属 fail-closed 正确行为（不默认 0.0.0.0）。
 fn = getattr(C, "_pp_listen_ip", None)
 chk("_pp_listen_ip 存在", callable(fn))
 if callable(fn):
-    chk("B-C ⇒ B 的直连段 IP", fn("B", "C") == "10.10.11.1", fn("B", "C"))
-    chk("C-B ⇒ C 的直连段 IP", fn("C", "B") == "10.10.11.3", fn("C", "B"))
-    chk("A-C ⇒ A 的直连段 IP", fn("A", "C") == "10.10.12.1", fn("A", "C"))
-    chk("A-B ⇒ A 的直连段 IP", fn("A", "B") == "10.10.10.1", fn("A", "B"))
+    chk("B-C ⇒ 空（C 已摘出 USB4，无直连段）", fn("B", "C") == "", fn("B", "C"))
+    chk("C-B ⇒ 空", fn("C", "B") == "", fn("C", "B"))
+    chk("A-C ⇒ 空", fn("A", "C") == "", fn("A", "C"))
+    chk("A-B ⇒ 空（A-B 双缆两段 ⇒ 多义，不猜）", fn("A", "B") == "", fn("A", "B"))
+    chk("B-A ⇒ 空", fn("B", "A") == "", fn("B", "A"))
     chk("同站 ⇒ 空", fn("A", "A") == "")
     chk("未知站 ⇒ 空", fn("A", "Z") == "")
 

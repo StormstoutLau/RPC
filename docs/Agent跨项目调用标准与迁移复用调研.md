@@ -1,3 +1,12 @@
+---
+id: docs-agent-cross-project-research
+type: research
+version: 3.5
+status: historical（D6 前期调研史档；正文按两站写成）
+date: 2026-09-05
+updated: 2026-11-18
+---
+
 # Agent CLI 跨项目调用标准与迁移复用调研
 
 ***
