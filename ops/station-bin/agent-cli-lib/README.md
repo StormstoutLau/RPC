@@ -9,7 +9,7 @@ param / 常量 / REPO_ROOT / 命令分派：
 |---|---|
 | `10-tables.ps1` | `$Script:ROUTE_TABLE`（route 别名 → 模型 id + 站）· `$Script:JUDGE_TABLE`（judge 别名 → type/id/station/ctx/egress/compliance/maxtokens，可选 `backend` = 同后端标识，供 `Select-Reviewer` 同后端去重） |
 | `20-scrub.ps1` | `Get-ScrubRules`（**规则的单一真值源**）/ `Invoke-Scrubber`（抹）/ `Get-ScrubBlockReason`（拒） |
-| `30-d7.ps1` | `Test-D7Envelope` / `Get-D7Adjudication` / `Get-BackendEgress` / `Get-JudgeEgress` / `Get-JudgeComplianceReject` / `Get-AttachEgressReject` |
+| `30-d7.ps1` | `Test-D7Envelope` / `Get-D7Adjudication` / `Get-BackendEgress` / `Get-JudgeEgress` / `Get-JudgeComplianceReject` / `Get-AttachEgressReject` / `Test-JudgeResponseModelMatch`（O-203 响应 model 校验） |
 
 ## 加载方式（顺序的唯一真值）
 

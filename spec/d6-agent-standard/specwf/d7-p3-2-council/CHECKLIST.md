@@ -74,7 +74,7 @@ upstream: null
 
 | # | 项 | 原因 | 结果 |
 |---|---|---|---|
-| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个**真实不同模型**的可用判官：2026-12-17 `main` 已打通、C 站 halogen 常驻、`flash-next` 已入表，但 ① `main`/`flash-next` 同后端（C 站 halogen，去重后只算 1 票）② `m27` 名义第二但 C:8080 忽略 `model` 字段实由 halogen 应答（假异构，O-203）③ `commercial` 未注入 ENV ④ `ultra`/`free-1m` 同 id 且 `local-only` 不可用 ⇒ **仍无可凑 2 票的异构判官** | —（2026-12-17 重评：N=1 成功路两条已真跑，见下） |
+| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个**真实不同模型**的可用判官：2026-12-17 `main` 已打通、C 站 halogen 常驻、`flash-next` 已入表，但 ① `main`/`flash-next` 同后端（C 站 halogen，去重后只算 1 票）② `m27` 因 C:8080 忽略 `model` 字段已标记 `selectable=false` 且响应 `model` 校验 fail-closed（O-203 已闭环）⇒ 不能当第二判官 ③ `commercial` 未注入 ENV ④ `ultra`/`free-1m` 同 id 且 `local-only` 不可用 ⇒ **仍无可凑 2 票的异构判官** | —（2026-12-17 重评：N=1 成功路两条已真跑，见下） |
 | C-32 | partial 真跑（`judges_partial` 落盘） | 同上（无可用第二判官做真实多判官对照）；离线由 cj-6 覆盖（**不是 cj-8**，Step 8 review G26 修正） | — |
 | C-33 | 多判官盲判真跑 | 需 `review-blind: true` 卡 + 2 个可用判官 | — |
 | C-34 | 跨站 Council（A/B/C 各一） | A 站已恢复（O-195），但可用判官池无 A/B/C 三站各异模型（同 C-31 约束） | — |
@@ -86,7 +86,7 @@ upstream: null
 > ② `review -Model flash-next`（run `202612171407146499`，producer `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`，public）⇒ `call_code=0`、`verdict=reject`、`contract.ok=true`、`PERM-1..4=pass`（`match=suffix`）；
 > ③ N=1 schema 零新增键（顶层无 `judges`，metadata 无 `judges_planned`，contract 无 `judges_partial`）。
 > 真跑暴露并修复 2 处 e2e 缺陷：**(a)** `Invoke-Judge` local 分支在 EAP=Stop 下，native opencode 写 stderr（`> build · …`）被 PS5.1 抛成 terminating error ⇒ 被 catch 吞成 `JUDGE_LOCAL_FAIL` 文本（`call_code` 仍 0）⇒ 判官回复恒 `unparseable`（修复：仅该次 native 调用期间 EAP=Continue）；**(b)** `Resolve-LoadedMatch` 对 ConvertFrom-Json 的 PSCustomObject 用 `$mm['loaded']` 索引恒 `$null` ⇒ 真快照恒 `none`、PERM-4 假红（修复：点访问 `$mm.loaded`/`$mm.id`/`$Snapshot.models`；夹具补 Round4#9/#10）。
-> ⚠ 本次重评新发现：C 站 halogen 忽略 OpenAI `model` 字段（请求 `local/m27-q4ks` ⇒ 200 `model=halogen-qwen3.8-flash-next`）⇒ `m27` 名义判官实为 halogen ⇒ 登记 **O-203**（不得把 m27 当第二判官凑 N=2）。
+> ⚠ 本次重评新发现：C 站 halogen 忽略 OpenAI `model` 字段（请求 `local/m27-q4ks` ⇒ 200 `model=halogen-qwen3.8-flash-next`）⇒ `m27` 名义判官实为 halogen ⇒ 已登记并闭环 **O-203**（`selectable=false` + 响应 `model` 校验 `JUDGE_MODEL_MISMATCH` fail-closed；不得把 m27 当第二判官凑 N=2）。
 
 ## G. 两轮异构审查整改（5）
 

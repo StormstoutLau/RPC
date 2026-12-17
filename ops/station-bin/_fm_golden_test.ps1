@@ -72,6 +72,8 @@ foreach ($nm in @('Get-FrameworkSubjects', 'Get-ClaudeFrameworkSubjects', 'Merge
 'Resolve-SelfReviewGuard',
 # D7-P3-2 (2026-09-26): **编排层 —— 谁审谁** 的选择器（纯函数）。
 'Select-Reviewer',
+# O-203 (2026-12-17): 判官响应 `model` vs 判官 id 同模型校验（纯函数；防引擎忽略请求 model 字段冒名）。
+'Test-JudgeResponseModelMatch',
 # D7-P3-2 (2026-12-13): **多判官** —— 结果三态判定 + judges[] 单条投影（两个纯函数）。
 'Resolve-CouncilOutcome', 'ConvertTo-JudgeRunEntry',
 # A1 / ADR-0009 §2 (2026-09-29): **D6/D7 层级归属**的求值本体（纯函数：只吃三个布尔 ⇒ 可离线单测）。
@@ -2104,6 +2106,50 @@ Assert-True ("fn-5 ★同后端去重：main+flash-next（真表条目）Count=2
     $sBk['ok'] -and @($sBk['picked']).Count -eq 1 -and $sBk['short'] -and @($sBk['picked'])[0].alias -eq 'main')
 Assert-True "fn-6 unknown-judge 报错名单动态取自 JUDGE_TABLE（不再硬编码）" (
     $content.Contains('JUDGE_TABLE.Keys) | Sort-Object') -and -not $content.Contains('rpc-v4flash'))
+
+# ★ O-203（2026-12-17）：引擎忽略请求 model 字段 ⇒ 响应 model 校验（fail-closed）+ m27 不可自动入选
+$respMatchFn = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-JudgeResponseModelMatch' }, $true))
+if (Get-Command Test-JudgeResponseModelMatch -ErrorAction SilentlyContinue) {
+    Assert-True "o203-1 ★响应 model 与判官 id 同模型（local/ 判官 + halogen 前缀响应）⇒ true" (
+        Test-JudgeResponseModelMatch -JudgeId 'local/qwen3.8-flash-next' -ResponseModel 'halogen-qwen3.8-flash-next')
+    Assert-True "o203-2 ★实测反例：判官 local/m27-q4ks 但响应 halogen-qwen3.8-flash-next ⇒ false" (
+        -not (Test-JudgeResponseModelMatch -JudgeId 'local/m27-q4ks' -ResponseModel 'halogen-qwen3.8-flash-next'))
+    Assert-True "o203-3 m27 真加载（响应 m27-q4ks）⇒ true" (
+        Test-JudgeResponseModelMatch -JudgeId 'local/m27-q4ks' -ResponseModel 'm27-q4ks')
+    Assert-True "o203-4 响应 model 缺失 ⇒ false（fail-closed，读不到 ≠ 通过）" (
+        -not (Test-JudgeResponseModelMatch -JudgeId 'local/m27-q4ks' -ResponseModel ''))
+} else { Assert-True "o203: Test-JudgeResponseModelMatch 存在" $false }
+$m27Real = $Script:JUDGE_TABLE['m27']
+Assert-True "o203-5 真表 m27 标 selectable=false（不进自动候选；显式 -Model 仍由响应 model 校验兜底）" (
+    $m27Real -and $m27Real.ContainsKey('selectable') -and (-not [bool]$m27Real['selectable']))
+$jTm27 = [ordered]@{
+    'm27'        = @{ egress = $false; id = 'local/m27-q4ks'; compliance = 'all'; selectable = $false }
+    'flash-next' = @{ egress = $false; id = 'local/qwen3.8-flash-next'; compliance = 'all' }
+}
+$sM27 = Select-Reviewer -ProducerModel 'local/x' -Table $jTm27 -PreferAlias 'm27' -Sensitivity 'public' -Count 2
+Assert-True ("o203-6 ★selectable=false ⇒ Select-Reviewer 跳过（即使 PreferAlias=m27）picked=" +
+             ((@($sM27['picked']) | ForEach-Object { $_.alias }) -join ',') +
+             "; rejected=" + (@($sM27['rejected']) -join ' ')) (
+    $sM27['ok'] -and @($sM27['picked']).Count -eq 1 -and
+    $sM27['short'] -and @($sM27['picked'])[0].alias -eq 'flash-next' -and
+    ((@($sM27['rejected']) -join ' ') -match 'm27\(表内标记 selectable=false\)'))
+$irFn = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-JudgeHttp' }, $true))
+Assert-True "o203-7 接线：Invoke-JudgeHttp 支持 -ExpectedModel 并校验（不符 throw JUDGE_MODEL_MISMATCH）" (
+    $irFn.Count -eq 1 -and $irFn[0].Extent.Text.Contains('$ExpectedModel') -and
+    $irFn[0].Extent.Text.Contains('Test-JudgeResponseModelMatch') -and
+    $irFn[0].Extent.Text.Contains('JUDGE_MODEL_MISMATCH'))
+$istFn = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-JudgeHttpOnStation' }, $true))
+Assert-True "o203-8 接线：站上直发也校验响应 model（m27 被 halogen 应答 ⇒ throw）" (
+    $istFn.Count -eq 1 -and $istFn[0].Extent.Text.Contains('Test-JudgeResponseModelMatch') -and
+    $istFn[0].Extent.Text.Contains('JUDGE_MODEL_MISMATCH'))
+$ijFnO = @($ast.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-Judge' }, $true))
+$ijSrcO = if ($ijFnO.Count -eq 1) { $ijFnO[0].Extent.Text } else { '' }
+Assert-True "o203-9 接线：http-local env 路径把判官 id 作为 -ExpectedModel 传入" (
+    $ijSrcO.Contains('-ExpectedModel $($judge[''id''])'))
 # 三态判定（all / partial / none）—— `succeeded` 永远 = 实际成功数
 $cjAll = Resolve-CouncilOutcome -Planned 2 -Judges @(
     @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'ok' })

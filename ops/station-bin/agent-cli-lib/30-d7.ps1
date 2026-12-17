@@ -408,6 +408,24 @@ function Resolve-LoadedMatch {
     return 'none'
 }
 
+function Test-JudgeResponseModelMatch {
+    # ★ O-203（2026-12-17 实测）：引擎应答里的 `model` 字段 vs 判官 id —— **同一模型**才放行。
+    #   为什么必须验：C 站 halogen 常驻时 `/v1/chat/completions` **忽略请求的 model 字段**
+    #   （实测请求 `model=local/m27-q4ks` ⇒ 200 但响应 `model=halogen-qwen3.8-flash-next`）
+    #   ⇒ 若判官表里的 `m27` 被调起，会拿 halogen 的回答冒充 minimax 族判官（假判官/假异构）。
+    #   口径与 `Resolve-LoadedMatch` 一致：归一后 exact 或 suffix（halogen 响应的
+    #   `halogen-qwen3.8-flash-next` 与判官 `local/qwen3.8-flash-next` 归一后为 suffix 关系）；
+    #   空值/缺字段/false ⇒ fail-closed（读不到 ≠ 同一模型）。
+    param([string]$JudgeId, [string]$ResponseModel)
+    if ([string]::IsNullOrWhiteSpace($JudgeId) -or [string]::IsNullOrWhiteSpace($ResponseModel)) { return $false }
+    $nj = Get-NormalizedModelId $JudgeId
+    $nr = Get-NormalizedModelId $ResponseModel
+    if (-not $nj -or -not $nr) { return $false }
+    if ($nr -eq $nj) { return $true }
+    if ($nr.EndsWith($nj) -or $nj.EndsWith($nr)) { return $true }
+    return $false
+}
+
 function Get-PermissionSection {
     param([string]$BeforeSha, [string]$AfterSha, $Capability, $Manifest,
           [string]$ManifestState, [string]$InputHash = '', $BlindManifest,

@@ -6085,7 +6085,11 @@ function Invoke-JudgeHttp {
     # 硬限速 (2026-09-16, ADR-0003): OpenRouter free 档 20 请求/分 (RPM; ★ 出处 = 官方文档面, **官方未写 per account**)；配额计入口径 = ★ **429 计入**、**400 类客户端错误实测【不】计**(2026-10-20 收窄 —— 判据见 `ADR-0003` L196 / 裁决分析稿 §10.8(i))。
     #  - RPM gate: 令牌桶=最小 3s 间隔 (20/分), 同进程多次调用限速 (仅本函数=review commercial 单一出口)
     #  - 429 退避: 指数 1s/2s 后重试, 第三次仍 429 才 throw
-    param([string]$base, [string]$key, [string]$model, [string]$prompt, [int]$timeoutS, [int]$maxTokens = 2500)
+    # ★ O-203（2026-12-17）：`-ExpectedModel`（可选）—— 给了就校验响应 `model` 与判官 id 同模型；
+    #   不符/缺失 ⇒ throw `JUDGE_MODEL_MISMATCH`（fail-closed；防引擎忽略请求 model 字段而静默冒名）。
+    #   仅 `http-local` 传它（`commercial` 的 id 是占位串 'commercial'，不可拿它与厂商返回名比）。
+    param([string]$base, [string]$key, [string]$model, [string]$prompt, [int]$timeoutS, [int]$maxTokens = 2500,
+          [string]$ExpectedModel = '')
     # RPM 20 gate (min 3s between judge http posts)
     if ($null -eq $Script:JudgeHttpLast) { $Script:JudgeHttpLast = [DateTime]::MinValue }
     if ($Script:JudgeHttpLast -ne [DateTime]::MinValue) {
@@ -6110,7 +6114,6 @@ function Invoke-JudgeHttp {
             $r = Invoke-WebRequest -Uri "$base/chat/completions" -Method Post `
                 -Headers $headers -Body $payload -TimeoutSec $timeoutS -UseBasicParsing
             $obj = $r.Content | ConvertFrom-Json
-            return [string]$obj.choices[0].message.content
         }
         catch {
             $code = 0
@@ -6125,6 +6128,15 @@ function Invoke-JudgeHttp {
             }
             throw "JUDGE_HTTP_FAIL: $($_.Exception.Message)"
         }
+        # ★ O-203（2026-12-17）：响应 model 校验（放在 try 外 ⇒ 不被 catch 包成 JUDGE_HTTP_FAIL）
+        if ($ExpectedModel) {
+            $respModel = [string]$obj.model
+            if (-not (Test-JudgeResponseModelMatch -JudgeId $ExpectedModel -ResponseModel $respModel)) {
+                throw ("JUDGE_MODEL_MISMATCH: expected=$ExpectedModel got='$respModel' (base=$base) " +
+                       "=> 引擎实际服务的模型与判官 id 不一致（fail-closed，O-203）")
+            }
+        }
+        return [string]$obj.choices[0].message.content
     }
 }
 
@@ -6184,6 +6196,13 @@ echo "REVIEW_B64_END"
     try { $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) }
     catch { throw "JUDGE_HTTP_ON_STATION_FAIL: 站上应答不是合法 base64（station=$Station）" }
     $obj = $json | ConvertFrom-Json
+    # ★ O-203（2026-12-17）：响应 model 必须与判官 id 同模型（halogen 常驻时忽略请求 model 字段
+    #   ⇒ 请求 local/m27-q4ks 会拿到 halogen-qwen3.8-flash-next 的 200 应答 ⇒ 必须 fail-closed）。
+    $respModel = [string]$obj.model
+    if (-not (Test-JudgeResponseModelMatch -JudgeId $Model -ResponseModel $respModel)) {
+        throw ("JUDGE_MODEL_MISMATCH: expected=$Model got='$respModel' (station=$Station · base=$base) " +
+               "=> 引擎实际服务的模型与判官 id 不一致（fail-closed，O-203）")
+    }
     return [string]$obj.choices[0].message.content
 }
 
@@ -6293,7 +6312,8 @@ echo "REVIEW_B64_END"
                 Write-Host ("REVIEW_JUDGE_ROUTE: judge=" + $judge['id'] + " via=env base=" + $env:REVIEW_HTTP_BASE +
                             " ⇒ 主控侧 HTTP（隧道派；**不是**站上直发）")
                 return (Invoke-JudgeHttp -base $env:REVIEW_HTTP_BASE -key $env:REVIEW_HTTP_KEY `
-                    -model $($judge['id']) -prompt $prompt -timeoutS $timeoutS -maxTokens $mt)
+                    -model $($judge['id']) -prompt $prompt -timeoutS $timeoutS -maxTokens $mt `
+                    -ExpectedModel $($judge['id']))
             }
             $st = [string]$judge['station']
             if (-not $st) {
@@ -6664,6 +6684,11 @@ function Select-Reviewer {
         $j = $Table[$al]
         $jk = & $key ([string]$j['id'])
         if (-not $jk) { $rejected += "$al(judge id 读不出)"; continue }
+        # ★ O-203（2026-12-17）：表内 `selectable=false` ⇒ 不进候选池（显式 `-Model` 不受影响；
+        #   调用期由 Test-JudgeResponseModelMatch 兜底 fail-closed，防引擎忽略 model 字段而冒名）。
+        if ($j.ContainsKey('selectable') -and -not [bool]$j['selectable']) {
+            $rejected += "$al(表内标记 selectable=false)"; continue
+        }
         if ($pk -and $jk -eq $pk) { $rejected += "$al(与产出者同名)"; continue }
         $je = [bool]$j['egress']
         # ── D7-P3-2（2026-12-13）：**敏感度参与候选筛选**（此前 `-Sensitivity` 只记不判）──────

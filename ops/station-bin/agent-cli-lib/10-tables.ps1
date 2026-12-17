@@ -124,6 +124,8 @@ $Script:ROUTE_TABLE = @{
 #   ★ 2026-12-17（O-197）：新增可选的 `backend`（同后端标识）—— 两个别名指同一后端时（`main` 与 `flash-next`
 #     都指 C 站 halogen `qwen3.8-flash-next`）`Select-Reviewer` 据此**同后端去重**（id 串不同 ⇒ 归一 id 拦不住）。
 #   ★ 2026-12-17（O-198）：`rpc-v4flash` 已移除（后端 `deepseek-v4-flash-0731` 2026-12-15 退役 ⇒ 死判官）。
+#   ★ 2026-12-17（O-203）：可选 `selectable=$false` —— 条目**不进** `Select-Reviewer` 候选池
+#     （auto 避让 / Council / PreferAlias 均跳过；显式 `-Model` 仍可用，由响应 `model` 校验 fail-closed 兜底）。
 # ⚠ **W1a (2026-09-21): `egress` 与 `compliance` 从"声明了但没人读"变成真判据** ——
 #   此前 `compliance` **全仓只有声明、无任何读取点**（假防线，见 OPEN-ISSUES「消毒面 ≠ 出网面」缺口③），
 #   实际生效的是"只挡 local-only"的窄判据。现在两个字段都由真值函数读取：
@@ -146,8 +148,9 @@ $Script:JUDGE_TABLE = @{
     # 2026-12-17（O-198）：`m27` 是遗留 llama 单站模型；C 站现常驻 halogen（占 8080/GTT）⇒ **与 halogen 互斥**。
     #   ⚠ 2026-12-17（O-199 实测修正 O-198 措辞）：halogen 常驻期对 C:8080 发 `model=local/m27-q4ks` 会 **200 且
     #   忽略 model 字段**，实际由 `halogen-qwen3.8-flash-next` 应答 ⇒ 名义判官 m27 实为 qwen（假判官/假异构风险，
-    #   见 O-203）⇒ 仅当引擎侧手动加载 m27 后才名实相符。
-    'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000 }
+    #   见 O-203）⇒ 仅当引擎侧手动加载 m27 后才名实相符。`selectable=$false`（O-203）：不进自动候选（显式 -Model
+    #   仍可调，调用期响应 `model` 校验不符即 throw `JUDGE_MODEL_MISMATCH` fail-closed）。
+    'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000; selectable=$false }
     # 2026-12-17（O-197）：C 站 halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
     #   `backend` 与 `main` 同值（同一 C 站 halogen）⇒ `Select-Reviewer` 同后端去重（不得与 `main` 同时入选）。
     #   实测（2026-12-17，C 站直发 `/v1/chat/completions`，model=`local/qwen3.8-flash-next`）：200，内容 `OK`。
