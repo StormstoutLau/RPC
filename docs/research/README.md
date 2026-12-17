@@ -118,7 +118,7 @@
 
 | [2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析.md](./2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析.md) | ★★ **主控 Claude Code 会话内跨站异构调用 + D6/D7 跨站扇出机制升级分析**（2026-12-16）：E1 实测主控 cc-switch 路由 `d12b418d`→18084→A:18080（1214 `dsv41`，DeepSeek 族）、C 站 halogen `halogen-qwen3.8-flash-next`（Qwen 族，1M/4 slots，主控 18082 可达，`/v1/messages` 实测 200）；论证原生 subagent 走同一代理只能同质（`dsv41`），给出三路线（原生并发 / 会话直调 C 站 HTTP 异构审方 / D7 接入与 council）、RULE-5 + J-1/J-2 要求与历史先例；回溯 BS-2/ADR-0002、D6/D7、cc-switch 隧道文档线；结论：不合并 D6/D7 与 cc-switch，建议 P0 补 `JUDGE_TABLE` 的 `flash-next`、P1 统一会话桥接与 slot 并发口径、P2 刷新 D6 路由真值；含 §2.6 同会话能力边界与五种实现路径（工具/CLI 封装、D7 review、嵌套进程、模型名路由代理等） |
 
-| [2026-12-17_D6-D7任务重评估_机群现状.md](./2026-12-17_D6-D7任务重评估_机群现状.md) | ★★ **D6/D7 任务书 × 2026-12-16 机群现状重评估**：机制与已闭环批次**不重开**（分界判据/阶段判据与模型无关）；需重估的是 **D7 `JUDGE_TABLE`**（`rpc-v4flash` 后端已退役=死判官、`m27` 与 C 站 halogen 互斥、`main` 本机无 opencode；**缺** C 站常驻 halogen `qwen3.8-flash-next` 这一跨族 local-only 判官）与 **D6 `ROUTE_TABLE`**（9 条已退役 local 死路由、**无 `strixfold/dsv41`**、静态站位/「三站可并行」扇出前提在 1214 pair 占满 A+B 后失效）；同时 C 站 halogen 常驻把 D7-P3-2 §F 的 6 条未实测（C-31~C-34）从「环境不允许」变为可测；给出 P0/P1/P2 清单与 6 条未实测 |
+| [2026-12-17_D6-D7任务重评估_机群现状.md](./2026-12-17_D6-D7任务重评估_机群现状.md) | ★★ **D6/D7 任务书 × 2026-12-16 机群现状重评估**：机制与已闭环批次**不重开**（分界判据/阶段判据与模型无关）；需重估的是 **D7 `JUDGE_TABLE`**（`rpc-v4flash` 后端已退役=死判官、`m27` 与 C 站 halogen 互斥、`main` 本机无 opencode；**缺** C 站常驻 halogen `qwen3.8-flash-next` 这一跨族 local-only 判官）与 **D6 `ROUTE_TABLE`**（9 条已退役 local 死路由、**无 `strixfold/dsv41`**；★ v1.1 细化：扇出**不失效**——出网腿三站可并行（各有 `openrouter.key`）、本地腿卸载 pair 后可恢复三站同构，A/B 占用只影响本地引擎腿）；同时 C 站 halogen 常驻把 D7-P3-2 §F 的 6 条未实测（C-31~C-34）从「环境不允许」变为可测；给出 P0/P1/P2 清单与 8 条未实测 |
 
 ## D. 其它
 
