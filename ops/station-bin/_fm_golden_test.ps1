@@ -2150,6 +2150,23 @@ $ijFnO = @($ast.FindAll({ param($n)
 $ijSrcO = if ($ijFnO.Count -eq 1) { $ijFnO[0].Extent.Text } else { '' }
 Assert-True "o203-9 接线：http-local env 路径把判官 id 作为 -ExpectedModel 传入" (
     $ijSrcO.Contains('-ExpectedModel $($judge[''id''])'))
+# ★ O-200（2026-12-17）：ROUTE_TABLE 对齐现役机群（清 9 条死 local 路由 + 补 strixfold/dsv41 + 站内不出网口径）
+$deadAliases = @('nemotron','qwen','gpt-oss','gpt-oss-20b','gpt-oss-c','nemotron-c',
+                 'local/nemotron','local/qwen','local/gpt-oss')
+$deadLeft = @($deadAliases | Where-Object { $Script:ROUTE_TABLE.ContainsKey($_) })
+Assert-True ("o200-1 ★9 条死 local 路由已从真 ROUTE_TABLE 清除 (剩余=" + ($deadLeft -join ',') + ")") (
+    $deadLeft.Count -eq 0)
+$sfRoute = $Script:ROUTE_TABLE['strixfold/dsv41']
+Assert-True "o200-2 真 ROUTE_TABLE 补 strixfold/dsv41（id=strixfold/dsv41 · station=A）" (
+    $Script:ROUTE_TABLE.ContainsKey('strixfold/dsv41') -and
+    [string]$sfRoute['id'] -eq 'strixfold/dsv41' -and [string]$sfRoute['station'] -eq 'A')
+Assert-True "o200-3 strixfold/* 判站内不出网（Get-BackendEgress ⇒ false；仍 fail-closed 对其它前缀 true）" (
+    (Get-BackendEgress 'strixfold/dsv41') -eq $false -and
+    (Get-BackendEgress 'brand-new-vendor/some-model:free') -eq $true)
+Assert-True "o200-4 下游死引用已清：ctxMax 不再含 nemotron/qwen/gpt-oss；TpBench 不再含 local/gpt-oss|local/nemotron" (
+    -not $content.Contains("'nemotron'=131072") -and
+    -not $content.Contains("'local/gpt-oss' = @{ prefill") -and
+    -not $content.Contains("'local/nemotron' = @{ prefill"))
 # 三态判定（all / partial / none）—— `succeeded` 永远 = 实际成功数
 $cjAll = Resolve-CouncilOutcome -Planned 2 -Judges @(
     @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'ok' })

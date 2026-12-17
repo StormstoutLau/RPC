@@ -62,6 +62,10 @@ v = R.cross_family_verdict("local/gpt-oss-20b", "commercial", IDX)
 chk("C4 ★**端点别名** ⇒ unknown 且点名（不可判，**不是通过**）",
     v["verdict"] == "unknown" and v.get("unknown") == ["commercial"], f"{v['verdict']} · {v.get('unknown')}")
 chk("C5 族索引含本地 12 + 出网登记（≥20 键）", len(IDX) >= 20, f"len={len(IDX)}")
+# ── O-200（2026-12-17）：strixfold/dsv41 归 deepseek 族（engine_id 映射；同血统跨传输档 pass）──
+chk("C6 O-200 `strixfold/dsv41` 归 deepseek 族（engine_id 映到同族本地 alias）",
+    R.family_of("strixfold/dsv41", IDX) == ("deepseek", "strixfold/dsv41") and
+    R.cross_family_verdict("local/deepseek-v4-flash-1214", "strixfold/dsv41", IDX)["verdict"] == "same")
 
 # ── D. J-2 三态（原料：run.json.prompt_sha256 vs review.json.metadata.prompt_hash）──
 v = R.cross_input_verdict("sha256:aaa", "sha256:bbb")

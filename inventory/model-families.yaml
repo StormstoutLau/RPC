@@ -129,6 +129,9 @@ outbound_models:
      note: "`cluster-litellm/nemotron` 同上"}
   - {keys: [claude-sonnet-4-5], family: anthropic, basis_from: vendor-prefix,
      note: "**裸名档**（无传输前缀）"}
+  - {keys: [strixfold/dsv41, dsv41], family: deepseek, basis_from: engine-id,
+     same_as_local: deepseek-v4-flash-1214,
+     note: "O-200 (2026-12-17): StrixFold 1214 pair 的 API id（`models.yaml` alias `deepseek-v4-flash-1214` 的 engine_id）⇒ 血统同 deepseek 族；虽为站内本地引擎，但归族走本段 keys 登记（`model_key_variants` 只剥 local/cluster-litellm/opencode/openrouter/station 前缀）"}
 
 # ── 端点别名（**不是模型，是端点**）⇒ J-1 **不适用**，**永远 `unknown`** ──────────────────
 # ★ 单列的理由：它们看起来"没登记"，其实**根本不该登记** —— 若被当成"漏登记"去补，

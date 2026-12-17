@@ -762,7 +762,8 @@ function Resolve-Profile {
         long     = @{ name='long';   context=0;     max_output=16384; thinking='ON';  template='froggeric'; reasoning_format='qwen'; flavor='long' }
         auto     = @{ name='reason'; context=32768; max_output=8192;  thinking='ON';  template='froggeric'; reasoning_format='qwen'; flavor='think' }
     }
-    $ctxMax = @{ 'nemotron'=131072; 'qwen'=131072; 'gpt-oss'=131072; 'lightning'=262144; 'ultra'=1000000; 'free-1m'=1000000 }
+    # O-200 (2026-12-17): 移除死别名 nemotron/qwen/gpt-oss（模型已退役、路由已清）
+    $ctxMax = @{ 'lightning'=262144; 'ultra'=1000000; 'free-1m'=1000000 }
     $modelCtx = 262144
     if ($model -and $ctxMax.ContainsKey($model)) { $modelCtx = $ctxMax[$model] }
     # radical fix B: engine real n_ctx overrides the static ctxMax table entirely when known.
@@ -798,8 +799,7 @@ function Resolve-Profile {
 # prefill omitted (null) = unmeasured -> prefill_sec treated as 0 (agent budget is decode-dominated).
 # ASCII only on purpose: Edit strips UTF-8 BOM, PS5.1 re-decode of non-ASCII comments can crash parse.
 $TpBench = @{
-    'local/gpt-oss' = @{ prefill = 125; decode = 50; src = 'THROUGHPUT-BASELINE#L13-14 (HIP A124/C152)' }    # gpt-oss-120b MXFP4, decode 49-53
-    'local/nemotron' = @{ prefill = $null; decode = 22; src = 'THROUGHPUT-BASELINE#L15 (nemotron-120B HIP20.5)' } # decode-level only; prefill unmeasured
+    # O-200 (2026-12-17): 移除死路由 `local/gpt-oss` / `local/nemotron` 两行（模型已退役、无派发别名）
     # 2026-09-16 转正为派发别名后补入 (src 见 THROUGHPUT-BASELINE.md, 均为 decode-level)
     'local/m27-q4ks'           = @{ prefill = $null; decode = 21.5; src = 'THROUGHPUT-BASELINE#L16 (MiniMax-M2.7 UD-IQ4_XS, C 单机)' }
     'local/qwen3.8-flash-next' = @{ prefill = $null; decode = 19;   src = 'THROUGHPUT-BASELINE#L18 (flash-next 短ctx 19-20; 长ctx 塌缩 5.5-6.1)' }

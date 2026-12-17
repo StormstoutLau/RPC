@@ -12,10 +12,9 @@
 # 模型 id 现为 `local/<flavor>`，flavor 与 local.models 声明键一一对应（保留风味/站点语义）。
 $Script:ROUTE_TABLE = @{
     # alias -> @{ id=full-id; station=target }
-    'nemotron'   = @{ id = 'local/nemotron';                          station = 'B' }
-    'qwen'       = @{ id = 'local/qwen';                              station = 'B' }
-    'gpt-oss'    = @{ id = 'local/gpt-oss';                           station = 'A' }
-    'gpt-oss-20b'= @{ id = 'local/gpt-oss-20b';                       station = 'B' }   # O-13 sympy 收口卡 (B 站 20b, 2026-09-14)
+    # O-200 (2026-12-17): 已清 9 条死 local 路由（nemotron / qwen / gpt-oss / gpt-oss-20b /
+    #   gpt-oss-c / nemotron-c / local/nemotron / local/qwen / local/gpt-oss）——
+    #   模型退役、三站 opencode.jsonc 已不列 ⇒ 留在表里只会让调用方误以为可派；历史见 git 与重评估文档。
     # ⚠⚠ **2026-09-24 实测修正（推翻 2026-09-21 的"缺凭据"归因）：zen（`opencode/*`）不是缺凭据，而是"需要 tty"**。
     #   证据①（非 tty ⇒ 挂死）：`printf '只回复一个词: ZEN_OK' | timeout 45 opencode run -m opencode/nemotron-3.5-lightning-free`
     #     ⇒ `RC=124`（45s 零产出）；DEBUG 日志显示请求**已发出**（`llm runtime selected llm.provider=opencode`），
@@ -62,21 +61,22 @@ $Script:ROUTE_TABLE = @{
     #   且 conf 注记的"harness-only(403) / laguna 限流(429)"**两条在 harness 路径均不适用**。
     #   故**不需要**常驻别名：要用时按 O-49 的 id 临时加回（或直接 `-Model` 走已定稳定档 `ultra`）。
     #   ⚠ 撤除的是**本表条目**，**不是模型清单**（`harness_priority` 是权威真值，未动）。
-    # C 站 (seaviv) 2026-09-09: gpt-oss 本地引擎已注入 8080; nemotron 模型已传待启
-    'gpt-oss-c'  = @{ id = 'local/gpt-oss';                           station = 'C' }
-    'nemotron-c' = @{ id = 'local/nemotron';                          station = 'C' }
     # 2026-09-16: m27-q4ks (MiniMax-M2.7) / qwen3.8-flash-next UD-IQ4_XS 三站齐备 (C 源 -> A/B 已同步)
     # ⚠ 别名必须用站上 infer-load alias 空间真值 (m27-q4ks), 不是模型技术名 (minimax-m2.7) —— 见 cluster.py ROUTE 注
     'm27-q4ks'       = @{ id = 'local/m27-q4ks';                      station = 'C' }
     'm27-q4ks-a'     = @{ id = 'local/m27-q4ks';                      station = 'A' }
     'm27-q4ks-b'     = @{ id = 'local/m27-q4ks';                      station = 'B' }
     'flash-next'     = @{ id = 'local/qwen3.8-flash-next';            station = 'C' }
+    # ⚠ O-200 (2026-12-17): flash-next-a/-b（及所有 A/B `local/*`）**仅 StrixFold pair 卸载后可用** ——
+    #   pair 运行期占满 A+B GTT ⇒ load-gate/互斥 fail-closed；C 站 `flash-next` 不受影响。
     'flash-next-a'   = @{ id = 'local/qwen3.8-flash-next';            station = 'A' }
     'flash-next-b'   = @{ id = 'local/qwen3.8-flash-next';            station = 'B' }
+    # O-200 (2026-12-17): StrixFold 1214 A+B pair —— 三站 agent 访问面 127.0.0.1:18084
+    #   （A relay / B·C SSH 隧道）⇒ 任一站可达；rank0 宿主 = A ⇒ station 取 A。
+    #   与 `local/*` 同属站内引擎（不出公网，Get-BackendEgress 判 false）。
+    #   ⚠ 仅 pair 运行中可用（cluster.py load/unload deepseek-v4-flash-1214）；无单站 route。
+    'strixfold/dsv41' = @{ id = 'strixfold/dsv41'; station = 'A' }
     # full id directly (M3 dual representation)
-    'local/nemotron'              = @{ id = 'local/nemotron';              station = 'B' }
-    'local/qwen'                  = @{ id = 'local/qwen';                  station = 'B' }
-    'local/gpt-oss'               = @{ id = 'local/gpt-oss';               station = 'A' }
     'local/m27-q4ks'              = @{ id = 'local/m27-q4ks';              station = 'C' }
     'local/qwen3.8-flash-next'    = @{ id = 'local/qwen3.8-flash-next';    station = 'C' }
     'opencode/nemotron-3.5-lightning-free'  = @{ id = 'opencode/nemotron-3.5-lightning-free';  station = 'B' }

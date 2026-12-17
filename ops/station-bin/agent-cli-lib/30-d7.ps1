@@ -143,10 +143,11 @@ function Get-D7Adjudication {
 
 function Get-BackendEgress {
     # route id 用它自己跑时会不会出网。规则刻意**反转为 fail-closed 默认**：
-    #   **只有站内本地引擎（`local/<flavor>`）不出网，其余一律视为出网**（含未知/空 id）。
+    #   **只有站内本地引擎（`local/<flavor>` / `strixfold/<model>`）不出网，其余一律视为出网**（含未知/空 id）。
+    #   O-200 (2026-12-17): `strixfold/dsv41` = A+B 本地 pair（三站 18084 访问面）⇒ 纳入站内白名单。
     param([string]$id)
     if ([string]::IsNullOrWhiteSpace($id)) { return $true }
-    return -not ($id -match '^local/')
+    return -not ($id -match '^(local|strixfold)/')
 }
 
 function Get-JudgeEgress {
