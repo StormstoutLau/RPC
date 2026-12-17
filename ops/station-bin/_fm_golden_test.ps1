@@ -3776,7 +3776,23 @@ if (Get-Command Resolve-LoadedMatch -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨(Round4#6): PERM-4 id 不匹配 ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapOther -JudgeId 'qwen3.8-flash-next') -eq 'none')
     Assert-True "perm⑨(Round4#7): PERM-4 混合列表里未加载的同名条目不算 ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapMixed -JudgeId 'qwen3.8-flash-next') -eq 'none')
     Assert-True "perm⑨(Round4#8): PERM-4 空判官 id ⇒ none" ((Resolve-LoadedMatch -Snapshot $snapLoaded -JudgeId '') -eq 'none')
+    # ★ O-199（2026-12-17 真跑暴露）：真快照来自 ConvertFrom-Json（models 元素 = PSCustomObject）
+    #   ⇒ 夹具必须用 PSCustomObject 形态再夹一次（@{} 测不出 `$mm['loaded']` 恒 null 的坑）。
+    $snapJsonOk = '{"status":"ok","models":[{"id":"halogen-qwen3.8-flash-next","loaded":true}]}' | ConvertFrom-Json
+    $snapJsonNo = '{"status":"ok","models":[{"id":"halogen-qwen3.8-flash-next","loaded":false}]}' | ConvertFrom-Json
+    Assert-True "perm⑨(Round4#9): ★ConvertFrom-Json 快照（PSCustomObject）已加载 + local/ 判官 id ⇒ suffix" (
+        (Resolve-LoadedMatch -Snapshot $snapJsonOk -JudgeId 'local/qwen3.8-flash-next') -eq 'suffix')
+    Assert-True "perm⑨(Round4#10): ConvertFrom-Json 快照 loaded=false ⇒ none" (
+        (Resolve-LoadedMatch -Snapshot $snapJsonNo -JudgeId 'local/qwen3.8-flash-next') -eq 'none')
 } else { Assert-True "perm⑨: Resolve-LoadedMatch 存在（Round4）" $false }
+
+# ★ O-199（2026-12-17）：IRL 接线钉 —— `Invoke-Judge` local 分支须在 native opencode 调用期间把
+#   `$ErrorActionPreference` 降为 Continue（PS5.1 下 EAP=Stop 会把 opencode 写 stderr 的启动横幅
+#   当 terminating error ⇒ 被 catch 吞成 JUDGE_LOCAL_FAIL 文本 ⇒ 判官回复恒 unparseable）。
+Assert-True "o199-1 接线：Invoke-Judge local 分支临时降 EAP=Continue 包住 native opencode 调用" (
+    $content.Contains('$ErrorActionPreference = ''Continue''') -and
+    $content.Contains('$ErrorActionPreference = $prevEap') -and
+    $content.Contains('2>$errPath'))
 
 # ★★ RULE-5 Round3 复审（2026-12-12）：盲判段**输入面声明完整性**（接线层源文本钉）
 #   Round1/Round2 只钉了 assertionText 的内容形态，没钉「落盘时声明了什么覆盖面」。实测缺口：

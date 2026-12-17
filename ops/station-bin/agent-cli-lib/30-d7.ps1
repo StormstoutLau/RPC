@@ -393,10 +393,14 @@ function Resolve-LoadedMatch {
     if (-not $Snapshot) { return 'none' }
     $normJudge = Get-NormalizedModelId $JudgeId
     if (-not $normJudge) { return 'none' }
-    foreach ($mm in @($Snapshot['models'])) {
+    foreach ($mm in @($Snapshot.models)) {
         if (-not $mm) { continue }
-        if (-not [bool]$mm['loaded']) { continue }
-        $nid = Get-NormalizedModelId ([string]$mm['id'])
+        # ★ O-199（2026-12-17 真跑暴露）：快照经 ConvertFrom-Json ⇒ models[] 是 **PSCustomObject**，
+        #   PS 5.1 下 `$mm['loaded']` 对 PSCustomObject 恒返回 $null（夹具喂 @{} 因此看不出来）
+        #   ⇒ 恒落 none（真跑 `review -Model flash-next` ⇒ PERM-4=fail 假红）。点访问对
+        #   Hashtable / OrderedDictionary / PSCustomObject 都成立（缺键 ⇒ $null，仍 fail-closed）。
+        if (-not [bool]$mm.loaded) { continue }
+        $nid = Get-NormalizedModelId ([string]$mm.id)
         if (-not $nid) { continue }
         if ($nid -eq $normJudge) { return 'exact' }
         if ($nid.EndsWith($normJudge) -or $normJudge.EndsWith($nid)) { return 'suffix' }

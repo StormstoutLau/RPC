@@ -33,7 +33,7 @@
 #           **逐条按 engine_id 判血统**得出（2026-09-26）。
 # ============================================================================
 version: 1
-updated: 2026-09-26
+updated: 2026-12-17
 
 families:
   - id: gpt-oss
@@ -138,3 +138,13 @@ outbound_models:
 endpoint_aliases_na:
   keys: [main, commercial, cluster-v4flash]
   why: "端点的**后端模型由调用方/环境决定**，不在本表可判范围内 ⇒ J-1 对它们返回 `unknown`（不可判，不是通过）"
+  # ★ 2026-12-17（O-202）：端点别名的**实际后端**（记账用；**刻意不进** J-1 索引 ⇒ 对 `main` 的 J-1 仍 `unknown`）：
+  #   · `main`（= `main-opencode-cli`）= C 站 halogen `qwen3.8-flash-next`（**qwen 族**；主控 opencode `local`
+  #     provider → SSH 隧道 18082 → C:8080；与 `JUDGE_TABLE['flash-next']` **同后端**
+  #     `c-halogen:qwen3.8-flash-next`，见 O-197）⇒ `main` 对 qwen 族产出物**不是**跨族判官。
+  #   · `commercial`：ENV 注入外部 /v1，后端由调用方决定（不可判）。
+  #   · `cluster-v4flash`：后端 `deepseek-v4-flash-0731` 2026-12-15 已退役（O-198），保留键仅作历史 run 分类。
+  actual_backend:
+    main: {family: qwen, model: qwen3.8-flash-next, backend: "c-halogen:qwen3.8-flash-next", via: "main opencode local provider -> ssh tunnel 18082 -> C:8080"}
+    commercial: {family: unknown, note: "ENV 注入外部 /v1，后端由调用方决定"}
+    cluster-v4flash: {family: deepseek, model: deepseek-v4-flash-0731, note: "2026-12-15 已退役（O-198）"}

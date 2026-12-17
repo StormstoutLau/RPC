@@ -6251,7 +6251,17 @@ echo "REVIEW_B64_END"
                 $tf = Join-Path $td 'judge-in.txt'
                 [System.IO.File]::WriteAllText($tf, $prompt, (New-Object System.Text.UTF8Encoding $false))
                 $errPath = Join-Path $td 'judge.err'
-                $raw = (Get-Content -Raw -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
+                # ★ O-199（2026-12-17 实测）：PS 5.1 在 `$ErrorActionPreference='Stop'` 下，native 命令（opencode
+                #   启动横幅写 stderr：`> build · …`）会被当成 terminating error ⇒ 被本函数 catch 吞成
+                #   `JUDGE_LOCAL_FAIL: …` 文本（call_code 仍 0）⇒ 判官回复恒 unparseable（真跑 `review -Model main` 暴露）。
+                #   ⇒ 仅本次 native 调用期间把 EAP 降为 Continue（stderr 本就重定向到 errPath），其余路径 Stop 纪律不变。
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                    $raw = (Get-Content -Raw -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
+                } finally {
+                    $ErrorActionPreference = $prevEap
+                }
                 if ($Facts -and $TrimProfile) {
                     $Facts['trimmed'] = 'true'; $Facts['profile_sha256'] = [string]$TrimProfile['sha256']
                 }

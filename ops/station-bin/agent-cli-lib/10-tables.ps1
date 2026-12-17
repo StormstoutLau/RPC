@@ -143,8 +143,10 @@ $Script:JUDGE_TABLE = @{
     # `commercial` 是 **ENV 注入**的外部 /v1(K 与 base 都由调用方给) ⇒ 默认按**出网**处理。
     #   若把它指向**本地**端点: 必须**同时**改 `egress=$false` 与 `compliance='all'`（两处一起改，别只改一处）。
     'commercial'  = @{ type='http';        id='commercial';                      station='';  ctx=131072;  egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
-    # 2026-12-17（O-198）：`m27` 是遗留 llama 单站模型；C 站现常驻 halogen（占 8080/GTT）⇒ **与 halogen 互斥**、
-    #   当前**实际不可用**（须先卸 halogen 或换站）。保留条目：引擎侧仍可手动加载 m27（非死条目）。
+    # 2026-12-17（O-198）：`m27` 是遗留 llama 单站模型；C 站现常驻 halogen（占 8080/GTT）⇒ **与 halogen 互斥**。
+    #   ⚠ 2026-12-17（O-199 实测修正 O-198 措辞）：halogen 常驻期对 C:8080 发 `model=local/m27-q4ks` 会 **200 且
+    #   忽略 model 字段**，实际由 `halogen-qwen3.8-flash-next` 应答 ⇒ 名义判官 m27 实为 qwen（假判官/假异构风险，
+    #   见 O-203）⇒ 仅当引擎侧手动加载 m27 后才名实相符。
     'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000 }
     # 2026-12-17（O-197）：C 站 halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
     #   `backend` 与 `main` 同值（同一 C 站 halogen）⇒ `Select-Reviewer` 同后端去重（不得与 `main` 同时入选）。

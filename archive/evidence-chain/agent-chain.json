@@ -7284,11 +7284,61 @@
    "recipe": "v2",
    "chained_at": "2026-10-24 10:29:09",
    "prev": "5cf21c8997e67cd53be3e5596947e3675cff6df3ebe05ebaccc9ab01d5959768"
+  },
+  {
+   "proj": "dogfood",
+   "run_id": "202612171406415716",
+   "digest": "327bd457ca5493d5661524b70813449aa149d398c3fbfd6c9cc18efcf0a7f108",
+   "files": {
+    ".agent-run.json": "d8b82f851e96f079358ce32177883a5ad21002bdf75678d3c1597386235513b3",
+    "agent-output": "779d9bb120de0222f649337e3849f0f9ee4910582f7d1a79c8b6924bb58fbd26",
+    "judgment-record": "0235dd01e545503b8fcb665d021a4fe4c14996245f748b96de1c02ab0231688b",
+    "prompt": "0b7d4d6612abbc6cbcbfcac04b6ff1572376d58c95246bf892446e35efae9ad9",
+    "progress-trace": "184b94dc7b28bccd39975ff3f5ec64a40e16fcfff75b81a7e8f943266db82cdd",
+    "session-meta": "afdcf3fbcccabfc8cd99f89eec73bef66f1cbee6e2f0479831713f7de4a9d674",
+    "attach-manifest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "workspace-diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "executor-trace": "e659dd7e3cd5faf326bb3d0a9aa892b651f32bb40bdb1d7b177026bb6dbae880",
+    "card": "ad8adc92e86023fbfb03111e9892a4e51b45924d9080ac4fcba57f7862509337",
+    "review": "3b51aef976bb5a32693058ff55fe19a1ce0d282ad901897bf696e5e471148ac9",
+    "d7-phases": "b598313560ecd1020521a6cd87cc29b3c4bc7f6a6efb70823ad34528d8f04110",
+    "accept-output": "f0dfdd6cc918d00e5a4e0606df620f791f6444471b7e6316e707ff773066732b",
+    "accept-cmds": "c3575aa04fdfc018dc4c9d391699f4eb3521bc8abc03b657469d1595a86926c4",
+    "o199-local": "8da583294b6eca15fcfa8bfcebba0b9ca7a7af11054f58c2b143778e8a33433f"
+   },
+   "recipe": "v2",
+   "chained_at": "2026-12-17 14:28:07",
+   "prev": "12b27cc559880f2e86a823b1797a8a937b4a5b2a37c7ecdabffaf9ed748d104e"
+  },
+  {
+   "proj": "dogfood",
+   "run_id": "202612171407146499",
+   "digest": "8e0542a2517fddc3a3605ae8fdfbac8285f9d42f136c32d7450d6b96a7757a76",
+   "files": {
+    ".agent-run.json": "b0c7f2010b0dc7e30aea8d6751b460ca343a6f81e91ce52706f3f37d09eaeff8",
+    "agent-output": "9986d7a1d1633f529066dbaa9cb7eebc5853d9ba538cfda515b7ac28927c9bd2",
+    "judgment-record": "56ad179ffffd2b8fc397324cd25adfa3a18db30a1092236474c6d713eef077c9",
+    "prompt": "1dc53c5285aeebb80617a800f473e1ce112d2a2a5b8c7bf82457f8e36cb6e701",
+    "progress-trace": "5bac985d1769c2916c2ca4aab69c3157f469cd6871809d146c50cf34cdd87ee0",
+    "session-meta": "e38662cd562d7359d485564ed82115006a9dccf06e2e64122f256a27dd007d04",
+    "attach-manifest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "workspace-diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "executor-trace": "650f21f3c21b6bb5be37cb20b72148506510dfb5d11c6abb84084c808b62fd5a",
+    "card": "-",
+    "review": "613c3326c5b8d54da0fad7f76bd13db30d7fdeebe030eb32ed8095cbab4521ee",
+    "d7-phases": "8b3a1402f28e2b5f0e0dd061deaf114994343beb86307b74ae4e397796b11d32",
+    "accept-output": "45e17ab6163be06fb6d189a0255d9a74ae446d4e3d3547c46390d786dda7ed48",
+    "accept-cmds": "451baa06252e6254a8606637e3458d5843a478e5fa6e564ca4981d6f0c997f53",
+    "o199-public": "bf5f8dbb07c227c79b68e9859a4e239b0b7045c42e299a1875c22f094b31e97e"
+   },
+   "recipe": "v2",
+   "chained_at": "2026-12-17 14:28:07",
+   "prev": "327bd457ca5493d5661524b70813449aa149d398c3fbfd6c9cc18efcf0a7f108"
   }
  ],
  "head": {
   "proj": "dogfood",
-  "run_id": "202610241020239336",
-  "digest": "12b27cc559880f2e86a823b1797a8a937b4a5b2a37c7ecdabffaf9ed748d104e"
+  "run_id": "202612171407146499",
+  "digest": "8e0542a2517fddc3a3605ae8fdfbac8285f9d42f136c32d7450d6b96a7757a76"
  }
 }

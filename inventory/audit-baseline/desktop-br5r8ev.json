@@ -31,7 +31,10 @@
   "2|missing-artifact|dogfood/202609260001227863|workspace-diff",
   "2|missing-artifact|dogfood/202609292038295460|xrev2",
   "2|missing-artifact|dogfood/202610130248216879|missing-product",
+  "2|missing-artifact|dogfood/202612171407146499|card",
   "2|undeclared|dogfood/202609241608498832|falsegreen.md",
+  "2|undeclared|dogfood/202612171406415716|d7-guards.json",
+  "2|undeclared|dogfood/202612171407146499|d7-guards.json",
   "accept-cmds-mismatch|paper/202609181751581972|0v1",
   "accept-cmds-mismatch|paper/202609182314143434|0v1",
   "accept-cmds-mismatch|paper/202609220018387887|0v1",
@@ -63,5 +66,5 @@
   "undeclared|paper/202609221131192690|review.json"
  ],
  "created": "2026-09-19 00:23:13",
- "updated": "2026-10-23 12:05:43"
+ "updated": "2026-12-17 14:31:33"
 }

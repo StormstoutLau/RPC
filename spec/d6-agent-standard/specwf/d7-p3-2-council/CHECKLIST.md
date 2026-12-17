@@ -3,7 +3,7 @@
 ---
 id: d7-p3-2-council-CHECKLIST
 type: checklist
-version: 1.1
+version: 1.2
 status: in-review
 date: 2026-12-13
 depends: [d7-p3-2-council-IMPLEMENTATION, d7-p3-2-council-DESIGN, d7-p3-2-council-REVIEW]
@@ -11,8 +11,8 @@ upstream: null
 ---
 
 > **Feature**: D7-P3-2 编排层 —— 站上 `judges=1` → `judges=N`
-> **状态**: in-review（41 项 → 34 ☑ / 7 — / 0 ✗；1.1 版：经 Step 2/4 与 Step 6/8 两轮异构审查后重写；
-> 成功路径 N=2 / partial / 跨站 Council 未实测（见 §F）⇒ **暂不定为已验收**）
+> **状态**: in-review（41 项 → 35 ☑ / 6 — / 0 ✗；1.2 版（2026-12-17 O-199）：N=1 成功路真跑 ×2 补 C-15 + §F 重评读数 + 2 处 e2e 修复 + 新发现 O-203；
+> 成功路径 N=2 / partial / 跨站 Council 仍未实测（见 §F）⇒ **暂不定为已验收**）
 > **证据分级**（按 `F:\Spec_Workflow` E1–E5）：E1 可重放命令 / E2 运行时脚本 / E3 静态读码@hash / E4 盲区扫描 / E5 推测（不入结论）
 
 ## A. 契约与口径（8）
@@ -43,7 +43,7 @@ upstream: null
 
 | # | 项 | 级 | 结果 |
 |---|---|---|---|
-| C-15 | N=1：**零新增键** | E2 | **—**（只验了失败路；成功路未取产物，见 C-39） |
+| C-15 | N=1：**零新增键** | E2 | ☑（2026-12-17 O-199 成功路真跑 ×2：run `202612171406415716` `main` / `202612171407146499` `flash-next`；review.json 顶层 11 键无 `judges`、metadata 无 `judges_planned`、contract 无 `judges_partial`） |
 | C-16 | N>1：`metadata.judges_planned` + 顶层 `judges[]` | E2 | ☑ |
 | C-17 | `judges[]` 每行 13 键 | E1 | ☑（夹具 cj-9 实数 13） |
 | C-18 | `contract.judges_partial` **只在 partial** 出现 | E3 | ☑ |
@@ -74,12 +74,19 @@ upstream: null
 
 | # | 项 | 原因 | 结果 |
 |---|---|---|---|
-| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个可用判官：本机 opencode 未装 / C 站引擎未 load / A 站失联 / 无 public 卡 | — |
-| C-32 | partial 真跑（`judges_partial` 落盘） | 同上；离线由 cj-6 覆盖（**不是 cj-8**，Step 8 review G26 修正） | — |
+| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个**真实不同模型**的可用判官：2026-12-17 `main` 已打通、C 站 halogen 常驻、`flash-next` 已入表，但 ① `main`/`flash-next` 同后端（C 站 halogen，去重后只算 1 票）② `m27` 名义第二但 C:8080 忽略 `model` 字段实由 halogen 应答（假异构，O-203）③ `commercial` 未注入 ENV ④ `ultra`/`free-1m` 同 id 且 `local-only` 不可用 ⇒ **仍无可凑 2 票的异构判官** | —（2026-12-17 重评：N=1 成功路两条已真跑，见下） |
+| C-32 | partial 真跑（`judges_partial` 落盘） | 同上（无可用第二判官做真实多判官对照）；离线由 cj-6 覆盖（**不是 cj-8**，Step 8 review G26 修正） | — |
 | C-33 | 多判官盲判真跑 | 需 `review-blind: true` 卡 + 2 个可用判官 | — |
-| C-34 | 跨站 Council（A/B/C 各一） | A 站 O-195 失联 | — |
+| C-34 | 跨站 Council（A/B/C 各一） | A 站已恢复（O-195），但可用判官池无 A/B/C 三站各异模型（同 C-31 约束） | — |
 | C-35 | 卡面 `review-judges` 解析 | 内联在 `Invoke-Review` 里，夹具机制只能提取独立函数 ⇒ **能力边界**；真跑亦未测 | —（Step 8 review G15） |
 | C-36 | `sent_sha256`（每判官实发文本哈希） | DESIGN §6.2 ⚠ 已登记口径边界；未做 | — |
+
+> **2026-12-17 O-199 重评读数（N=1 成功路已实测；C-31/C-32 仍未）**：
+> ① `review -Model main`（run `202612171406415716`，producer `local/qwen3.8-flash-next`，local-only）⇒ `call_code=0`、`verdict=accept`、`contract.ok=true`、`review.json` 落盘；
+> ② `review -Model flash-next`（run `202612171407146499`，producer `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`，public）⇒ `call_code=0`、`verdict=reject`、`contract.ok=true`、`PERM-1..4=pass`（`match=suffix`）；
+> ③ N=1 schema 零新增键（顶层无 `judges`，metadata 无 `judges_planned`，contract 无 `judges_partial`）。
+> 真跑暴露并修复 2 处 e2e 缺陷：**(a)** `Invoke-Judge` local 分支在 EAP=Stop 下，native opencode 写 stderr（`> build · …`）被 PS5.1 抛成 terminating error ⇒ 被 catch 吞成 `JUDGE_LOCAL_FAIL` 文本（`call_code` 仍 0）⇒ 判官回复恒 `unparseable`（修复：仅该次 native 调用期间 EAP=Continue）；**(b)** `Resolve-LoadedMatch` 对 ConvertFrom-Json 的 PSCustomObject 用 `$mm['loaded']` 索引恒 `$null` ⇒ 真快照恒 `none`、PERM-4 假红（修复：点访问 `$mm.loaded`/`$mm.id`/`$Snapshot.models`；夹具补 Round4#9/#10）。
+> ⚠ 本次重评新发现：C 站 halogen 忽略 OpenAI `model` 字段（请求 `local/m27-q4ks` ⇒ 200 `model=halogen-qwen3.8-flash-next`）⇒ `m27` 名义判官实为 halogen ⇒ 登记 **O-203**（不得把 m27 当第二判官凑 N=2）。
 
 ## G. 两轮异构审查整改（5）
 
@@ -95,10 +102,10 @@ upstream: null
 
 | 项 | 数 |
 |---|---|
-| ☑ 通过 | 34 |
-| — 不适用/未实测 | 7（C-15、C-31~C-36） |
+| ☑ 通过 | 35 |
+| — 不适用/未实测 | 6（C-31~C-36） |
 | ✗ 失败 | 0 |
 | **合计** | **41** |
 
 > ⚠ **不得把 C-31/C-32 读成"站上 Council 成功路径已实测"**（纯函数级证据≠站上实测）。
-> 站上真跑已实测：N=1 失败路 schema（键集）+ N=2 逐判官接线 + 全失败如实汇总 + 敏感度门拦截。
+> 站上真跑已实测：N=1 失败路 schema（键集）+ **N=1 成功路 ×2（2026-12-17：main / flash-next，review.json 全段 + 契约 ok）** + N=2 逐判官接线 + 全失败如实汇总 + 敏感度门拦截。
