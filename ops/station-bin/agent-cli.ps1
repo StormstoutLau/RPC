@@ -6230,7 +6230,11 @@ echo "REVIEW_B64_END"
                 throw "JUDGE_UNREADY: source 5 (main opencode CLI) not installed - run: npm i -g opencode-ai, then: opencode auth login"
             }
             $m = $env:REVIEW_MAIN_MODEL
-            if (-not $m) { $m = 'local/nemotron' }   # in-cluster model, NOT outbound gateway (local-only safe)
+            # ★ 2026-12-17: 主控本机无 LLM 引擎（硬件所限/已卸载）⇒ 主控 `opencode.jsonc` 的 `local` provider 经
+            #   SSH 隧道 18082 指向 C 站 halogen（`qwen3.8-flash-next`）；原默认 `local/nemotron` 是已退役模型
+            #   （2026-12-17 实测 `opencode run -m local/nemotron` 报 `Model unavailable`）⇒ 改指现役站上模型。
+            #   可用 `REVIEW_MAIN_MODEL` 覆盖（例如隧道目标换站）。
+            if (-not $m) { $m = 'local/qwen3.8-flash-next' }
             # ★ RULE-5 复审 finding#12（2026-12-12）：临时目录创建/配置写入**纳入 try** ——
             #   此前在 try 外，失败即泄漏 $td 且不走失败路（无 trim_error 记因）。
             $td = Join-Path $env:TEMP ("agent-judge-" + [guid]::NewGuid().ToString('N'))
