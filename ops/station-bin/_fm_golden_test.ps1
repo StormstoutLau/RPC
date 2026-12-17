@@ -2015,10 +2015,12 @@ Assert-True "sr-13 有显式放行通道（不是偷偷放行）" (
 $jT = [ordered]@{
     # ★ D7-P3-2（2026-12-13）：补 `compliance` —— `Select-Reviewer` 现在**参与敏感度筛选**
     #   （真实 `JUDGE_TABLE` 每条都声明它；缺声明 ⇒ fail-closed 拒，见 cj-16）。
+    # ★ O-197（2026-12-17）：`rpc-v4flash` 已从真表移除（O-198），夹具镜像真表改 `flash-next`；
+    #   `main`/`flash-next` 同 `backend`（C 站 halogen `qwen3.8-flash-next`）⇒ 去重后只算一票。
     'ultra'       = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; compliance = 'public,sanitized' }
-    'main'        = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all' }
+    'main'        = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all'; backend = 'c-halogen:qwen3.8-flash-next' }
     'm27'         = @{ egress = $false; id = 'local/m27-q4ks'; compliance = 'all' }
-    'rpc-v4flash' = @{ egress = $false; id = 'cluster-v4flash'; compliance = 'all' }
+    'flash-next'  = @{ egress = $false; id = 'local/qwen3.8-flash-next'; compliance = 'all'; backend = 'c-halogen:qwen3.8-flash-next' }
 }
 $s1 = Select-Reviewer -ProducerModel 'local/m27-q4ks' -Table $jT -PreferAlias 'm27' -Sensitivity 'public'
 Assert-True "sel-1 ★原选中与产出者同名 ⇒ **被排除**，自动改选" ($s1['ok'] -and $s1['alias'] -ne 'm27', $s1['alias'])
@@ -2071,12 +2073,37 @@ Assert-True "cj-4 候选不足 N ⇒ short=true 且 picks **如实短**（不重
 $s10 = Select-Reviewer -ProducerModel 'local/m27-q4ks' -Table $jT -PreferAlias 'm27' -Sensitivity 'local-only'
 Assert-True ("cj-15 ★local-only ⇒ 候选池**不含出网判官**（避让不可能换到出网） alias=" + $s10['alias'] +
              "; rejected=" + (@($s10['rejected']) -join ' ')) (
-    $s10['ok'] -and (@('main', 'rpc-v4flash') -contains $s10['alias']) -and
+    $s10['ok'] -and (@('main', 'flash-next') -contains $s10['alias']) -and
     ((@($s10['rejected']) -join ' ') -match 'ultra\(档位不合规'))
 $jTnoComp = [ordered]@{ 'x' = @{ egress = $false; id = 'local/x' } }
 $s11 = Select-Reviewer -ProducerModel 'local/y' -Table $jTnoComp -PreferAlias 'x' -Sensitivity 'public'
 Assert-True "cj-16 ★compliance 缺失 ⇒ 候选被拒（fail-closed，不默认放行）" (
     -not $s11['ok'], (@($s11['rejected']) -join ' '))
+# ★ O-197 / O-198（2026-12-17）：真表验收 —— `flash-next` 入表 + 同后端（`main`）去重 + `rpc-v4flash` 移除
+$jtHasFn = $Script:JUDGE_TABLE.ContainsKey('flash-next')
+$fnj = if ($jtHasFn) { $Script:JUDGE_TABLE['flash-next'] } else { $null }
+Assert-True ("fn-1 ★真表 `flash-next` 字段正确（C 站 halogen / http-local / 1M / 不出网 / all）actual=" +
+             $(if ($fnj) { "type=$($fnj['type']);id=$($fnj['id']);station=$($fnj['station']);ctx=$($fnj['ctx']);egress=$($fnj['egress']);compliance=$($fnj['compliance']);maxtokens=$($fnj['maxtokens'])" } else { '<缺失>' })) (
+    $jtHasFn -and $fnj['type'] -eq 'http-local' -and $fnj['id'] -eq 'local/qwen3.8-flash-next' -and
+    $fnj['station'] -eq 'C' -and [int]$fnj['ctx'] -eq 1048576 -and $fnj['egress'] -eq $false -and
+    $fnj['compliance'] -eq 'all' -and [int]$fnj['maxtokens'] -eq 16384)
+$mainBk = if ($Script:JUDGE_TABLE.ContainsKey('main')) { [string]$Script:JUDGE_TABLE['main']['backend'] } else { '' }
+$fnBk = if ($fnj) { [string]$fnj['backend'] } else { '' }
+Assert-True ("fn-2 ★`main` 与 `flash-next` 同后端标识 (actual main='$mainBk' flash-next='$fnBk')") (
+    $mainBk -and $fnBk -and ($mainBk -eq $fnBk))
+Assert-True "fn-3 ★真表无 `rpc-v4flash`（O-198 退役移除）" (-not $Script:JUDGE_TABLE.ContainsKey('rpc-v4flash'))
+Assert-True "fn-4 `m27` 保留（O-198 仅加互斥注记，非死条目）" ($Script:JUDGE_TABLE.ContainsKey('m27'))
+# 同后端去重（行为断言，吃**真表条目**）：main + flash-next 只算一票 ⇒ Count=2 时 short=true
+$jTbk = [ordered]@{}
+foreach ($a in @('main', 'flash-next')) {
+    if ($Script:JUDGE_TABLE.ContainsKey($a)) { $jTbk[$a] = $Script:JUDGE_TABLE[$a] }
+}
+$sBk = Select-Reviewer -ProducerModel 'local/x' -Table $jTbk -PreferAlias 'main' -Sensitivity 'public' -Count 2
+Assert-True ("fn-5 ★同后端去重：main+flash-next（真表条目）Count=2 ⇒ 只选 1 个且 short=true (picked=" +
+             ((@($sBk['picked']) | ForEach-Object { $_.alias }) -join ',') + "; short=$($sBk['short']))") (
+    $sBk['ok'] -and @($sBk['picked']).Count -eq 1 -and $sBk['short'] -and @($sBk['picked'])[0].alias -eq 'main')
+Assert-True "fn-6 unknown-judge 报错名单动态取自 JUDGE_TABLE（不再硬编码）" (
+    $content.Contains('JUDGE_TABLE.Keys) | Sort-Object') -and -not $content.Contains('rpc-v4flash'))
 # 三态判定（all / partial / none）—— `succeeded` 永远 = 实际成功数
 $cjAll = Resolve-CouncilOutcome -Planned 2 -Judges @(
     @{ alias = 'a'; status = 'ok' }, @{ alias = 'b'; status = 'ok' })

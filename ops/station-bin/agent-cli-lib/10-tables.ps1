@@ -120,7 +120,10 @@ $Script:ROUTE_TABLE = @{
 #   type 'egress'      = opencode gateway on B (outbound, NOT for local-only)      [src ② ultra]
 #   type 'local'       = console opencode CLI (npm i -g opencode-ai)               [src ⑤ main]
 #   type 'http'        = OpenAI-compatible /v1 (commercial hook, ENV-injected)     [src ① commercial]
-#   type 'http-local'  = OpenAI-compatible /v1 to station engine (load-gate)       [src ③ rpc / ④ m27]
+#   type 'http-local'  = OpenAI-compatible /v1 to station engine (load-gate)       [src ④ m27 / ⑥ flash-next]
+#   ★ 2026-12-17（O-197）：新增可选的 `backend`（同后端标识）—— 两个别名指同一后端时（`main` 与 `flash-next`
+#     都指 C 站 halogen `qwen3.8-flash-next`）`Select-Reviewer` 据此**同后端去重**（id 串不同 ⇒ 归一 id 拦不住）。
+#   ★ 2026-12-17（O-198）：`rpc-v4flash` 已移除（后端 `deepseek-v4-flash-0731` 2026-12-15 退役 ⇒ 死判官）。
 # ⚠ **W1a (2026-09-21): `egress` 与 `compliance` 从"声明了但没人读"变成真判据** ——
 #   此前 `compliance` **全仓只有声明、无任何读取点**（假防线，见 OPEN-ISSUES「消毒面 ≠ 出网面」缺口③），
 #   实际生效的是"只挡 local-only"的窄判据。现在两个字段都由真值函数读取：
@@ -132,10 +135,21 @@ $Script:JUDGE_TABLE = @{
     #   ctx 值经厂商 API 核实 (`/api/v1/models` ⇒ 1000000), 非沿用旧值。见 ROUTE_TABLE 处同一段说明。
     'ultra'       = @{ type='egress';      id='openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; station='B'; ctx=1000000; egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
     'free-1m'     = @{ type='egress';      id='openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; station='B'; ctx=1000000; egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
-    'main'        = @{ type='local';       id='main-opencode-cli';               station='';  ctx=1000000; egress=$false; compliance='all'; maxtokens=4000 }
+    'main'        = @{ type='local';       id='main-opencode-cli';               station='';  ctx=1000000; egress=$false; compliance='all'; maxtokens=4000; backend='c-halogen:qwen3.8-flash-next' }
+    # ★ 2026-12-17（O-197）：`main` 的 backend = C 站 halogen `qwen3.8-flash-next`
+    #   —— 主控 opencode `local` provider 经 SSH 隧道 18082 打到**同一** C 站 `:8080`（`main-opencode-cli` 只是
+    #   端点别名）⇒ 与下方 `flash-next` **同后端** ⇒ `Select-Reviewer` 不得让二者同时入选（否则 `-Judges 2`
+    #   会用同一模型审两次冒充 Council）。
     # `commercial` 是 **ENV 注入**的外部 /v1(K 与 base 都由调用方给) ⇒ 默认按**出网**处理。
     #   若把它指向**本地**端点: 必须**同时**改 `egress=$false` 与 `compliance='all'`（两处一起改，别只改一处）。
     'commercial'  = @{ type='http';        id='commercial';                      station='';  ctx=131072;  egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
+    # 2026-12-17（O-198）：`m27` 是遗留 llama 单站模型；C 站现常驻 halogen（占 8080/GTT）⇒ **与 halogen 互斥**、
+    #   当前**实际不可用**（须先卸 halogen 或换站）。保留条目：引擎侧仍可手动加载 m27（非死条目）。
     'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000 }
-    'rpc-v4flash' = @{ type='http-local';  id='cluster-v4flash';                 station='C'; ctx=1000000; egress=$false; compliance='all'; maxtokens=8000 }
+    # 2026-12-17（O-197）：C 站 halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
+    #   `backend` 与 `main` 同值（同一 C 站 halogen）⇒ `Select-Reviewer` 同后端去重（不得与 `main` 同时入选）。
+    #   实测（2026-12-17，C 站直发 `/v1/chat/completions`，model=`local/qwen3.8-flash-next`）：200，内容 `OK`。
+    'flash-next'  = @{ type='http-local';  id='local/qwen3.8-flash-next';         station='C'; ctx=1048576; egress=$false; compliance='all'; maxtokens=16384; backend='c-halogen:qwen3.8-flash-next' }
+    # 2026-12-17（O-198）：`rpc-v4flash` 已移除 —— 后端 `deepseek-v4-flash-0731` 2026-12-15 退役（conf/权重删、
+    #   RPC_MODELS 摘除）⇒ 死判官；显式 `-Model rpc-v4flash` 现走 unknown-judge（可操作报错）。
 }

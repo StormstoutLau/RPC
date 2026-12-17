@@ -6669,8 +6669,10 @@ function Select-Reviewer {
         }
         # 跨档加分：producer 是出网档 ⇒ 优选本机判官；producer 是本机 ⇒ 优选出网判官
         $crossTier = ($prodIsEgress -and -not $je) -or ((-not $prodIsEgress) -and $je)
+        $bk = ([string]$j['backend']).Trim().ToLower()
+        if (-not $bk) { $bk = $jk }
         $cands += [pscustomobject]@{ alias = $al; id = [string]$j['id']; egress = $je
-                                     cross_tier = $crossTier; prefer = ($al -eq $PreferAlias) }
+                                     cross_tier = $crossTier; prefer = ($al -eq $PreferAlias); backend = $bk }
     }
     if ($cands.Count -eq 0) {
         return @{ ok = $false; alias = ''; id = '';
@@ -6681,11 +6683,14 @@ function Select-Reviewer {
                                        @{Expression={-1 * [int]$_.cross_tier}},
                                        @{Expression={$_.alias}})
     # D7-P3-2：**归一 id 去重**（保持排序序）—— 同 id 的第二个 alias 不得当成第二票
+    # ★ 2026-12-17（O-197）：**同后端去重** —— 条目可声明 `backend`（同后端标识）；同 backend 的第二个 alias
+    #   同样不得当成第二票（`main` 与 `flash-next` 都指 C 站 halogen `qwen3.8-flash-next`，id 串不同 ⇒
+    #   归一 id 拦不住）。未声明 backend 的条目回退按归一 id（既有行为不变）。
     $seen = @{}; $uniq = @()
     foreach ($c in $sorted) {
-        $nk = & $key ([string]$c.id)
-        if ($nk -and $seen.ContainsKey($nk)) { continue }
-        if ($nk) { $seen[$nk] = $true }
+        $dk = if ($c.backend) { [string]$c.backend } else { & $key ([string]$c.id) }
+        if ($dk -and $seen.ContainsKey($dk)) { continue }
+        if ($dk) { $seen[$dk] = $true }
         $uniq += $c
     }
     $picks = @($uniq | Select-Object -First $Count)
@@ -6870,7 +6875,7 @@ function Invoke-Review {
     elseif ($sens -eq 'local-only') { $judgeAlias = 'main' }      # src ⑤ self-contained on console
     else { $judgeAlias = 'ultra' }                                 # src ② default machine baseline (proven)
     $judge = Resolve-Judge $judgeAlias
-    if (-not $judge) { Write-Host "REJECT unknown-judge ($judgeAlias) exit 2 - judge aliases: ultra|free-1m|main|commercial|m27|rpc-v4flash"; return 2 }
+    if (-not $judge) { Write-Host ("REJECT unknown-judge ($judgeAlias) exit 2 - judge aliases: " + ((@($Script:JUDGE_TABLE.Keys) | Sort-Object) -join '|')); return 2 }
 
     # ── D7-P3-2（2026-12-13）：**判官数解析**（CLI -Judges > 卡面 review-judges > 1）──────────
     # ★ N=1 是默认 ⇒ 本段不改变任何既有行为；N>1 才进 Council 路径（见下方 §编排）。
