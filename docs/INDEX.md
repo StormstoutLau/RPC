@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **310** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **311** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -169,6 +169,7 @@
 | [2026-12-16_StrixFold-1214阶段B深入调研](research/2026-12-16_StrixFold-1214阶段B深入调研.md) | `research-strixfold-1214-stage-b-2026-12-16` | research | done | 2026-12-16 |
 | [2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析](research/2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析.md) | `research-master-session-cross-station-hetero-review-2026-12-16` | research | done | 2026-12-16 |
 | [2026-12-17_D6-D7任务重评估_机群现状](research/2026-12-17_D6-D7任务重评估_机群现状.md) | `research-d6-d7-cluster-reeval-2026-12-17` | research | done | 2026-12-17 |
+| [2026-12-17_统一管理页面UI重设计_立项调研](research/2026-12-17_统一管理页面UI重设计_立项调研.md) | `research-cluster-web-ui-redesign-2026-12-17` | research | done | 2026-12-17 |
 | [station-bin 脚本密钥脱敏影响并列清单（2026-09-13）](security/2026-09-13_station-bin_密钥脱敏影响清单.md) | `—` | docs | — | — |
 | [安全处置：密钥轮换清单（2026-09-13）](security/2026-09-13_密钥轮换清单.md) | `—` | docs | — | — |
 | [OpenRouter 多账户配额分配与调配 —— 方案设计（2026-09-21）](security/2026-09-21_OpenRouter多账户配额分配与调配设计.md) | `—` | docs | — | — |

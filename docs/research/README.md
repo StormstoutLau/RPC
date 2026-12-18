@@ -125,6 +125,7 @@
 | 文档 | 主题 |
 |---|---|
 | [2026-09-28_Textbook并发与派发机制可借鉴性调研.md](./2026-09-28_Textbook并发与派发机制可借鉴性调研.md) | Textbook 的并发/派发机制对本仓的**可借鉴性** |
+| [2026-12-17_统一管理页面UI重设计_立项调研.md](./2026-12-17_统一管理页面UI重设计_立项调研.md) | ★★ **统一管理页面 `cluster_web` UI 重设计与功能美化立项调研**：读码审计现状（Tufte×Primer dark 底子保留；响应式缺失、7 个 details 堆叠、轮询 innerHTML 丢下拉/焦点、操作反馈弱、aria/对比度缺失）→ 社区标杆（Glance/Beszel/Uptime Kuma/Homepage/Homarr/Dashy/Open WebUI/Portainer，2026-12-17 stars/许可/可借鉴模式）→ 建议 Tufte dark++ + 顶部分区导航 + summary strip + 筛选/抽屉/状态保持，零依赖/单文件/API 兼容（承 ADR-0004）→ P0/P1/P2/P3 分期、验收判据、风险与 5 项待拍板；2026-12-17 决策已确认（Tufte dark++/顶部 tab/P0+P1/零依赖/不新增 ADR）+ 补充调研（WCAG 对比度实测、APG Tabs 规格、轮询状态保持、零依赖能力矩阵与 P0+P1 工作分解）+ §9 五项开放点收敛（中文主标签/英文 token 术语表、summary 不放 GTT 并修正 halogen 指标文案、筛选用 sessionStorage、窄屏 <768 卡片+双渲染、截图归档 docs/assets/cluster-web-ui 与矩阵/manifest）；本轮只立项不改代码 |
 
 ## E. 集群编排与失败语义
 

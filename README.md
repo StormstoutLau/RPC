@@ -50,6 +50,22 @@ It has three layers, each with a single source of truth:
 - **Sensitivity routing:** `local-only` cards are hard-routed away from any egress model.
 - **Evidence chain:** append-only, with an **off-machine anchor** so a rewrite of the archive is detectable.
 
+### Management UI snapshot
+
+`python ops\cluster.py web` serves a zero-dependency, single-file local management page:
+5 hash-routed views, responsive desktop/mobile layouts, and 4 themes × light/dark × 3 fonts.
+Screenshots below use demo data captured on 2026-12-18 (not live cluster state).
+
+| Overview (1440, Tufte dark) | Models & filters (1440) |
+|---|---|
+| ![Management page overview at 1440px](docs/assets/cluster-web-ui/20261218_overview_1440.png) | ![Models view at 1440px](docs/assets/cluster-web-ui/20261218_models_1440.png) |
+| Appearance: themes & fonts (1440) | Mobile overview (375) |
+| ![Appearance dialog at 1440px](docs/assets/cluster-web-ui/20261218_appearance_1440.png) | ![Mobile overview at 375px](docs/assets/cluster-web-ui/20261218_overview_375.png) |
+
+More states (Agent, Observe, Tasks, confirm/log dialogs, light theme, tablet) are listed in the
+[snapshot manifest](docs/assets/cluster-web-ui/manifest.yaml); implementation and acceptance record:
+[UI redesign §11](docs/research/2026-12-17_统一管理页面UI重设计_立项调研.md#11-生产实现与验收记录2026-12-18).
+
 ### Topology
 
 ```mermaid
@@ -91,7 +107,7 @@ flowchart TB
 | `inventory/` | Machine-readable sources of truth (`*.yaml` — ports, models, projects, memory-gates, …) |
 | `spec/` | Design docs per subsystem (D6 agent standard, infer-load, rpc-optimization, upstream-tracker, …) |
 | `adr/` | Architecture Decision Records (ADR-0001 … ADR-0019) |
-| `docs/` | Operator manual, dev logs, research notes |
+| `docs/` | Operator manual, dev logs, research notes, UI snapshots (`assets/cluster-web-ui/`) |
 | `tests/` | Python test suite (one entry point) + offline PowerShell golden fixture |
 | `inbox/` | Cross-project intake area (task packages, state machine) |
 
@@ -109,6 +125,7 @@ python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair (occupies
 python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC: GLM-5.3-Flash only
 python ops\cluster.py versions
 python ops\cluster.py unload --alias deepseek-v4-flash-1214
+python ops\cluster.py web                 # local management UI: http://127.0.0.1:8095
 
 # Agent: dispatch a task card to a station, then review it (advisory)
 ops\station-bin\agent-cli.ps1 task   <proj> --card <task.md>
@@ -178,6 +195,22 @@ MIT © 2026 StormstoutLau — see [LICENSE](LICENSE).
 - **敏感路由**：`local-only` 的卡被硬路由挡在任何出网模型之外。
 - **证据链**：append-only，并配**机外锚**，使整链被回写可被发现。
 
+### 管理页效果快照
+
+`python ops\cluster.py web` 提供零依赖、单文件内嵌的本机统一管理页：5 个 hash 路由视图、
+桌面/移动响应式布局、4 主题 × 深浅模式 × 3 字体。以下为 2026-12-18 用演示数据采集的界面快照
+（非实时集群状态）。
+
+| 总览（1440，Tufte dark） | 模型页与筛选（1440） |
+|---|---|
+| ![管理页总览 1440](docs/assets/cluster-web-ui/20261218_overview_1440.png) | ![模型页 1440](docs/assets/cluster-web-ui/20261218_models_1440.png) |
+| 外观弹窗：主题与字体（1440） | 移动端总览（375） |
+| ![外观弹窗 1440](docs/assets/cluster-web-ui/20261218_appearance_1440.png) | ![移动端总览 375](docs/assets/cluster-web-ui/20261218_overview_375.png) |
+
+更多状态（Agent、观测、任务、确认/日志弹窗、浅色主题、平板）见
+[截图清单 manifest](docs/assets/cluster-web-ui/manifest.yaml)；实现与验收记录见
+[UI 重设计调研 §11](docs/research/2026-12-17_统一管理页面UI重设计_立项调研.md#11-生产实现与验收记录2026-12-18)。
+
 ### 拓扑
 
 ```mermaid
@@ -219,7 +252,7 @@ flowchart TB
 | `inventory/` | 机读真值（`*.yaml` —— 端口、模型、项目注册表、记忆门禁 …） |
 | `spec/` | 各子系统设计（D6 agent 标准、infer-load、rpc-optimization、upstream-tracker …） |
 | `adr/` | 架构决策记录（ADR-0001 … ADR-0019） |
-| `docs/` | 操作手册、开发日志、调研笔记 |
+| `docs/` | 操作手册、开发日志、调研笔记、UI 快照（`assets/cluster-web-ui/`） |
 | `tests/` | Python 测试套件（统一入口）+ PowerShell 离线黄金夹具 |
 | `inbox/` | 跨项目受理区（任务转运包、状态机） |
 
@@ -237,6 +270,7 @@ python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair（占满 
 python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC 仅 GLM-5.3-Flash
 python ops\cluster.py versions
 python ops\cluster.py unload --alias deepseek-v4-flash-1214
+python ops\cluster.py web                 # 本机统一管理页：http://127.0.0.1:8095
 
 # Agent：把任务卡派发到某站，再复核（advisory）
 ops\station-bin\agent-cli.ps1 task   <proj> --card <task.md>
