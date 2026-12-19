@@ -50,9 +50,9 @@ def main() -> int:
         if not hit:
             fails.append(f"夹具缺用例 {label}（needle={needle!r}）")
 
-    # ③ fail-closed 判据仍在：只有 `local/` 不出网，其余（含未知/空）一律视为出网
-    ok3 = "-not ($id -match '^local/')" in _all_cli_src()
-    print(f"  {'ok  ' if ok3 else 'FAIL'} [fail-closed] Get-BackendEgress 仍是「只有 local/ 不出网」")
+    # ③ fail-closed 判据仍在：只有 `local/` 与 `strixfold/` 不出网，其余（含未知/空）一律视为出网
+    ok3 = "-not ($id -match '^(local|strixfold)/')" in _all_cli_src()
+    print(f"  {'ok  ' if ok3 else 'FAIL'} [fail-closed] Get-BackendEgress 仍是「只有 local/ 与 strixfold/ 不出网」")
     if not ok3:
         fails.append("Get-BackendEgress 的 fail-closed 判据不见了")
 
