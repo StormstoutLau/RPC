@@ -46,8 +46,8 @@ projects:
 - id: Fin_Agent
   root: F:\Fin_Agent
   reachable: true
-  files: 9
-  hits: 16
+  files: 10
+  hits: 17
 - id: Cpp_Hub
   root: F:\Cpp_Hub
   reachable: true
@@ -61,8 +61,8 @@ projects:
 - id: Full_Weather
   root: F:\Full_Weather
   reachable: true
-  files: 16
-  hits: 46
+  files: 26
+  hits: 71
 - id: Macro_Data
   root: E:\Macro_Data
   reachable: true
@@ -71,5 +71,5 @@ projects:
 - id: RPC
   root: D:\RPC
   reachable: true
-  files: 10
-  hits: 30
+  files: 11
+  hits: 33

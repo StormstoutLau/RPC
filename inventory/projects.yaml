@@ -28,3 +28,5 @@ projects:
   - {id: Cpp_Hub,     label: Cpp_Hub,     root: 'F:\Cpp_Hub',            status: active, since: 2026-09-14}
   - {id: Auto_Prover, label: Auto_Prover, root: 'F:\Auto_Prover',        status: active, since: 2026-09-14}
   - {id: dogfood,     label: dogfood,     root: 'd:\RPC\tmp\dogfood-ws', status: active, since: 2026-09-23}
+  - {id: finance2kg, label: finance2kg, root: 'F:\finance2kg',          status: active, since: 2026-12-28}
+  - {id: orca-main,  label: Orca,        root: 'D:\orca-main',          status: active, since: 2027-01-01}
