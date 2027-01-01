@@ -321,6 +321,180 @@ chk("U27 (l) 正向（DOC_DEF + active 空闲）⇒ detail/warn 空 · n=1 · in
     not d and not w and n == 1 and any("空闲（state=active" in x for x in i),
     f"d={d} w={w} i={i}")
 
+# ══ O-204 (2027-01-01)：opencode 通道权限面（全局 permissions + agents.readonly） ══
+import json as _json
+import yaml as _yaml
+
+OC_PERM = [
+    {"action": "*", "resource": "*", "effect": "allow"},
+    {"action": "read", "resource": "*.env", "effect": "ask"},
+    {"action": "read", "resource": "*.env.*", "effect": "ask"},
+    {"action": "read", "resource": "*.env.example", "effect": "allow"},
+    {"action": "external_directory", "resource": "*", "effect": "deny"},
+]
+OC_RO = [
+    {"action": "*", "resource": "*", "effect": "deny"},
+    {"action": "read", "resource": "*", "effect": "allow"},
+    {"action": "glob", "resource": "*", "effect": "allow"},
+    {"action": "grep", "resource": "*", "effect": "allow"},
+    {"action": "read", "resource": "*.env", "effect": "ask"},
+    {"action": "read", "resource": "*.env.*", "effect": "ask"},
+    {"action": "read", "resource": "*.env.example", "effect": "allow"},
+]
+DOC_OC = {"opencode": {"permissions": OC_PERM,
+                       "readonly_agent": {"id": "readonly", "mode": "primary", "permissions": OC_RO}}}
+OC_FACTS = {
+    "permissions": OC_PERM,
+    "agents": {"readonly": {"description": "x", "mode": "primary", "permissions": OC_RO}},
+    "deprecated_permission": False,
+    "deprecated_agent": False,
+}
+
+
+def ocfacts(**kw):
+    f = copy.deepcopy(OC_FACTS)
+    f.update(kw)
+    return f
+
+
+def ocval(doc=None, facts=None, station="A"):
+    fn = getattr(S, "validate_opencode_permissions", None)
+    if fn is None:
+        return [], ["MISSING validate_opencode_permissions"], [], 0
+    return fn(doc if doc is not None else DOC_OC, station, facts)
+
+
+def ocparse(raw):
+    fn = getattr(S, "_parse_ocperm_facts", None)
+    return None if fn is None else fn(raw)
+
+
+# V1/V2 解析层
+_ocp = ocparse(_json.dumps(OC_FACTS))
+chk("V1 parse ocperm: 合法 JSON ⇒ dict 且 permissions 保留顺序",
+    isinstance(_ocp, dict) and _ocp.get("permissions") == OC_PERM)
+chk("V2 parse ocperm: 空/坏 JSON ⇒ None；带前导警告行仍取 `{` 开头行",
+    ocparse("") is None and ocparse("{oops") is None
+    and isinstance(ocparse('some ssh warning\n{"permissions": null}'), dict))
+
+# V3 正向
+d, w, i, n = ocval(facts=ocfacts())
+chk("V3 (oc) 正向: permissions + agents.readonly 与真值一致 ⇒ 无 detail/warn · n=1 · info 一致",
+    not d and not w and n == 1 and any("与基线一致" in x for x in i), f"d={d} w={w} i={i}")
+
+# V4 缺 permissions 键
+d, _, _, _ = ocval(facts=ocfacts(permissions=None))
+chk("V4 (oc) 缺 permissions 键 ⇒ detail「缺 permissions 键」",
+    any("缺 permissions 键" in x for x in d), f"d={d}")
+
+# V5 顺序敏感（*/* allow 移到 .env ask 之后）
+_oc_bad_order = [OC_PERM[1], OC_PERM[2], OC_PERM[3], OC_PERM[0], OC_PERM[4]]
+d, _, _, _ = ocval(facts=ocfacts(permissions=_oc_bad_order))
+chk("V5 (oc) permissions 顺序被换（*/* allow 在 .env ask 后）⇒ detail「≠ 基线」",
+    any("≠ 基线" in x for x in d), f"d={d}")
+
+# V6 多/少一条
+d, _, _, _ = ocval(facts=ocfacts(permissions=OC_PERM + [{"action": "shell", "resource": "*", "effect": "allow"}]))
+chk("V6 (oc) permissions 多一条 ⇒ detail「≠ 基线」", any("≠ 基线" in x for x in d), f"d={d}")
+d, _, _, _ = ocval(facts=ocfacts(permissions=OC_PERM[:-1]))
+chk("V6b (oc) permissions 少一条 ⇒ detail「≠ 基线」", any("≠ 基线" in x for x in d), f"d={d}")
+
+# V7 形态非法（非 list / 缺键 / 多键 / 非字符串）
+_oc_shape_bad = [
+    "not-a-list",
+    [{"action": "*", "resource": "*"}],
+    [{"action": "*", "resource": "*", "effect": "allow", "extra": 1}],
+    [{"action": "*", "resource": "*", "effect": 1}],
+    [42],
+]
+_bad7 = []
+for _b in _oc_shape_bad:
+    try:
+        d, _, _, _ = ocval(facts=ocfacts(permissions=_b))
+        if not any("≠ 基线" in x for x in d):
+            _bad7.append((_b, d))
+    except Exception as e:
+        _bad7.append((_b, f"EXC {type(e).__name__}: {e}"))
+chk("V7 (oc) permissions 形态非法（非 list/缺键/多键/非字符串/非 dict）⇒ detail 且不抛异常",
+    not _bad7, f"bad={_bad7}")
+
+# V8 deprecated 键
+d, _, _, _ = ocval(facts=ocfacts(deprecated_permission=True))
+chk("V8 (oc) deprecated 键 permission ⇒ detail「deprecated」",
+    any("deprecated" in x for x in d), f"d={d}")
+d, _, _, _ = ocval(facts=ocfacts(deprecated_agent=True))
+chk("V8b (oc) deprecated 键 agent ⇒ detail「deprecated」",
+    any("deprecated" in x for x in d), f"d={d}")
+
+# V9/V10 agents 缺 / 多
+d, _, _, _ = ocval(facts=ocfacts(agents={}))
+chk("V9 (oc) agents 缺 readonly ⇒ detail「缺 agents.readonly」",
+    any("缺 agents.readonly" in x for x in d), f"d={d}")
+_oc_agents_extra = copy.deepcopy(OC_FACTS["agents"])
+_oc_agents_extra["evil"] = {"mode": "primary", "permissions": []}
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_agents_extra))
+chk("V10 (oc) agents 多未登记条目 ⇒ detail「未登记条目」",
+    any("未登记条目" in x and "evil" in x for x in d), f"d={d}")
+
+# V11 mode / permissions 漂移
+_oc_ag_mode = copy.deepcopy(OC_FACTS["agents"])
+_oc_ag_mode["readonly"]["mode"] = "subagent"
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_ag_mode))
+chk("V11 (oc) readonly mode 漂移 ⇒ detail「mode」", any("mode" in x for x in d), f"d={d}")
+_oc_ag_perm = copy.deepcopy(OC_FACTS["agents"])
+_oc_ag_perm["readonly"]["permissions"] = OC_RO[1:]      # 删 */* deny
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_ag_perm))
+chk("V11b (oc) readonly permissions 漂移（删 */* deny）⇒ detail「≠ 基线」",
+    any("≠ 基线" in x for x in d), f"d={d}")
+_oc_ag_perm2 = copy.deepcopy(OC_FACTS["agents"])
+_oc_ag_perm2["readonly"]["permissions"] = [OC_RO[1], OC_RO[0]] + OC_RO[2:]
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_ag_perm2))
+chk("V11c (oc) readonly permissions 顺序被换（*/* deny 不在首位）⇒ detail「≠ 基线」",
+    any("≠ 基线" in x for x in d), f"d={d}")
+
+# V12 readonly 多未登记键
+_oc_ag_extra = copy.deepcopy(OC_FACTS["agents"])
+_oc_ag_extra["readonly"]["disabled"] = True
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_ag_extra))
+chk("V12 (oc) readonly 对象多未登记键 disabled ⇒ detail「未登记键」",
+    any("未登记键" in x for x in d), f"d={d}")
+
+# V13 真值缺失 / facts None ⇒ warn n=0
+d, w, i, n = ocval(doc={}, facts=ocfacts())
+chk("V13 (oc) 真值缺 opencode.permissions/readonly_agent ⇒ warn · n=0",
+    not d and any("未登记" in x for x in w) and n == 0, f"d={d} w={w} n={n}")
+d, w, i, n = ocval(facts=None)
+chk("V13b (oc) facts=None ⇒ warn「未取证」· n=0",
+    not d and any("未取证" in x for x in w) and n == 0, f"d={d} w={w} n={n}")
+
+# V14 形态非法：readonly permissions 非 list
+_oc_ag_bad = copy.deepcopy(OC_FACTS["agents"])
+_oc_ag_bad["readonly"]["permissions"] = "nope"
+d, _, _, _ = ocval(facts=ocfacts(agents=_oc_ag_bad))
+chk("V14 (oc) readonly permissions 非 list ⇒ detail 且不抛异常",
+    any("≠ 基线" in x for x in d), f"d={d}")
+
+# V15 agents / readonly 非 dict
+d, _, _, _ = ocval(facts=ocfacts(agents=["x"]))
+chk("V15 (oc) agents 非对象 ⇒ detail「agents 不是对象」",
+    any("agents 不是对象" in x for x in d), f"d={d}")
+d, _, _, _ = ocval(facts=ocfacts(agents={"readonly": "nope"}))
+chk("V15b (oc) agents.readonly 非对象 ⇒ detail「缺 agents.readonly 定义」",
+    any("缺 agents.readonly" in x for x in d), f"d={d}")
+
+# V17 真值 readonly_agent.id 必须为 readonly（wrapper 硬编码 --agent readonly）
+_oc_doc_badid = copy.deepcopy(DOC_OC)
+_oc_doc_badid["opencode"]["readonly_agent"]["id"] = "foo"
+d, w, i, n = ocval(doc=_oc_doc_badid, facts=ocfacts())
+chk("V17 (oc) 真值 readonly_agent.id ≠ readonly ⇒ warn · n=0",
+    not d and any("必须为 readonly" in x for x in w) and n == 0, f"d={d} w={w} n={n}")
+
+# V16 YAML 规则列表顺序保真（不得排序/集合化）
+_yd = _yaml.safe_load("permissions:\n"
+                      "  - {action: '*', resource: '*', effect: allow}\n"
+                      "  - {action: read, resource: '*.env', effect: ask}\n")
+chk("V16 YAML 规则列表顺序保真", [r["resource"] for r in _yd["permissions"]] == ["*", "*.env"])
+
 print()
 print(f"RESULT: {total - len(fails)}/{total} passed" + (f" · FAILED: {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

@@ -4,7 +4,7 @@ task: 在 out/ 下写恰好一个文件 out/p0-tail-ok.txt（唯一一行 P0_TAI
 model: ultra
 cli: opencode
 sensitivity: public
-readonly: true
+readonly: false
 timeout_s: 300
 evidence-budget:
   anchors: 1

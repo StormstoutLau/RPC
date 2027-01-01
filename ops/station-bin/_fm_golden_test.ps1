@@ -1087,6 +1087,26 @@ if ($o42M.Success) {
 #   基线现状: `opencode run -m "$id"` 无权限实参 ⇒ 断言应绿; 先验红用注入副本验证非恒真。
 $o42Oc = @(($allSrc -split "`n") | Where-Object { $_ -match '\bopencode\s+run\b' -and $_ -match '--permission-mode|--dangerously-skip-permissions|--tools' })
 Assert-True "o42: opencode 分支不得带权限实参（命中 $($o42Oc.Count) 行）" ($o42Oc.Count -eq 0)
+# O-204 (2027-01-01): opencode readonly 卡走 --agent readonly（写型卡空串，命令行源码级零回归）。
+$o204Def = "    `$ocAgentArg = if (`$readonly) { ' --agent readonly' } else { '' }"
+Assert-True 'o204: $ocAgentArg 定义行（readonly → --agent readonly / 写型空串）' ($content.Contains($o204Def))
+$o204M = [regex]::Match($content, '\$ocAgentArg\s*=\s*if\s*\(\s*\$readonly\s*\)\s*\{\s*''(?<ro>[^'']*)''\s*\}\s*else\s*\{\s*''(?<wr>[^'']*)''\s*\}')
+Assert-True 'o204: $ocAgentArg 定义行可解析(readonly/写型两支)' $o204M.Success
+if ($o204M.Success) {
+    $o204Ro = $o204M.Groups['ro'].Value.Trim()
+    $o204Wr = $o204M.Groups['wr'].Value.Trim()
+    Assert-True "o204 反例: readonly 分支必须为 --agent readonly（实测 '$o204Ro'）" ($o204Ro -eq '--agent readonly')
+    Assert-True "o204 反例: 写型分支必须为空串（实测 '$o204Wr'）" ($o204Wr -eq '')
+} else {
+    Assert-True 'o204 反例: readonly 分支必须为 --agent readonly（定义行不可解析）' $false
+    Assert-True 'o204 反例: 写型分支必须为空串（定义行不可解析）' $false
+}
+$o204Run = @(($content -split "`n") | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bopencode\s+run\b' -and $_ -match '\$ocAgentArg' })
+Assert-True "o204: 两处 task opencode run（首跑/续跑）均拼 ocAgentArg（命中 $($o204Run.Count) 行）" ($o204Run.Count -eq 2)
+$o204First = @(($content -split "`n") | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'opencode run -m "\$id"\$ocAgentArg' })
+Assert-True "o204: 首跑行含 opencode run -m id + ocAgentArg（命中 $($o204First.Count) 行）" ($o204First.Count -eq 1)
+$o204Cont = @(($content -split "`n") | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'opencode run --continue -m "\$id"\$ocAgentArg' })
+Assert-True "o204: 续跑行含 opencode run --continue -m id + ocAgentArg（命中 $($o204Cont.Count) 行）" ($o204Cont.Count -eq 1)
 
 # --- O-57-A (2026-09-25): 站上证据暂存件 —— 派发前清理, 且清单**只有一份** ---
 # 根因(实测 2026-09-25): `out/` 是累计的 + 固定名拉回**无 run 窗口** ⇒ 上一次 run 的

@@ -4,7 +4,7 @@ task: D7-P3-2 council probe (public, producer ultra-b; review-blind)
 model: ultra-b
 cli: opencode
 sensitivity: public
-readonly: true
+readonly: false
 timeout_s: 300
 review-blind: true
 accept:

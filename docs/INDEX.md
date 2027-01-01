@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **320** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **332** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -264,6 +264,11 @@
 | [Step 4 独立审查报告（O-188 权限面真值设计）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step4.md) | `o188-permission-truth-step4-review` | design | verified | 2027-01-01 |
 | [Step 6 独立审查报告（O-188 权限面真值实施文档）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step6.md) | `o188-permission-truth-step6-review` | design | verified | 2027-01-01 |
 | [Step 8 独立审查报告（O-188 四文档一致性）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step8.md) | `o188-permission-truth-step8-review` | design | verified | 2027-01-01 |
+| [Step 10 独立审查报告（O-204 验收终审）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o204_step10.md) | `o204-opencode-permissions-step10-review` | design | verified | 2027-01-01 |
+| [Step 2 独立审查报告（O-204 opencode 通道权限面显式化调研）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o204_step2.md) | `o204-opencode-permissions-step2-review` | design | verified | 2027-01-01 |
+| [Step 4 独立审查报告（O-204 opencode 通道权限面显式化设计）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o204_step4.md) | `o204-opencode-permissions-step4-review` | design | verified | 2027-01-01 |
+| [Step 6 独立审查报告（O-204 opencode 通道权限面显式化实现）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o204_step6.md) | `o204-opencode-permissions-step6-review` | design | verified | 2027-01-01 |
+| [Step 8 独立审查报告（O-204 四文档一致性）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o204_step8.md) | `o204-opencode-permissions-step8-review` | design | verified | 2027-01-01 |
 | [调研：BS-1 isolate_db（O-09 跨工作区并行 opencode.db 隔离）](../spec/d6-agent-standard/specwf/bs-1-isolate-db/RESEARCH.md) | `bs-1-isolate-db-RESEARCH` | design | draft | 2026-12-11 |
 | [审查验收 Checklist：O-190 D7-P3-1 权限模型](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/CHECKLIST.md) | `d7-p3-1-permissions-CHECKLIST` | design | accepted | 2026-12-12 |
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
@@ -278,6 +283,13 @@
 | [设计：O-188 权限面真值（分通道口径落地）](../spec/d6-agent-standard/specwf/o188-permission-truth/DESIGN.md) | `o188-permission-truth-DESIGN` | design | verified | 2027-01-01 |
 | [实施：O-188 权限面真值（分通道口径落地）](../spec/d6-agent-standard/specwf/o188-permission-truth/IMPLEMENTATION.md) | `o188-permission-truth-IMPLEMENTATION` | implementation | verified | 2027-01-01 |
 | [调研：O-188 权限面真值（分通道口径与外部锚点）](../spec/d6-agent-standard/specwf/o188-permission-truth/RESEARCH.md) | `o188-permission-truth-RESEARCH` | design | verified | 2027-01-01 |
+| [审查验收 Checklist：O-204 opencode 通道权限面显式化](../spec/d6-agent-standard/specwf/o204-opencode-permissions/CHECKLIST.md) | `o204-opencode-permissions-CHECKLIST` | design | accepted | 2027-01-01 |
+| [设计：O-204 opencode 通道权限面显式化（显式 permissions + readonly agent + 真值/门禁）](../spec/d6-agent-standard/specwf/o204-opencode-permissions/DESIGN.md) | `o204-opencode-permissions-DESIGN` | design | verified | 2027-01-01 |
+| [实现：O-204 opencode 通道权限面显式化（真值/判据/wrapper/站上铺开）](../spec/d6-agent-standard/specwf/o204-opencode-permissions/IMPLEMENTATION.md) | `o204-opencode-permissions-IMPLEMENTATION` | design | verified | 2027-01-01 |
+| [调研：O-204 opencode 通道权限面显式化（V2 permissions + readonly agent）](../spec/d6-agent-standard/specwf/o204-opencode-permissions/RESEARCH.md) | `o204-opencode-permissions-RESEARCH` | design | verified | 2027-01-01 |
+| [O-204 A 站试点：`agent-cli task` 真跑与判官回归（2027-01-01）](../spec/d6-agent-standard/specwf/o204-opencode-permissions/evidence/2027-01-01_pilot_a_tasks.md) | `—` | spec | — | — |
+| [O-204 站上配置铺开记录（2027-01-01）](../spec/d6-agent-standard/specwf/o204-opencode-permissions/evidence/2027-01-01_station_config_rollout.md) | `—` | spec | — | — |
+| [O-204 试点发现（U-6）：后台服务运行期 `OPENCODE_CONFIG` 被忽略 ⇒ 判官 trim profile 既有缺陷](../spec/d6-agent-standard/specwf/o204-opencode-permissions/evidence/2027-01-01_u6_trim_finding.md) | `—` | spec | — | — |
 | [设计文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/DESIGN.md) | `d6-strong-accept-DESIGN` | design | verified | 2026-09-09 |
 | [实施文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/IMPLEMENTATION.md) | `d6-strong-accept-IMPLEMENTATION` | implementation | verified | 2026-09-09 |
 | [调研文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/RESEARCH.md) | `d6-strong-accept-RESEARCH` | design | draft | 2026-09-09 |

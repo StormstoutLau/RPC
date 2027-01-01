@@ -3111,6 +3111,10 @@ echo "ACCEPT_GOLDEN_OK=`$ACCEPT_GOLDEN_OK"
     # 落盘段用它决定"是否解包 golden"。**刻意走 PS 字面量**(在 body 里落成 `1`/`0`),
     #   不引入新的远端变量 —— 少一个"两边名字必须对齐"的耦合点。
     $goldenHint = if ($goldenActive) { '1' } else { '0' }
+    # O-204 (2027-01-01): readonly 卡走 opencode 只读 agent（deny-by-default：仅 read/glob/grep）；
+    #   写型卡保持空串（opencode 命令行源码级零回归）。agent 定义在站上 opencode.jsonc 的 agents.readonly
+    #   （真值 = inventory/agent-runtime.yaml opencode.readonly_agent；门禁 = stations [ocperm]）。
+    $ocAgentArg = if ($readonly) { ' --agent readonly' } else { '' }
     # B3: P2 状态名 + 活跃态谓词（唯一真值 = 上面的 `$Script:STATE_*`；同样走朴素局部名）
     # ★ O-136 ① (2026-10-12): P1 状态名同款捕获 —— 供**相流水**三写点之一（claimed）用；
     #   唯一真值仍是 `$Script:STATE_CLAIMED`（不在 body 里另抄词）。
@@ -3323,7 +3327,7 @@ ET_FREEM=`$(free -m 2>/dev/null | awk '/^Mem:/{print `$7}')
 # O-48: ``-k 10`` = 到点先 TERM、10s 后仍不退则 KILL。**裸 ``timeout`` 对忽略 SIGTERM 的子进程会一直等**
 #   (受控复现: ``timeout 2 bash -c 'trap "" TERM; sleep 6'`` ⇒ rc=124 但**耗时 6s**; 同命令加 ``-k 1`` ⇒ rc=137 **3s**)
 #   ⇒ opencode 挂死时**永不返回**、留孤儿占槽(B 站实测孤儿曾活 17.2h)。
-timeout -k 10 $timeout opencode run -m "$id" < "`$W/out/.prompt.txt`$EV_SUF" > "`$W/out/.agent-output.txt`$EV_SUF" 2>&1
+timeout -k 10 $timeout opencode run -m "$id"$ocAgentArg < "`$W/out/.prompt.txt`$EV_SUF" > "`$W/out/.agent-output.txt`$EV_SUF" 2>&1
 RC=`$?
 # ★★ O-118 甲 (2026-09-30): 循环检测 —— 「同一步重复 N 次 ⇒ 判循环并终止（终止续跑）」。
 #   动机: opencode **无内置循环检测 / 打断** ⇒ 死循环只能人工监控（实测本地 qwen3-coder-next 良率 0%
@@ -3361,7 +3365,7 @@ while [ `$RC -ne 0 ] && [ `$CONT_ATTEMPT -lt 3 ] && [ "`$LOOP_DETECTED" -eq 0 ];
   echo "=== RESUME[`$CONT_ATTEMPT] prev_rc=`$RC ===" >> "`$W/out/.agent-output.txt`$EV_SUF"
   # O-24 P0-①: resume runs under its OWN timeout budget (continue-timeout-s), not the first budget
   echo "`$CONT_B64" | base64 -d \
-    | timeout -k 10 $continueTimeout opencode run --continue -m "$id" \
+    | timeout -k 10 $continueTimeout opencode run --continue -m "$id"$ocAgentArg \
        >> "`$W/out/.agent-output.txt`$EV_SUF" 2>&1
   RC=`$?
   echo "=== RESUME[`$CONT_ATTEMPT] rc=`$RC ===" >> "`$W/out/.agent-output.txt`$EV_SUF"

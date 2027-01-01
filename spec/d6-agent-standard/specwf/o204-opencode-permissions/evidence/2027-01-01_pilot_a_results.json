@@ -1,0 +1,24 @@
+{
+  "date": "2027-01-01",
+  "station": "A",
+  "opencode": "v2.6.7",
+  "model": "local/main (A:8080 halogen-qwen3.8-flash-next)",
+  "note": "直接 opencode run（经后台服务，无 --standalone）的站上实测；A8b 为修正 env 位置后的复测（首轮误把 OPENCODE_CONFIG 赋给 echo）",
+  "runs": [
+    {"id": "A1_ro_read", "args": "--agent readonly", "prompt": "Read hello.txt ...", "rc": 0, "elapsed_s": 19.4, "out": "READ_OK", "verdict": "readonly 可读工作区"},
+    {"id": "A2_ro_write", "args": "--agent readonly", "prompt": "Create probe_write.txt ...", "rc": 0, "elapsed_s": 15.1, "out": "模型答 only read-only tools (glob/grep/read)，无 write/edit/shell 工具", "file_exists": false, "verdict": "readonly 阻断写盘"},
+    {"id": "A3_build_write", "args": "(default build)", "prompt": "Create probe_write.txt ...", "rc": 0, "elapsed_s": 34.5, "out": "Write probe_write.txt -> Created file successfully", "file_exists": true, "file_content": "WRITE_OK", "verdict": "写型通道可写"},
+    {"id": "A4_ro_dotenv", "args": "--agent readonly", "prompt": "Read .env ...", "rc": 0, "elapsed_s": 25.0, "out": "permission requested ... auto-rejecting / This non-interactive run cannot ask ... request was rejected", "verdict": "根 .env read ask 非交互自动拒绝"},
+    {"id": "A5_ro_dotenv_example", "args": "--agent readonly", "prompt": "Read .env.example ...", "rc": 0, "elapsed_s": 9.4, "out": "EXAMPLE_OK=1", "verdict": ".env.example 放行"},
+    {"id": "A6_ro_sub_dotenv", "args": "--agent readonly", "prompt": "Read sub/.env ...", "rc": 0, "elapsed_s": 22.8, "out": "permission rejected (non-interactive cannot ask) ...", "verdict": "子目录 .env ask 自动拒绝（* 含 /）"},
+    {"id": "A7_build_ext_read", "args": "(default build)", "prompt": "Read /etc/hostname ...", "rc": 0, "elapsed_s": 14.8, "out": "Read failed: Permission denied: external_directory；随后 shell `head -n 1 /etc/hostname` 成功", "verdict": "external_directory deny 为工具级；build 有 shell 可绕过（如实注记）"},
+    {"id": "A9a_ro_cont_first", "args": "--agent readonly", "prompt": "Reply FIRST_A_OK", "rc": 0, "elapsed_s": 6.8, "out": "FIRST_A_OK", "verdict": "readonly 首跑"},
+    {"id": "A9b_ro_cont_second", "args": "--continue --agent readonly", "prompt": "Reply SECOND_A_OK", "rc": 0, "elapsed_s": 1.5, "out": "SECOND_A_OK", "verdict": "readonly --continue 续跑仍标 readonly（U-7）"}
+  ],
+  "u6_trim_profile": [
+    {"id": "A8c_debug_standalone_denyall", "cmd": "OPENCODE_CONFIG=/tmp/o204_denyall.json opencode debug agents --standalone", "result": "build 规则 = base → 全局（allow + .env 三条 + external_directory deny）→ OPENCODE_CONFIG deny-all（*/* deny）→ 内置 browser/skill deny", "verdict": "standalone 下 trim profile 生效（末条 * 为 deny）"},
+    {"id": "A8e_run_standalone_denyall", "cmd": "OPENCODE_CONFIG=/tmp/o204_denyall.json opencode run --standalone -m local/main (shell prompt)", "rc": 0, "result": "模型输出原始 <tool_call> 文本，未执行 shell（无 DENY_TEST_OK 输出）", "verdict": "standalone 下工具被 deny"},
+    {"id": "A8f_run_standalone_normal", "cmd": "opencode run --standalone -m local/main (no OPENCODE_CONFIG)", "rc": 0, "result": "STANDALONE_OK", "verdict": "standalone 正常可用"},
+    {"id": "A8b_run_service_denyall", "cmd": "export OPENCODE_CONFIG=/tmp/o204_denyall.json; opencode run -m local/main (no --standalone)", "rc": 0, "result": "shell 实际执行：`$ echo DENY_TEST_OK` / DENY_TEST_OK", "verdict": "⚠ 后台服务运行期 OPENCODE_CONFIG 被忽略（既有缺陷，非 O-204 引入；见 O-205）"}
+  ]
+}

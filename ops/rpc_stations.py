@@ -21,8 +21,8 @@ from rpc_common import (
 )
 from rpc_agent_runtime import (  # O-188 DR-5：运行面判据块外迁（解 ≤3000 行门禁），此处重导出保持名字可达
     _argv_tools, _dis_covers, _dis_matches, _mcp_rule_server, _parse_bridge_facts,
-    _parse_mcp_facts, _parse_perm_facts, validate_bridge_truth, validate_mcp_truth,
-    validate_settings_permissions,
+    _parse_mcp_facts, _parse_ocperm_facts, _parse_perm_facts, validate_bridge_truth,
+    validate_mcp_truth, validate_opencode_permissions, validate_settings_permissions,
 )
 
 # ── 断言 A6: 端口分配表自洽 (P1-4) ────────────────────────────────
@@ -896,6 +896,13 @@ STATION_CMD = (
     #   `.permissions // {}` ⇒ 无该键时输出 `{}`（门禁侧按"空权限"对账）。
     "printf '\\n[perm]\\n'; jq -c '.permissions // {}' ~/.claude/settings.json 2>/dev/null "
     "|| echo '{}'; "
+    # (m) opencode 权限面（O-204，2027-01-01）—— `opencode.jsonc` 的全局 permissions + agents
+    #   + deprecated 键（permission/agent）。只取这三项（不含 provider/密钥引用等）。
+    #   ⚠ 失败/文件缺失 ⇒ 该段为空 ⇒ 门禁侧 `_parse_ocperm_facts` 返回 None ⇒ warn「未取证」
+    #     （刻意不用 `|| echo '{}'`：`{}` 会被读成「缺 permissions 键」的 detail，两者要分开）。
+    "printf '\\n[ocperm]\\n'; jq -c '{permissions:(.permissions // null),agents:(.agents // null),"
+    "deprecated_permission:has(\"permission\"),deprecated_agent:has(\"agent\")}' "
+    "~/.config/opencode/opencode.jsonc 2>/dev/null || true; "
     "printf '\\n[bproc]\\n'; ps -eo pid=,ppid=,comm=,args= 2>/dev/null "
     "| awk '$3 ~ /^(cc-connect|claude)$/' | head -6; "
 )
@@ -1528,7 +1535,7 @@ def check_stations(ctx):
     #   为什么必须有：`mcpServers` 在 `~/.claude.json`，而 (a) 只比 WATCHED 的两份文件
     #   ⇒ 「装/删/改一个 MCP server」此前**完全不可见**（donsetch 评估稿 §4 的缺口）。
     #   判据只比 name/type/command（不比 args，避免调参噪声）。
-    mcp_checked = perm_checked = bridge_checked = 0
+    mcp_checked = perm_checked = ocperm_checked = bridge_checked = 0
     try:
         rdoc = _agent_runtime_doc()
     except Exception as e:
@@ -1567,6 +1574,17 @@ def check_stations(ctx):
             warn += w
             info += i
             bridge_checked += n
+
+        # (m) opencode 通道权限面（O-204，2027-01-01）—— 见 inventory/agent-runtime.yaml 的 `opencode` 段。
+        #   全局 permissions + agents.readonly 有序比对（不只是 sha256：防「三站一起改宽」）；
+        #   deprecated 键 permission/agent 出现即红；探针缺失/坏 JSON ⇒ warn 未取证（n=0）。
+        for st in reach:
+            of = _parse_ocperm_facts(live[st].get("ocperm"))
+            d, w, i, n = validate_opencode_permissions(rdoc, st, of)
+            detail += d
+            warn += w
+            info += i
+            ocperm_checked += n
 
     # (h) LAN 地址对账 (ADR-0006 v1.1 · D6, 2026-09-29) —— 两个面：
     #     ① master 侧**名字绑定**（`ssh -G <别名>` == net.yaml 的 ip；D1 的资产，纯本地展开）；
@@ -1677,7 +1695,7 @@ def check_stations(ctx):
             f"/weight{sum(1 for st in reach for _ in (live[st].get('mpath') or '').splitlines())}"
             f"/orph{orphan_checked}"
             f"/orphx{orph2_checked}"
-            f"/mcp{mcp_checked}/perm{perm_checked}/bridge{bridge_checked}"
+            f"/mcp{mcp_checked}/perm{perm_checked}/ocperm{ocperm_checked}/bridge{bridge_checked}"
             # ★ O-70 (2026-09-26): 把**第二类的 stale 条数**也放进 note —— 此前 note 只有 `orphx`
             #   （= 探针**见到几行**，与年龄无关），而"有几条超阈值"只在 >0 时才出现在 info 里
             #   ⇒ 采样时无法**直接读**这个数（只能靠"info 里有没有那行"，脆弱）。

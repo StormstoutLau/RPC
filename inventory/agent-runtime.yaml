@@ -29,13 +29,38 @@ version: 1
 # 文件可有意不同；Web 切换后自动同步本表对应站的完整 sha256。
 # 当前内容：新增 `strixfold` provider（baseURL http://127.0.0.1:18084/v1，模型 dsv41，
 # limit.context=1000000 / output=16384）；默认 model 仍 opencode/nemotron-3-ultra-free。
-# ⚠ 权限面（O-188 U-2 → 新台账 O-204）：三站 opencode.jsonc **无 `permissions` 键** ⇒ 引擎默认 `*` allow，
-#   wrapper-opencode 通道的 readonly 卡**无权限层约束**（不宣称只读）；补显式 permissions 另立 O-204。
+# ── O-204（2027-01-01）：opencode 通道权限面真值（`opencode.jsonc` 顶层 `permissions` + `agents.readonly`）──
+# 规则形态 = opencode 2.6.7 V2 `{action, resource, effect}`；有序、last matching rule wins；
+#   加载顺序 = 内置 base → 全局 permissions →（OPENCODE_CONFIG）→ agents.<id>.permissions → 内置追加。
+# 全局：显式 `*/* allow` + 重声明 base 的 `.env` 三条（否则 `*/* allow` 覆盖 base 的 `.env` ask）+
+#   `external_directory deny`（⚠ 写型卡可 shell ⇒ 仅工具级边界、非硬边界；只读卡由 agents.readonly deny-by-default）。
+# readonly 卡专用 agent（wrapper `--agent readonly`）：deny-by-default，仅放行 read/glob/grep；
+#   其余 action（edit/shell/webfetch/websearch/subagent/skill/question/MCP/generate_image/browser/
+#   execute/external_directory/未来新 action）全部落 `*/* deny`。
+# 门禁：stations [ocperm] → validate_opencode_permissions（有序严格比对 + 拒 deprecated 键 + agents 严格集合）；
+#   有效规则（opencode debug agents）在试点/铺开留档；详见 specwf/o204-opencode-permissions/DESIGN.md。
 opencode:
   sha256:
-    A: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
-    B: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
-    C: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
+    A: 62413fd990a95afab6849909fe8a7f44eb059b5691c078d6ac286ce52746b97b
+    B: 1c52906b2a0fc460c36b6ba00869333f15c6882b05374c0f52254df107dea9a0
+    C: 1c52906b2a0fc460c36b6ba00869333f15c6882b05374c0f52254df107dea9a0
+  permissions:
+    - { action: "*", resource: "*", effect: allow }
+    - { action: read, resource: "*.env", effect: ask }
+    - { action: read, resource: "*.env.*", effect: ask }
+    - { action: read, resource: "*.env.example", effect: allow }
+    - { action: external_directory, resource: "*", effect: deny }
+  readonly_agent:
+    id: readonly
+    mode: primary
+    permissions:
+      - { action: "*", resource: "*", effect: deny }
+      - { action: read, resource: "*", effect: allow }
+      - { action: glob, resource: "*", effect: allow }
+      - { action: grep, resource: "*", effect: allow }
+      - { action: read, resource: "*.env", effect: ask }
+      - { action: read, resource: "*.env.*", effect: ask }
+      - { action: read, resource: "*.env.example", effect: allow }
 
 # ── claude settings.json 的权限面（三站逐字节同构，语义按站核对）────────────
 # 实读（2027-01-01，O-188 U-3 后）：三站 = `allow` 4 项 + `defaultMode: "default"`（显式 Manual）；

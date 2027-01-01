@@ -4,7 +4,7 @@ task: 在 out/ 下写恰好一个文件 out/fallback-ok.txt（唯一一行 FALLB
 model: ultra
 cli: opencode
 sensitivity: public
-readonly: true
+readonly: false
 timeout_s: 300
 accept:
   - test -f out/fallback-ok.txt

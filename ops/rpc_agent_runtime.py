@@ -355,3 +355,119 @@ def validate_bridge_truth(doc, station, facts, settings_facts=None):
         info.append(f"{station} 站桥接权限面与基线一致"
                     f"（work_dir/mode/白名单 + MCP 策略 {policy}）")
     return detail, warn, info, 1
+
+
+# ── opencode 通道权限面判据（O-204；2027-01-01）──────────────────────────────
+def _parse_ocperm_facts(raw):
+    """站上 `[ocperm]` 段 → dict；空/坏 JSON ⇒ None（未取证，不冒充通过）。
+
+    遍历非空行，取**最后一行以 `{` 开头**的行做 json.loads（避开 ssh 警告/横幅行；
+    `[ocperm]` 段体只含 jq 输出，取最后一行防前导噪声）；非 dict ⇒ None。
+    """
+    cand = None
+    for line in (raw or "").splitlines():
+        s = line.strip()
+        if s and s.startswith("{"):
+            cand = s
+    if cand is None:
+        return None
+    try:
+        data = json.loads(cand)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _oc_rules_norm(rules):
+    """有序规则集规范化 → [(action, resource, effect), ...]；形态不合法 ⇒ None。
+
+    每项必须为 dict，键集**恰为** {action, resource, effect} 且三值均为 str；
+    列表顺序保留（禁止排序/集合化）。
+    """
+    if not isinstance(rules, list):
+        return None
+    out = []
+    for r in rules:
+        if not isinstance(r, dict) or set(r) != {"action", "resource", "effect"}:
+            return None
+        a, res, e = r.get("action"), r.get("resource"), r.get("effect")
+        if not (isinstance(a, str) and isinstance(res, str) and isinstance(e, str)):
+            return None
+        out.append((a, res, e))
+    return out
+
+
+def _oc_rules_equal(got, exp):
+    """有序规则集比较 → (bool, why)；任一侧形态非法一律不等（不抛异常）。"""
+    ng, ne = _oc_rules_norm(got), _oc_rules_norm(exp)
+    if ng is None or ne is None:
+        return False, "形态非法"
+    if len(ng) != len(ne):
+        return False, f"条数 {len(ng)}≠{len(ne)}"
+    for i, (a, b) in enumerate(zip(ng, ne)):
+        if a != b:
+            return False, f"首个差异在第 {i} 项（got={a} vs exp={b}）"
+    return True, "ok"
+
+
+def validate_opencode_permissions(doc, station, facts):
+    """单站 opencode.jsonc 权限面 ↔ inventory/agent-runtime.yaml 的 `opencode` 段（O-204）。
+
+    严格口径（DESIGN §3.4/§4.4）：
+      · permissions / agents.<id>.permissions 按**有序**列表逐项比较；
+      · agents 键集仅允许 {readonly_agent.id}；agent 对象键集仅允许 {description, mode, permissions}；
+      · deprecated 键 permission/agent 出现即 detail；
+      · 真值缺失或 facts None ⇒ warn（判不了 ≠ 通过），n=0；真值与 facts 均可用 ⇒ n=1。
+    """
+    exp = (doc.get("opencode") or {})
+    exp_rules = exp.get("permissions")
+    exp_ag = exp.get("readonly_agent") or {}
+    aid = str(exp_ag.get("id") or "")
+    if exp_rules is None or not aid or exp_ag.get("permissions") is None:
+        return [], ["inventory/agent-runtime.yaml 未登记 opencode.permissions/readonly_agent —— "
+                    "判不了 ≠ 通过"], [], 0
+    if aid != "readonly":
+        return [], [f"inventory/agent-runtime.yaml 的 opencode.readonly_agent.id = {aid!r} ≠ 'readonly'"
+                    f" —— wrapper 硬编码 `--agent readonly`，真值 id 必须为 readonly"], [], 0
+    if facts is None:
+        return [], [f"{station} 站无法读取 opencode.jsonc 的 permissions/agents —— 权限面未取证"], [], 0
+    detail, info = [], []
+    if facts.get("deprecated_permission") or facts.get("deprecated_agent"):
+        detail.append(f"{station} 站 opencode.jsonc 仍含 deprecated 键（permission/agent）—— "
+                      f"V2 应使用 permissions/agents")
+    got_rules = facts.get("permissions")
+    if got_rules is None:
+        detail.append(f"{station} 站 opencode.jsonc 缺 permissions 键 —— "
+                      f"引擎默认 */* allow，权限面未显式化")
+    else:
+        ok, why = _oc_rules_equal(got_rules, exp_rules)
+        if not ok:
+            detail.append(f"{station} 站 opencode permissions ≠ 基线（{why}）")
+    agents = facts.get("agents")
+    if not isinstance(agents, dict):
+        detail.append(f"{station} 站 opencode.jsonc 的 agents 不是对象"
+                      f"（缺 agents.{aid} 定义 —— readonly 卡需要 --agent {aid}）")
+    else:
+        extra = sorted(set(agents) - {aid})
+        if extra:
+            detail.append(f"{station} 站 opencode agents 含未登记条目 {extra} —— "
+                          f"新 agent 必须先登记再启用")
+        ag = agents.get(aid)
+        if not isinstance(ag, dict):
+            detail.append(f"{station} 站 opencode.jsonc 缺 agents.{aid} 定义"
+                          f"（readonly 卡需要 --agent {aid}）")
+        else:
+            extra_k = sorted(set(ag) - {"description", "mode", "permissions"})
+            if extra_k:
+                detail.append(f"{station} 站 agents.{aid} 含未登记键 {extra_k}")
+            if str(ag.get("mode") or "") != str(exp_ag.get("mode") or ""):
+                detail.append(f"{station} 站 agents.{aid}.mode = {ag.get('mode')!r} "
+                              f"≠ 基线 {exp_ag.get('mode')!r}")
+            ok2, why2 = _oc_rules_equal(ag.get("permissions"), exp_ag.get("permissions"))
+            if not ok2:
+                detail.append(f"{station} 站 agents.{aid}.permissions ≠ 基线（{why2}）")
+    if not detail:
+        info.append(f"{station} 站 opencode 权限面与基线一致"
+                    f"（permissions {len(exp_rules)} 条 · agents.{aid} "
+                    f"{len(exp_ag.get('permissions') or [])} 条）")
+    return detail, [], info, 1
