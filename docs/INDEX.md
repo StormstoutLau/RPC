@@ -269,7 +269,7 @@
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
 | [实施计划：D7-P3-1 权限模型（PERM-1..4 + 真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/IMPLEMENTATION.md) | `d7-p3-1-permissions-IMPLEMENTATION` | implementation | verified | 2026-12-12 |
 | [调研：D7-P3-1 权限模型（L2 只读凭据 → 可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/RESEARCH.md) | `d7-p3-1-permissions-RESEARCH` | design | draft | 2026-12-11 |
-| [审查验收 Checklist：O-191 D7-P3-2 多判官编排（Council）](../spec/d6-agent-standard/specwf/d7-p3-2-council/CHECKLIST.md) | `d7-p3-2-council-CHECKLIST` | checklist | in-review | 2026-12-13 |
+| [审查验收 Checklist：O-191 D7-P3-2 多判官编排（Council）](../spec/d6-agent-standard/specwf/d7-p3-2-council/CHECKLIST.md) | `d7-p3-2-council-CHECKLIST` | checklist | accepted | 2026-12-13 |
 | [设计：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/DESIGN.md) | `d7-p3-2-council-DESIGN` | design | verified | 2026-12-13 |
 | [实现：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/IMPLEMENTATION.md) | `d7-p3-2-council-IMPLEMENTATION` | design | verified | 2026-12-13 |
 | [调研：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/RESEARCH.md) | `d7-p3-2-council-RESEARCH` | design | verified | 2026-12-13 |

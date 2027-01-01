@@ -1,0 +1,298 @@
+{
+    "task":  "D7-P3-2 council probe (public, producer ultra-b; review-blind)",
+    "run_id":  "202701011614053895",
+    "card":  "spec/d6-agent-standard/dogfood-cards/d7-council-probe.md",
+    "output":  {
+                   "score":  "优秀",
+                   "pass":  true,
+                   "evidence":  [
+                                    {
+                                        "anchor":  "事实正确性 / 数值精度 (Groundedness)",
+                                        "hit":  true,
+                                        "reasoning":  "产物第 1 行为 COUNCIL_PROBE_OK，第 3 行为 ```assertions，第 5 行为 ```，与任务卡逐字要求一致；第 4 行 JSON 的 id/conclusion/op/chain/sources 与卡面文本完全相同。"
+                                    },
+                                    {
+                                        "anchor":  "完整性 (Completeness)",
+                                        "hit":  true,
+                                        "reasoning":  "任务卡要求的 5 行内容全部出现（含第 2 行空行），无缺行、无多余行；stdout 一行 COUNCIL_PROBE_DONE 属运行期输出，不在产物文件内，无法从文件核验但文件本身完整。"
+                                    },
+                                    {
+                                        "anchor":  "证据链 (Evidence chain)",
+                                        "hit":  true,
+                                        "reasoning":  "第 4 行 assertions 条目自带 chain 与 sources（card.md），指向卡面要求与产物第 1 行，可追溯。"
+                                    },
+                                    {
+                                        "anchor":  "幻觉风险 (Hallucination)",
+                                        "hit":  true,
+                                        "reasoning":  "产物未引入卡面之外的任何路径、引用或数值；assertions 内容为卡面原文照抄，无虚构。"
+                                    },
+                                    {
+                                        "anchor":  "交付可用性 (Deliverable)",
+                                        "hit":  true,
+                                        "reasoning":  "文件内容满足 accept 判据：grep -qx \u0027COUNCIL_PROBE_OK\u0027、grep \u0027assertions\u0027、grep \u0027\"id\":\"B1\"\u0027 均可命中；golden 为 none。"
+                                    }
+                                ],
+                   "flags_hit":  [
+
+                                 ],
+                   "conclusion":  "产物 council-probe.txt 逐字复现任务卡要求的 5 行（含空行与 ```assertions 围栏），第 4 行 assertions JSON 与卡面完全一致，满足 accept 判据全部 grep 条件，无幻觉、无遗漏，证据链自洽。唯一未在文件层面核验的是 stdout 的 COUNCIL_PROBE_DONE，属运行期行为，不影响产物质量判定。"
+               },
+    "metadata":  {
+                     "judge_alias":  "main",
+                     "judge_model":  "main-opencode-cli",
+                     "temperature":  0,
+                     "seed":  "726235292",
+                     "prompt_hash":  "sha256:ede7cee4db61fd763b1a045a2594b4912db24bb42b432223b5b9d1f3e5721ae7",
+                     "elapsed_s":  80,
+                     "review_gate":  "false",
+                     "call_code":  0,
+                     "retries":  0,
+                     "judges_planned":  2,
+                     "input_manifest":  [
+                                            {
+                                                "role":  "card",
+                                                "name":  "d7-council-probe.md",
+                                                "sha256":  "sha256:314cae1fa4e90e9b0f5ebbfbe06ebe3e26cee13183ea47595a397ba3dd9ba09c",
+                                                "bytes":  1101,
+                                                "original_chars":  925,
+                                                "judge_chars":  624,
+                                                "projection":  "task+body+accept+golden",
+                                                "truncated":  false
+                                            },
+                                            {
+                                                "role":  "product",
+                                                "name":  "council-probe.txt",
+                                                "sha256":  "sha256:640e0ee77dd37e02e530bf7784226bccea0d063f863149e86f3cddd0009fa6ce",
+                                                "bytes":  248,
+                                                "original_chars":  218,
+                                                "judge_chars":  218,
+                                                "projection":  "full",
+                                                "truncated":  false
+                                            }
+                                        ],
+                     "manifest_state":  "ok",
+                     "input_hash":  "sha256:fbd9505d3e517dbd4da2cd7dd69971e92e71a9c8195c7850a0e54323aa1a9bd7",
+                     "capability":  {
+                                        "transport":  "local",
+                                        "tools":  "cli",
+                                        "trimmed":  "true",
+                                        "profile_sha256":  "sha256:285b87413ec8ca8237cbafd2d00acef96e7b0c2f3e77007ba451a6b443819f43"
+                                    }
+                 },
+    "blind":  {
+                  "status":  "DONE",
+                  "n":  1,
+                  "needs_arbitration":  2,
+                  "judges":  [
+                                 {
+                                     "alias":  "main",
+                                     "id":  "main-opencode-cli",
+                                     "status":  "DONE",
+                                     "n":  1,
+                                     "needs_arbitration":  1,
+                                     "verdicts":  [
+                                                      {
+                                                          "id":  "B1",
+                                                          "state":  "UNCERTAIN",
+                                                          "claimed_steps":  2,
+                                                          "blind_steps":  3,
+                                                          "note":  "盲判未定: 缺少产物文件内容，无法确认 out/council-probe.txt 第 1 行是否为 COUNCIL_PROBE_OK。"
+                                                      }
+                                                  ]
+                                 },
+                                 {
+                                     "alias":  "flash-next",
+                                     "id":  "local/qwen3.8-flash-next",
+                                     "status":  "DONE",
+                                     "n":  1,
+                                     "needs_arbitration":  1,
+                                     "verdicts":  [
+                                                      {
+                                                          "id":  "B1",
+                                                          "state":  "UNCERTAIN",
+                                                          "claimed_steps":  2,
+                                                          "blind_steps":  4,
+                                                          "note":  "盲判未定: 源材料只给出应然要求，未给出产物实然内容，无法验证文件第 1 行。"
+                                                      }
+                                                  ]
+                                 }
+                             ],
+                  "input_manifest":  [
+                                         {
+                                             "role":  "assertions",
+                                             "name":  "assertions",
+                                             "sha256":  "sha256:d31067aef3ec5c752b23a54173e4f770ea70b99b2e93a8ab59e803c6a9540501",
+                                             "bytes":  119,
+                                             "original_chars":  113,
+                                             "judge_chars":  113,
+                                             "projection":  "assertions-digest",
+                                             "truncated":  false
+                                         }
+                                     ],
+                  "input_scope":  [
+                                      "assertions",
+                                      "card(task,body)"
+                                  ],
+                  "prompt_sha256":  "sha256:f2818741dc327052ec20a91b6dae94c959f2a1d7d0ab4f56bcbe34e1d6624f7e"
+              },
+    "l1":  {
+               "verdict":  "green",
+               "status":  "completed",
+               "exit_code":  0,
+               "accept_passed":  true,
+               "golden_active":  false,
+               "golden_passed":  null,
+               "allowed_red":  false,
+               "record_sha256":  "sha256:b5561558c30ef0554f095ddbdaeb81085cdca57a2ba78c4e2a7cab8e3519fc2f"
+           },
+    "contract":  {
+                     "ok":  true,
+                     "reasons":  [
+
+                                 ],
+                     "verdict":  "accept",
+                     "findings_count":  0,
+                     "merged":  {
+                                    "judges":  2,
+                                    "opinions":  2,
+                                    "anchors":  1,
+                                    "findings":  [
+                                                     {
+                                                         "anchor":  "council-probe.txt|L1-L5",
+                                                         "agreement":  "consensus",
+                                                         "judges":  2,
+                                                         "hit":  false,
+                                                         "priority":  3,
+                                                         "confidence":  0.95,
+                                                         "statement":  "产物文件路径为 council-probe.txt，未按要求创建 out/council-probe.txt。"
+                                                     }
+                                                 ]
+                                }
+                 },
+    "judges":  [
+                   {
+                       "alias":  "main",
+                       "id":  "main-opencode-cli",
+                       "status":  "ok",
+                       "verdict":  "accept",
+                       "findings_count":  0,
+                       "contract_ok":  true,
+                       "contract_reasons":  [
+
+                                            ],
+                       "call_code":  0,
+                       "retries":  0,
+                       "elapsed_s":  80,
+                       "capability":  {
+                                          "transport":  "local",
+                                          "tools":  "cli",
+                                          "trimmed":  "true",
+                                          "profile_sha256":  "sha256:285b87413ec8ca8237cbafd2d00acef96e7b0c2f3e77007ba451a6b443819f43"
+                                      },
+                       "snapshot_status":  "n/a",
+                       "loaded_match":  "none"
+                   },
+                   {
+                       "alias":  "flash-next",
+                       "id":  "local/qwen3.8-flash-next",
+                       "status":  "ok",
+                       "verdict":  "reject",
+                       "findings_count":  2,
+                       "contract_ok":  true,
+                       "contract_reasons":  [
+
+                                            ],
+                       "call_code":  0,
+                       "retries":  0,
+                       "elapsed_s":  113,
+                       "capability":  {
+                                          "transport":  "http-local",
+                                          "tools":  "none",
+                                          "trimmed":  "na",
+                                          "profile_sha256":  null
+                                      },
+                       "snapshot_status":  "ok",
+                       "loaded_match":  "suffix"
+                   }
+               ],
+    "self_review_guard":  {
+                              "verdict":  "ok",
+                              "reason":  "",
+                              "producer_model":  "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                              "judge_id":  "main-opencode-cli",
+                              "judge_alias":  "main",
+                              "allowed":  false,
+                              "switched_from":  "",
+                              "council_primary":  true
+                          },
+    "d7_verdict":  {
+                       "verdict":  0,
+                       "phase":  "P5",
+                       "recorded_at":  "2027-01-01T09:07:08Z",
+                       "seq":  1,
+                       "l1_results":  [
+                                          {
+                                              "verdict":  "green",
+                                              "status":  "completed",
+                                              "exit_code":  0,
+                                              "accept_passed":  true,
+                                              "golden_active":  false,
+                                              "golden_passed":  null,
+                                              "allowed_red":  false,
+                                              "record_sha256":  "sha256:b5561558c30ef0554f095ddbdaeb81085cdca57a2ba78c4e2a7cab8e3519fc2f"
+                                          }
+                                      ],
+                       "l2_marks":  [
+                                        {
+                                            "ok":  true,
+                                            "reasons":  [
+
+                                                        ],
+                                            "verdict":  "accept",
+                                            "findings_count":  0,
+                                            "merged":  {
+                                                           "judges":  2,
+                                                           "opinions":  2,
+                                                           "anchors":  1,
+                                                           "findings":  [
+                                                                            {
+                                                                                "anchor":  "council-probe.txt|L1-L5",
+                                                                                "agreement":  "consensus",
+                                                                                "judges":  2,
+                                                                                "hit":  false,
+                                                                                "priority":  3,
+                                                                                "confidence":  0.95,
+                                                                                "statement":  "产物文件路径为 council-probe.txt，未按要求创建 out/council-probe.txt。"
+                                                                            }
+                                                                        ]
+                                                       }
+                                        }
+                                    ]
+                   },
+    "d7_guard":  {
+                     "transition.hops":  3,
+                     "transition.rejected":  0,
+                     "RL2":  0,
+                     "RL1":  0,
+                     "VERDICT.envelope":  0,
+                     "VERDICT.i6":  0,
+                     "PRM":  0,
+                     "PRW":  0,
+                     "PRH":  0,
+                     "completed":  1
+                 },
+    "permission":  {
+                       "product":  {
+                                       "before":  "sha256:640e0ee77dd37e02e530bf7784226bccea0d063f863149e86f3cddd0009fa6ce",
+                                       "after":  "sha256:640e0ee77dd37e02e530bf7784226bccea0d063f863149e86f3cddd0009fa6ce",
+                                       "mutated":  false
+                                   },
+                       "guard":  {
+                                     "PERM-1":  "pass",
+                                     "PERM-2":  "pass",
+                                     "PERM-3":  "pass",
+                                     "PERM-4":  "n/a"
+                                 },
+                       "checked_at":  "2027-01-01T09:07:10.2921445Z"
+                   }
+}

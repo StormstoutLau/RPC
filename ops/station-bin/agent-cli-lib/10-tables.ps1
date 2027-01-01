@@ -66,9 +66,12 @@ $Script:ROUTE_TABLE = @{
     'm27-q4ks'       = @{ id = 'local/m27-q4ks';                      station = 'C' }
     'm27-q4ks-a'     = @{ id = 'local/m27-q4ks';                      station = 'A' }
     'm27-q4ks-b'     = @{ id = 'local/m27-q4ks';                      station = 'B' }
-    'flash-next'     = @{ id = 'local/qwen3.8-flash-next';            station = 'C' }
-    # ⚠ O-200 (2026-12-17): flash-next-a/-b（及所有 A/B `local/*`）**仅 StrixFold pair 卸载后可用** ——
-    #   pair 运行期占满 A+B GTT ⇒ load-gate/互斥 fail-closed；C 站 `flash-next` 不受影响。
+    # ★ 2027-01-01（D7-P3-2 council 真跑前置更正）：2026-12-22 起 StrixFold 1214 pair 改 **C+B**（C=rank0）⇒
+    #   C 站 halogen 已停（供 pair 独占）；halogen `qwen3.8-flash-next` 现跑 **A 站** :8080（容器 Up 3 days 实测）。
+    #   ⇒ `flash-next` 默认站位 C→**A**（原 C 站 :8080 无引擎，实测 health=000；A 站 health=200 `halogen-qwen3.8-flash-next`）。
+    'flash-next'     = @{ id = 'local/qwen3.8-flash-next';            station = 'A' }
+    # ⚠ O-200 (2026-12-17)；2027-01-01 站位更正：pair 现占 **C+B** ⇒ A 站可单独跑 halogen（`flash-next-a` 现役）；
+    #   `flash-next-b` 仅 pair 卸载后可用（B 与 pair 互斥）；C 站 halogen 已停（不再有 C 站 flash-next）。
     'flash-next-a'   = @{ id = 'local/qwen3.8-flash-next';            station = 'A' }
     'flash-next-b'   = @{ id = 'local/qwen3.8-flash-next';            station = 'B' }
     # O-200 (2026-12-17): StrixFold 1214 A+B pair —— 三站 agent 访问面 127.0.0.1:18084
@@ -78,7 +81,7 @@ $Script:ROUTE_TABLE = @{
     'strixfold/dsv41' = @{ id = 'strixfold/dsv41'; station = 'A' }
     # full id directly (M3 dual representation)
     'local/m27-q4ks'              = @{ id = 'local/m27-q4ks';              station = 'C' }
-    'local/qwen3.8-flash-next'    = @{ id = 'local/qwen3.8-flash-next';    station = 'C' }
+    'local/qwen3.8-flash-next'    = @{ id = 'local/qwen3.8-flash-next';    station = 'A' }   # 2027-01-01: 同 `flash-next`（halogen 在 A 站）
     'opencode/nemotron-3.5-lightning-free'  = @{ id = 'opencode/nemotron-3.5-lightning-free';  station = 'B' }
     'opencode/nemotron-3-ultra-free'        = @{ id = 'opencode/nemotron-3-ultra-free';        station = 'B' }
     # (上面两条 zen full-id **仅作 full-id 解析之用**; ⚠⚠ 触发条件**不是凭据** —— 2026-09-24 实测:
@@ -151,10 +154,13 @@ $Script:JUDGE_TABLE = @{
     #   见 O-203）⇒ 仅当引擎侧手动加载 m27 后才名实相符。`selectable=$false`（O-203）：不进自动候选（显式 -Model
     #   仍可调，调用期响应 `model` 校验不符即 throw `JUDGE_MODEL_MISMATCH` fail-closed）。
     'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000; selectable=$false }
-    # 2026-12-17（O-197）：C 站 halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
+    # 2026-12-17（O-197）：halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
     #   `backend` 与 `main` 同值（同一 C 站 halogen）⇒ `Select-Reviewer` 同后端去重（不得与 `main` 同时入选）。
-    #   实测（2026-12-17，C 站直发 `/v1/chat/completions`，model=`local/qwen3.8-flash-next`）：200，内容 `OK`。
-    'flash-next'  = @{ type='http-local';  id='local/qwen3.8-flash-next';         station='C'; ctx=1048576; egress=$false; compliance='all'; maxtokens=16384; backend='c-halogen:qwen3.8-flash-next' }
+    #   ★ 2027-01-01（D7-P3-2 council 真跑前置更正）：`station` C→**A** —— 2026-12-22 起 1214 pair 占 C+B
+    #   （C 站 halogen 已停，C:8080 实测 health=000），halogen 现跑 A 站 :8080（health=200
+    #   `halogen-qwen3.8-flash-next`，容器 Up 3 days）⇒ 站上直发打 A 站才落到真实 halogen（原 C 会 JUDGE_HTTP_ON_STATION_FAIL）。
+    #   实测（2026-12-17，C 站直发；2027-01-01 A 站直发）：200，内容 `OK`。
+    'flash-next'  = @{ type='http-local';  id='local/qwen3.8-flash-next';         station='A'; ctx=1048576; egress=$false; compliance='all'; maxtokens=16384; backend='c-halogen:qwen3.8-flash-next' }
     # 2026-12-17（O-198）：`rpc-v4flash` 已移除 —— 后端 `deepseek-v4-flash-0731` 2026-12-15 退役（conf/权重删、
     #   RPC_MODELS 摘除）⇒ 死判官；显式 `-Model rpc-v4flash` 现走 unknown-judge（可操作报错）。
 }

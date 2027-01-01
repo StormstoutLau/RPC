@@ -1,0 +1,35 @@
+﻿D7_CONTRACT_OK: TaskContract 信封字段级合法
+D7_CONTRACT_GAPS: 本仓当前**不提供真值**的字段 = [evidence_budget, constraints]（判据只判键在不在 ⇒ 通过 ≠ 有值）
+D7_CONTRACT_GAPS_CLASS: open（本仓可控，可清）= [evidence_budget] · boundary（§1.5 射程边界 ⇒ **永久不补**，不计入「转硬拒」门槛）= [constraints]
+BUDGET: first=300 resume=300
+CLI=opencode route_station=B
+STATION_READY_SKIPPED: egress backend (openrouter/nvidia/nemotron-3-ultra-550b-a55b:free) - engine-face probes not applicable (ruling A 2026-09-23)
+SLOT-GATE: skip (egress openrouter/nvidia/nemotron-3-ultra-550b-a55b:free)
+PROFILE: profile=reason ctx=32768 max_out=8192 thinking=ON template=froggeric reasoning=qwen flavor=think (complexity=auto)
+ESTIMATE: model=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free egress - N/A by design (provider-side latency; no local prefill/decode) [O-39]
+PREFLIGHT agent-out=WRITABLE (d:\RPC\tmp\dogfood-ws\agent-out)
+LEASE_ACQUIRED: main st-B/dogfood (shared)
+TASK sync source -> dogfood (model=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free station=B sens=public readonly=True)
+sync OK: 4.8M
+RUNSTAMP: 202701011707376669 (atomic claim; O-63)
+LOCK_ACQUIRED pid=2431834 mode=shared
+ATTACH_STAGED=0
+PIPE_STDIN_OK
+ATTACH_MANIFEST_LINES=0
+WORKSPACE_DIFF_LINES=0
+EXEC_TRACE_LINES=6
+ACCEPT_OK=1
+QUEUE_S=2
+RUN_S=8
+TASK_RC=0
+ACCEPT_OK=1
+OUT_BYTES=350
+TASK remote raw excode=0
+TASK remote excode=0
+SESSION_META_UNAVAILABLE: 站上未取到本 run 会话遥测(helper/会话库/窗口不匹配) ⇒ usage.source=unavailable(**不猜数**)
+D7_RUNREPORT_OK: RunReport 信封字段级合法
+D7_RUNREPORT_GAPS: 本仓当前**不提供真值**的字段 = [decisions]（判据只判键在不在 ⇒ 通过 ≠ 有值）
+D7_RUNREPORT_GAPS_CLASS: open（本仓可控，可清）= [] · boundary（§1.5 射程边界 ⇒ **永久不补**，不计入「转硬拒」门槛）= [decisions]
+EVM_STATE: pulled=1 rejected=0
+TASK_DONE dir=d:\RPC\tmp\dogfood-ws\agent-out\202701011707376669 exit=0 prompt_sha256=sha256:57450ffce28f33979c9fa79117555cc48c1459d7ae41a1323c4913186a5d4824 content_digest=sha256:7b409994fc35d06be63bf069caacf69282d237fe514542d1c14d8d72d1c5793a
+ledger+=202701011707376669,dogfood,openrouter/nvidia/nemotron-3-ultra-550b-a55b:free,public,0,2,8

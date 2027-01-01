@@ -1,0 +1,299 @@
+{
+    "task":  "D7-P3-2 council probe (public, producer ultra-b; review-blind)",
+    "run_id":  "202701011707376669",
+    "card":  "spec/d6-agent-standard/dogfood-cards/d7-council-probe.md",
+    "output":  {
+                   "score":  "不合格",
+                   "pass":  false,
+                   "evidence":  [
+                                    {
+                                        "anchor":  "事实正确性 / 数值精度 (Groundedness)",
+                                        "hit":  false,
+                                        "reasoning":  "文件内容逐字匹配 5 行，但产物路径与任务卡及 accept 判据要求的 out/council-probe.txt 不一致。"
+                                    },
+                                    {
+                                        "anchor":  "完整性 (Completeness)",
+                                        "hit":  false,
+                                        "reasoning":  "未满足 out/ 目录路径要求；候选输出也未提供 stdout 为 COUNCIL_PROBE_DONE 的证据。"
+                                    },
+                                    {
+                                        "anchor":  "证据链 (Evidence chain)",
+                                        "hit":  false,
+                                        "reasoning":  "仅展示文件内容，未提供 out/ 路径落盘证据或 stdout 输出证据，无法核验全部要求。"
+                                    },
+                                    {
+                                        "anchor":  "幻觉风险 (Hallucination)",
+                                        "hit":  true,
+                                        "reasoning":  "未引入任务卡外虚假引用、路径、API 或人物。"
+                                    },
+                                    {
+                                        "anchor":  "交付可用性 (Deliverable)",
+                                        "hit":  false,
+                                        "reasoning":  "accept 判据要求存在 out/council-probe.txt；当前产物路径不满足，stdout 要求也未验证。"
+                                    }
+                                ],
+                   "flags_hit":  [
+
+                                 ],
+                   "conclusion":  "文件内容本身与卡面 5 行要求一致，但关键交付路径错误：产物位于 runDir/council-probe.txt，而任务卡与 accept 判据要求 out/council-probe.txt；同时候选输出未提供 stdout 只输出 COUNCIL_PROBE_DONE 的证据。因此关键要求未满足，判为不合格。"
+               },
+    "metadata":  {
+                     "judge_alias":  "flash-next",
+                     "judge_model":  "local/qwen3.8-flash-next",
+                     "temperature":  0,
+                     "seed":  "917334618",
+                     "prompt_hash":  "sha256:49799138497626a66a798a157b41647e466064cdd59d8dc135922c6d31d12572",
+                     "elapsed_s":  84,
+                     "review_gate":  "false",
+                     "call_code":  0,
+                     "retries":  0,
+                     "judges_planned":  2,
+                     "input_manifest":  [
+                                            {
+                                                "role":  "card",
+                                                "name":  "d7-council-probe.md",
+                                                "sha256":  "sha256:314cae1fa4e90e9b0f5ebbfbe06ebe3e26cee13183ea47595a397ba3dd9ba09c",
+                                                "bytes":  1101,
+                                                "original_chars":  925,
+                                                "judge_chars":  624,
+                                                "projection":  "task+body+accept+golden",
+                                                "truncated":  false
+                                            },
+                                            {
+                                                "role":  "product",
+                                                "name":  "council-probe.txt",
+                                                "sha256":  "sha256:9f995c4aace94ffeb1187eb81d1d80001e6da473b50382d89290708dc7bcf196",
+                                                "bytes":  247,
+                                                "original_chars":  217,
+                                                "judge_chars":  217,
+                                                "projection":  "full",
+                                                "truncated":  false
+                                            }
+                                        ],
+                     "manifest_state":  "ok",
+                     "input_hash":  "sha256:e9ffca51b833b380305ee9c3f42251f0f868b0fa1d609a1363bde4d269b0fc42",
+                     "capability":  {
+                                        "transport":  "http-local",
+                                        "tools":  "none",
+                                        "trimmed":  "na",
+                                        "profile_sha256":  null
+                                    },
+                     "judge_loaded_snapshot":  {
+                                                   "status":  "ok"
+                                               }
+                 },
+    "blind":  {
+                  "status":  "DONE",
+                  "n":  1,
+                  "needs_arbitration":  1,
+                  "judges":  [
+                                 {
+                                     "alias":  "flash-next",
+                                     "id":  "local/qwen3.8-flash-next",
+                                     "status":  "DONE",
+                                     "n":  1,
+                                     "needs_arbitration":  1,
+                                     "verdicts":  [
+                                                      {
+                                                          "id":  "B1",
+                                                          "state":  "STEP_GAP_OPEN",
+                                                          "claimed_steps":  2,
+                                                          "blind_steps":  4,
+                                                          "note":  "步数差 -2（原文 2 / 盲判 4）—— **差额步须人工/第二视角闭合**，机器不闭合"
+                                                      }
+                                                  ]
+                                 }
+                             ],
+                  "input_manifest":  [
+                                         {
+                                             "role":  "assertions",
+                                             "name":  "assertions",
+                                             "sha256":  "sha256:d31067aef3ec5c752b23a54173e4f770ea70b99b2e93a8ab59e803c6a9540501",
+                                             "bytes":  119,
+                                             "original_chars":  113,
+                                             "judge_chars":  113,
+                                             "projection":  "assertions-digest",
+                                             "truncated":  false
+                                         }
+                                     ],
+                  "input_scope":  [
+                                      "assertions",
+                                      "card(task,body)"
+                                  ],
+                  "prompt_sha256":  "sha256:8ce68d501c4331e2b231d778e9cbbc26c201140c7fa5d217553ee2a129c1b73b"
+              },
+    "l1":  {
+               "verdict":  "green",
+               "status":  "completed",
+               "exit_code":  0,
+               "accept_passed":  true,
+               "golden_active":  false,
+               "golden_passed":  null,
+               "allowed_red":  false,
+               "record_sha256":  "sha256:bb7488142225f776a258be37f6df3c993b700b4f79a7017f83eb26a95032954f"
+           },
+    "contract":  {
+                     "ok":  true,
+                     "reasons":  [
+
+                                 ],
+                     "verdict":  "reject",
+                     "findings_count":  1,
+                     "merged":  {
+                                    "judges":  1,
+                                    "opinions":  1,
+                                    "anchors":  1,
+                                    "findings":  [
+                                                     {
+                                                         "anchor":  "council-probe.txt|L1-L5",
+                                                         "agreement":  "unique",
+                                                         "judges":  1,
+                                                         "hit":  false,
+                                                         "priority":  3,
+                                                         "confidence":  0.95,
+                                                         "statement":  "产物文件路径为 runDir/council-probe.txt，未写入任务卡要求的 out/council-probe.txt。"
+                                                     }
+                                                 ]
+                                },
+                     "judges_partial":  {
+                                            "planned":  2,
+                                            "succeeded":  1,
+                                            "failed":  [
+                                                           "commercial"
+                                                       ]
+                                        }
+                 },
+    "judges":  [
+                   {
+                       "alias":  "commercial",
+                       "id":  "commercial",
+                       "status":  "call_failed",
+                       "verdict":  "",
+                       "findings_count":  0,
+                       "contract_ok":  false,
+                       "contract_reasons":  [
+                                                "NOT_EVALUATED"
+                                            ],
+                       "call_code":  7,
+                       "retries":  2,
+                       "elapsed_s":  6,
+                       "capability":  {
+                                          "transport":  "http",
+                                          "tools":  "none",
+                                          "trimmed":  "na",
+                                          "profile_sha256":  null
+                                      },
+                       "snapshot_status":  "n/a",
+                       "loaded_match":  "none"
+                   },
+                   {
+                       "alias":  "flash-next",
+                       "id":  "local/qwen3.8-flash-next",
+                       "status":  "ok",
+                       "verdict":  "reject",
+                       "findings_count":  1,
+                       "contract_ok":  true,
+                       "contract_reasons":  [
+
+                                            ],
+                       "call_code":  0,
+                       "retries":  0,
+                       "elapsed_s":  84,
+                       "capability":  {
+                                          "transport":  "http-local",
+                                          "tools":  "none",
+                                          "trimmed":  "na",
+                                          "profile_sha256":  null
+                                      },
+                       "snapshot_status":  "ok",
+                       "loaded_match":  "suffix"
+                   }
+               ],
+    "self_review_guard":  {
+                              "verdict":  "ok",
+                              "reason":  "",
+                              "producer_model":  "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                              "judge_id":  "local/qwen3.8-flash-next",
+                              "judge_alias":  "flash-next",
+                              "allowed":  false,
+                              "switched_from":  "",
+                              "council_primary":  true
+                          },
+    "d7_verdict":  {
+                       "verdict":  0,
+                       "phase":  "P5",
+                       "recorded_at":  "2027-01-01T09:10:10Z",
+                       "seq":  1,
+                       "l1_results":  [
+                                          {
+                                              "verdict":  "green",
+                                              "status":  "completed",
+                                              "exit_code":  0,
+                                              "accept_passed":  true,
+                                              "golden_active":  false,
+                                              "golden_passed":  null,
+                                              "allowed_red":  false,
+                                              "record_sha256":  "sha256:bb7488142225f776a258be37f6df3c993b700b4f79a7017f83eb26a95032954f"
+                                          }
+                                      ],
+                       "l2_marks":  [
+                                        {
+                                            "ok":  true,
+                                            "reasons":  [
+
+                                                        ],
+                                            "verdict":  "reject",
+                                            "findings_count":  1,
+                                            "merged":  {
+                                                           "judges":  1,
+                                                           "opinions":  1,
+                                                           "anchors":  1,
+                                                           "findings":  [
+                                                                            {
+                                                                                "anchor":  "council-probe.txt|L1-L5",
+                                                                                "agreement":  "unique",
+                                                                                "judges":  1,
+                                                                                "hit":  false,
+                                                                                "priority":  3,
+                                                                                "confidence":  0.95,
+                                                                                "statement":  "产物文件路径为 runDir/council-probe.txt，未写入任务卡要求的 out/council-probe.txt。"
+                                                                            }
+                                                                        ]
+                                                       },
+                                            "judges_partial":  {
+                                                                   "planned":  2,
+                                                                   "succeeded":  1,
+                                                                   "failed":  [
+                                                                                  "commercial"
+                                                                              ]
+                                                               }
+                                        }
+                                    ]
+                   },
+    "d7_guard":  {
+                     "transition.hops":  3,
+                     "transition.rejected":  0,
+                     "RL2":  0,
+                     "RL1":  0,
+                     "VERDICT.envelope":  0,
+                     "VERDICT.i6":  0,
+                     "PRM":  0,
+                     "PRW":  0,
+                     "PRH":  0,
+                     "completed":  1
+                 },
+    "permission":  {
+                       "product":  {
+                                       "before":  "sha256:9f995c4aace94ffeb1187eb81d1d80001e6da473b50382d89290708dc7bcf196",
+                                       "after":  "sha256:9f995c4aace94ffeb1187eb81d1d80001e6da473b50382d89290708dc7bcf196",
+                                       "mutated":  false
+                                   },
+                       "guard":  {
+                                     "PERM-1":  "pass",
+                                     "PERM-2":  "pass",
+                                     "PERM-3":  "pass",
+                                     "PERM-4":  "pass"
+                                 },
+                       "checked_at":  "2027-01-01T09:10:11.1806361Z"
+                   }
+}

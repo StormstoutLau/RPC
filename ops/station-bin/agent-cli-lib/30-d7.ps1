@@ -282,8 +282,14 @@ function Get-NormalizedModelId {
 
 function Get-JudgeTrimProfile {
     # 只读 permission 配置（U-3：键名待 probe；失败由调用方记 trimmed=false）
+    # ★ 2027-01-01（D7-P3-2 council 真跑暴露）：opencode 2.6.7 下旧 `permission` 对象不再覆盖新工具
+    #   （read / execute(JS) 等仍 allow）⇒ `main` 判官（dsv41）在 opencode `run` 里陷入工具循环、
+    #   永不回 JSON（实测挂 >15min，judge.err 825 行全是 Read/execute 调用）。
+    #   v2 schema 的 `permissions` 规则集（`{action,resource,effect}`）deny-all 才真正关死工具面
+    #   ⇒ 判官只回文本（实测同 prompt 64s 返回合契约 JSON）。旧 `permission` 键保留（兼容旧版 +
+    #   夹具 `perm⑨` 钉 `"permission"` 子串）。
     param([string]$Transport)
-    $cfg = '{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny"}}'
+    $cfg = '{"permissions":[{"action":"*","resource":"*","effect":"deny"}],"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny"}}'
     return @{ text = $cfg; sha256 = ('sha256:' + (Get-Sha256Text $cfg)) }
 }
 

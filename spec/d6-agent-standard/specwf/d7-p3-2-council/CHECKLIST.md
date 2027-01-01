@@ -3,16 +3,15 @@
 ---
 id: d7-p3-2-council-CHECKLIST
 type: checklist
-version: 1.2
-status: in-review
+version: 1.3
+status: accepted
 date: 2026-12-13
 depends: [d7-p3-2-council-IMPLEMENTATION, d7-p3-2-council-DESIGN, d7-p3-2-council-REVIEW]
 upstream: null
 ---
 
 > **Feature**: D7-P3-2 编排层 —— 站上 `judges=1` → `judges=N`
-> **状态**: in-review（41 项 → 35 ☑ / 6 — / 0 ✗；1.2 版（2026-12-17 O-199）：N=1 成功路真跑 ×2 补 C-15 + §F 重评读数 + 2 处 e2e 修复 + 新发现 O-203；
-> 成功路径 N=2 / partial / 跨站 Council 仍未实测（见 §F）⇒ **暂不定为已验收**）
+> **状态**: 已验收（Step 10：41 项 → **38 ☑ / 3 — / 0 ✗**；1.3 版（2027-01-01）：**C-31 成功路径 N=2 / C-32 partial / C-33 多判官盲判真跑** 全部真跑收口（证据归档 `evidence/`）+ 真跑修 3 处 e2e 缺陷（flash-next 判官站位 C→A · trim profile v2 permissions deny-all · local 判官 PS 5.1 编码）；剩余 3 —（C-34 跨站 Council 缺第三后端 / C-35 能力边界 / C-36 未做）如实登记，无 P0 失败）
 > **证据分级**（按 `F:\Spec_Workflow` E1–E5）：E1 可重放命令 / E2 运行时脚本 / E3 静态读码@hash / E4 盲区扫描 / E5 推测（不入结论）
 
 ## A. 契约与口径（8）
@@ -74,10 +73,10 @@ upstream: null
 
 | # | 项 | 原因 | 结果 |
 |---|---|---|---|
-| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个**真实不同模型**的可用判官：2026-12-17 `main` 已打通、C 站 halogen 常驻、`flash-next` 已入表，但 ① `main`/`flash-next` 同后端（C 站 halogen，去重后只算 1 票）② `m27` 因 C:8080 忽略 `model` 字段已标记 `selectable=false` 且响应 `model` 校验 fail-closed（O-203 已闭环）⇒ 不能当第二判官 ③ `commercial` 未注入 ENV ④ `ultra`/`free-1m` 同 id 且 `local-only` 不可用 ⇒ **仍无可凑 2 票的异构判官** | —（2026-12-17 重评：N=1 成功路两条已真跑，见下） |
-| C-32 | partial 真跑（`judges_partial` 落盘） | 同上（无可用第二判官做真实多判官对照）；离线由 cj-6 覆盖（**不是 cj-8**，Step 8 review G26 修正） | — |
-| C-33 | 多判官盲判真跑 | 需 `review-blind: true` 卡 + 2 个可用判官 | — |
-| C-34 | 跨站 Council（A/B/C 各一） | A 站已恢复（O-195），但可用判官池无 A/B/C 三站各异模型（同 C-31 约束） | — |
+| C-31 | 成功路径 N=2（`merged.judges=2`） | 需 2 个**真实不同模型**的可用判官；2026-12-26 起 `main`=strixfold:dsv41 与 `flash-next`=A 站 halogen qwen 不再同后端，且 `main` 判官 2 处调用缺陷修复后已具备 | ☑ **2027-01-01 真跑**：run `202701011614053895`（卡 `dogfood-cards/d7-council-probe.md`，public，producer `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`）`review -Model main -Judges 2` ⇒ `COUNCIL: planned=2 picked=main,flash-next` · `COUNCIL_RESULT: planned=2 succeeded=2 mode=all` · `judges[]` 2 项均 `ok`（main=accept/0 findings/contract_ok=true/80s；flash-next=reject/2 findings/contract_ok=true/113s，snapshot=ok match=suffix）· `contract.merged.judges=2`（opinions=2 · anchors=1）· `metadata.judges_planned=2` · `judges_partial` 缺席。证据：[evidence/2027-01-01_c31_n2_review.json](./evidence/2027-01-01_c31_n2_review.json) · [console.log](./evidence/2027-01-01_c31_n2_console.log) |
+| C-32 | partial 真跑（`judges_partial` 落盘） | 同上（无可用第二判官做真实多判官对照）；离线由 cj-6 覆盖（**不是 cj-8**，Step 8 review G26 修正） | ☑ **2027-01-01 真跑**：run `202701011707376669`（同卡 public）`review -Model commercial -Judges 2` ⇒ `COUNCIL: planned=2 picked=commercial,flash-next` · commercial 3× `JUDGE_CALL_FAIL: JUDGE_UNREADY`（未注入 ENV）⇒ `status=call_failed`/`call_code=7`/`retries=2` · flash-next `ok`（reject/1 finding）· `COUNCIL_RESULT: planned=2 succeeded=1 mode=partial failed=commercial` + `COUNCIL_PARTIAL: planned=2 succeeded=1 failed=commercial` · `contract.judges_partial={planned:2,succeeded:1,failed:["commercial"]}` · `contract.merged.judges=1`（=实际成功数，不写 planned）。证据：[evidence/2027-01-01_c32_partial_review.json](./evidence/2027-01-01_c32_partial_review.json) · [console.log](./evidence/2027-01-01_c32_partial_console.log) |
+| C-33 | 多判官盲判真跑 | 需 `review-blind: true` 卡 + 2 个可用判官 | ☑ **2027-01-01 真跑**：run `202701011614053895`（卡声明 `review-blind: true`，产物含 `assertions` 机读块 B1）⇒ `BLIND_DONE[main]: n=1 需仲裁=1（UNCERTAIN）` · `BLIND_DONE[flash-next]: n=1 需仲裁=1（UNCERTAIN）` · `BLIND_COUNCIL: status=DONE done=2/2 需仲裁合计=2` · `review.json.blind.status=DONE`、`n=1`、`needs_arbitration=2`、`blind.judges[]` 2 项（各 DONE/n=1/needs_arbitration=1）· `input_scope=[assertions, card(task,body)]` · `prompt_sha256` 落盘（共享一份） |
+| C-34 | 跨站 Council（A/B/C 各一） | A 站已恢复（O-195），但可用判官池无 A/B/C 三站各异模型（同 C-31 约束） | —（2027-01-01 复核：判官池现 2 个真实异构后端 = `main`=strixfold:dsv41（主控 opencode→C:18080 pair，非站上）+ `flash-next`=A 站 halogen qwen；仍无 A/B/C 三站各异模型 —— 第三后端需如 public 卡用 `ultra` 出网判官，或 `http-local` 支持非 8080 端点） |
 | C-35 | 卡面 `review-judges` 解析 | 内联在 `Invoke-Review` 里，夹具机制只能提取独立函数 ⇒ **能力边界**；真跑亦未测 | —（Step 8 review G15） |
 | C-36 | `sent_sha256`（每判官实发文本哈希） | DESIGN §6.2 ⚠ 已登记口径边界；未做 | — |
 
@@ -102,10 +101,20 @@ upstream: null
 
 | 项 | 数 |
 |---|---|
-| ☑ 通过 | 35 |
-| — 不适用/未实测 | 6（C-31~C-36） |
+| ☑ 通过 | 38 |
+| — 不适用/未实测 | 3（C-34~C-36） |
 | ✗ 失败 | 0 |
 | **合计** | **41** |
 
-> ⚠ **不得把 C-31/C-32 读成"站上 Council 成功路径已实测"**（纯函数级证据≠站上实测）。
-> 站上真跑已实测：N=1 失败路 schema（键集）+ **N=1 成功路 ×2（2026-12-17：main / flash-next，review.json 全段 + 契约 ok）** + N=2 逐判官接线 + 全失败如实汇总 + 敏感度门拦截。
+> **2027-01-01 真跑收口读数（C-31/C-32/C-33 已实测；C-34~C-36 仍 —）**：
+> ① **C-31 N=2 成功路**（run `202701011614053895`，`review -Model main -Judges 2`）：`picked=main,flash-next` / `succeeded=2 mode=all` / `merged.judges=2` / `judges[]` 2 项 ok / `blind.judges[]` 2 项 DONE（`evidence/` 归档）；
+> ② **C-32 partial**（run `202701011707376669`，`review -Model commercial -Judges 2`）：`succeeded=1 mode=partial failed=commercial` / `judges_partial={planned:2,succeeded:1,failed:["commercial"]}` / `merged.judges=1`；
+> ③ **C-33 多判官盲判**（run `202701011614053895`，卡 `review-blind: true`）：`BLIND_COUNCIL: status=DONE done=2/2 需仲裁合计=2`；两判官盲判状态均 `UNCERTAIN`（如实：需人工/第二视角仲裁，**不读成通过**）。
+> ④ **真跑暴露并修复的 3 处 e2e 缺陷**：
+>    (a) **`flash-next` 判官/路由站位漂移 C→A**：2026-12-22 起 1214 pair 占 C+B（C 站 halogen 已停，C:8080 `health=000`），halogen 现跑 A 站 :8080（`health=200 halogen-qwen3.8-flash-next`，容器 Up 3 days）⇒ `JUDGE_TABLE['flash-next'].station` 与 `ROUTE_TABLE['flash-next']`/`local/qwen3.8-flash-next` 改 `A`（`10-tables.ps1`；夹具 `fn-1` 同步 A）；否则站上直发打 C:8080 ⇒ `JUDGE_HTTP_ON_STATION_FAIL`。
+>    (b) **trim profile 在 opencode 2.6.7 下不再关死工具面**：旧 `permission` 对象只 deny edit/bash/webfetch/external_directory，新工具 `read`/`execute`(JS) 仍 allow ⇒ `main` 判官（dsv41）在 `opencode run` 里陷入工具循环、永不回 JSON（judge.err 825 行全是 Read/execute 调用，挂 >15min）⇒ `Get-JudgeTrimProfile` 补 v2 `permissions` 规则集 deny-all（`{"action":"*","resource":"*","effect":"deny"}`，保留旧 `permission` 键）⇒ 同 prompt 64s 返回合契约 JSON。
+>    (c) **`Invoke-Judge` local 分支 PS 5.1 编码两连坑**：`-NoProfile` 下 ① `Get-Content -Raw` 无 `-Encoding UTF8` ⇒ 按 GBK 解码 UTF-8 = 乱码；② `$OutputEncoding` 默认 **us-ascii** 且 `$exe` 是 npm shim `opencode.ps1`（局部赋值传不到 shim 作用域）⇒ 管道喂给 opencode 的中文 prompt 全变 `?` ⇒ 判官不按 JSON 契约答、同样陷入工具循环 ⇒ 修：`Get-Content -Encoding UTF8` + 调用期间 `$global:OutputEncoding`=UTF-8（无 BOM），调用后恢复。
+> ⑤ 夹具：`_fm_golden_test.ps1` **818 / 0**（含 `fn-1` 改 A 后复跑）。
+
+> ⚠ **"已验收"的边界**：C-34 跨站 Council（A/B/C 各一）**仍未实测**（缺第三异构后端）；C-35（卡面 `review-judges` 解析内联不可夹具提取）为能力边界；C-36（`sent_sha256`）未做（DESIGN §6.2 已登记边界）。**不得把 C-31/C-32 的纯函数级证据当作站上实测**——本表 C-31/C-32/C-33 的 ☑ 依据是 2027-01-01 的真跑 `review.json`（见 `evidence/`）。
+> 站上真跑已实测：N=1 失败路 schema（键集）+ **N=1 成功路 ×2（2026-12-17：main / flash-next）** + N=2 逐判官接线 + 全失败如实汇总 + 敏感度门拦截 + **N=2 成功路 / partial / 多判官盲判（2027-01-01）**。

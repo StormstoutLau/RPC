@@ -6277,10 +6277,20 @@ echo "REVIEW_B64_END"
                 #   ⇒ 仅本次 native 调用期间把 EAP 降为 Continue（stderr 本就重定向到 errPath），其余路径 Stop 纪律不变。
                 $prevEap = $ErrorActionPreference
                 $ErrorActionPreference = 'Continue'
+                # ★ 2027-01-01（D7-P3-2 council 真跑暴露）：PS 5.1 `-NoProfile` 下两处编码默认值把中文 prompt 毁掉：
+                #   ① `Get-Content -Raw` 无 `-Encoding UTF8` ⇒ 按 ANSI(GBK) 解码 UTF-8 字节 = 乱码；
+                #   ② `$OutputEncoding` 默认 **us-ascii** ⇒ 管道喂给 opencode 的非 ASCII 全变 `?`。
+                #   实测后果：dsv41 收到乱码 prompt ⇒ 不按 JSON 契约答、陷入工具循环（判官永不返回，挂 >15min）。
+                #   ⚠ `$exe` 是 npm shim `opencode.ps1`（`$input | & opencode.exe`）⇒ 局部 `$OutputEncoding` 只在本函数
+                #     作用域生效、**传不到 shim 的作用域**（实测仍 us-ascii）⇒ 必须写 **`$global:OutputEncoding`**，
+                #     调用后恢复。`-Encoding UTF8` 同时显式给（读侧同病）。
+                $prevOutEnc = $global:OutputEncoding
+                $global:OutputEncoding = New-Object System.Text.UTF8Encoding $false
                 try {
-                    $raw = (Get-Content -Raw -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
+                    $raw = (Get-Content -Raw -Encoding UTF8 -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
                 } finally {
                     $ErrorActionPreference = $prevEap
+                    $global:OutputEncoding = $prevOutEnc
                 }
                 if ($Facts -and $TrimProfile) {
                     $Facts['trimmed'] = 'true'; $Facts['profile_sha256'] = [string]$TrimProfile['sha256']

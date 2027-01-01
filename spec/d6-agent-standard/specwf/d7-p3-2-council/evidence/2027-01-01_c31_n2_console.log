@@ -1,0 +1,21 @@
+﻿COUNCIL: planned=2 picked=main,flash-next
+REVIEW_PRODUCT: council-probe.txt (source=evidence-manifest.subjects)
+PERM_MANIFEST: state=ok input_hash=sha256:fbd9505d3e517dbd4da2cd7dd69971e92e71a9c8195c7850a0e54323aa1a9bd7 card_chars=925/624 product_chars=218/218
+PERM_CAPABILITY[main]: transport=local tools=cli trimmed=true profile_sha256=sha256:285b87413ec8ca8237cbafd2d00acef96e7b0c2f3e77007ba451a6b443819f43
+PERM_LOADED[main]: snapshot=n/a match=none
+REVIEW_JUDGE_ROUTE: judge=local/qwen3.8-flash-next via=station-local station=A base=http://127.0.0.1:8080/v1
+PERM_CAPABILITY[flash-next]: transport=http-local tools=none trimmed=na profile_sha256=
+PERM_LOADED[flash-next]: snapshot=ok match=suffix
+COUNCIL_RESULT: planned=2 succeeded=2 mode=all
+BLIND_DONE[main]: n=1 需仲裁=1（states: UNCERTAIN）
+REVIEW_JUDGE_ROUTE: judge=local/qwen3.8-flash-next via=station-local station=A base=http://127.0.0.1:8080/v1
+BLIND_DONE[flash-next]: n=1 需仲裁=1（states: UNCERTAIN）
+BLIND_COUNCIL: status=DONE done=2/2 需仲裁合计=2
+D7_PHASES: collected -> mech_verified -> sem_verified -> accepted
+D7_VERDICT_OK: Verdict 信封字段级合法
+D7_VERDICT_GAPS: 本仓当前**不提供真值**的字段 = [seq]（判据只判键在不在 ⇒ 通过 ≠ 有值）
+D7_VERDICT_GAPS_CLASS: open（本仓可控，可清）= [] · boundary（§1.5 射程边界 ⇒ **永久不补**，不计入「转硬拒」门槛）= [seq]
+D7_PRH_SEPARATE: D7_HOSTSEP separate: **分离**：产出机 scott-lau-GTR-Pro.local ≠ 裁决机 DESKTOP-BR5R8EV ⇒ 机械独立
+PERM_GUARD: PERM-1=pass PERM-2=pass PERM-3=pass PERM-4=n/a（灰度：不阻断）
+REVIEW_WRITTEN(advisory) d:\RPC\tmp\dogfood-ws\agent-out\202701011614053895\review.json
+REVIEW score=优秀 pass=True judge=main-opencode-cli elapsed_s=80

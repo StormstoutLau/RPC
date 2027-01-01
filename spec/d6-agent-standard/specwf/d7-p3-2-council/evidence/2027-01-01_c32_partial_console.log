@@ -1,0 +1,24 @@
+﻿COUNCIL: planned=2 picked=commercial,flash-next
+REVIEW_PRODUCT: council-probe.txt (source=evidence-manifest.subjects)
+PERM_MANIFEST: state=ok input_hash=sha256:e9ffca51b833b380305ee9c3f42251f0f868b0fa1d609a1363bde4d269b0fc42 card_chars=925/624 product_chars=217/217
+JUDGE_CALL_FAIL(attempt 1/3): JUDGE_UNREADY: commercial judge (source 1) not injected - set REVIEW_COMMERCIAL_BASE/KEY/MODEL (O-16 open item)
+JUDGE_CALL_FAIL(attempt 2/3): JUDGE_UNREADY: commercial judge (source 1) not injected - set REVIEW_COMMERCIAL_BASE/KEY/MODEL (O-16 open item)
+JUDGE_CALL_FAIL(attempt 3/3): JUDGE_UNREADY: commercial judge (source 1) not injected - set REVIEW_COMMERCIAL_BASE/KEY/MODEL (O-16 open item)
+PERM_CAPABILITY[commercial]: transport=http tools=none trimmed=na profile_sha256=
+PERM_LOADED[commercial]: snapshot=n/a match=none
+REVIEW_JUDGE_ROUTE: judge=local/qwen3.8-flash-next via=station-local station=A base=http://127.0.0.1:8080/v1
+PERM_CAPABILITY[flash-next]: transport=http-local tools=none trimmed=na profile_sha256=
+PERM_LOADED[flash-next]: snapshot=ok match=suffix
+COUNCIL_RESULT: planned=2 succeeded=1 mode=partial failed=commercial
+COUNCIL_PARTIAL: planned=2 succeeded=1 failed=commercial - 部分失败**如实报**，不得读成一致通过
+REVIEW_JUDGE_ROUTE: judge=local/qwen3.8-flash-next via=station-local station=A base=http://127.0.0.1:8080/v1
+BLIND_DONE[flash-next]: n=1 需仲裁=1（states: STEP_GAP_OPEN）
+BLIND_COUNCIL: status=DONE done=1/1 需仲裁合计=1
+D7_PHASES: collected -> mech_verified -> sem_verified -> accepted
+D7_VERDICT_OK: Verdict 信封字段级合法
+D7_VERDICT_GAPS: 本仓当前**不提供真值**的字段 = [seq]（判据只判键在不在 ⇒ 通过 ≠ 有值）
+D7_VERDICT_GAPS_CLASS: open（本仓可控，可清）= [] · boundary（§1.5 射程边界 ⇒ **永久不补**，不计入「转硬拒」门槛）= [seq]
+D7_PRH_SEPARATE: D7_HOSTSEP separate: **分离**：产出机 scott-lau-GTR-Pro.local ≠ 裁决机 DESKTOP-BR5R8EV ⇒ 机械独立
+PERM_GUARD: PERM-1=pass PERM-2=pass PERM-3=pass PERM-4=pass（灰度：不阻断）
+REVIEW_WRITTEN(advisory) d:\RPC\tmp\dogfood-ws\agent-out\202701011707376669\review.json
+REVIEW score=不合格 pass=False judge=local/qwen3.8-flash-next elapsed_s=84

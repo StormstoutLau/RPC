@@ -2101,10 +2101,10 @@ Assert-True "cj-16 ★compliance 缺失 ⇒ 候选被拒（fail-closed，不默�
 # ★ O-197 / O-198（2026-12-17）：真表验收 —— `flash-next` 入表 + 同后端（`main`）去重 + `rpc-v4flash` 移除
 $jtHasFn = $Script:JUDGE_TABLE.ContainsKey('flash-next')
 $fnj = if ($jtHasFn) { $Script:JUDGE_TABLE['flash-next'] } else { $null }
-Assert-True ("fn-1 ★真表 `flash-next` 字段正确（C 站 halogen / http-local / 1M / 不出网 / all）actual=" +
+Assert-True ("fn-1 ★真表 `flash-next` 字段正确（A 站 halogen / http-local / 1M / 不出网 / all；2027-01-01 C→A 站位更正）actual=" +
              $(if ($fnj) { "type=$($fnj['type']);id=$($fnj['id']);station=$($fnj['station']);ctx=$($fnj['ctx']);egress=$($fnj['egress']);compliance=$($fnj['compliance']);maxtokens=$($fnj['maxtokens'])" } else { '<缺失>' })) (
     $jtHasFn -and $fnj['type'] -eq 'http-local' -and $fnj['id'] -eq 'local/qwen3.8-flash-next' -and
-    $fnj['station'] -eq 'C' -and [int]$fnj['ctx'] -eq 1048576 -and $fnj['egress'] -eq $false -and
+    $fnj['station'] -eq 'A' -and [int]$fnj['ctx'] -eq 1048576 -and $fnj['egress'] -eq $false -and
     $fnj['compliance'] -eq 'all' -and [int]$fnj['maxtokens'] -eq 16384)
 $mainBk = if ($Script:JUDGE_TABLE.ContainsKey('main')) { [string]$Script:JUDGE_TABLE['main']['backend'] } else { '' }
 $fnBk = if ($fnj) { [string]$fnj['backend'] } else { '' }
