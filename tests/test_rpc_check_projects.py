@@ -37,12 +37,12 @@ def test_real_registry_is_self_consistent():
     assert R.projects_index(reg), "projects_index 为空 ⇒ 外壳载入会得到空表（命令全部不可用）"
 
 
-def test_real_registry_keys_are_exactly_the_legacy_four():
-    """★ 行为中性（本批的核心验收）：active 的 `id` 集合**逐字等于** 2026-09-23 硬编码的 4 键，根值逐字相同。"""
+def test_real_registry_keeps_legacy_four_entries():
+    """★ 追加式注册表：2026-09-23 硬编码的 4 键仍在且根值逐字不变；允许后续追加（finance2kg、orca-main）。"""
     import yaml
     reg = yaml.safe_load(R.PROJECTS_REG.read_text(encoding="utf-8")) or {}
     idx = R.projects_index(reg)
-    assert set(idx) == {"paper", "Cpp_Hub", "Auto_Prover", "dogfood"}, f"键集变了: {set(idx)}"
+    assert {"paper", "Cpp_Hub", "Auto_Prover", "dogfood"} <= set(idx), f"旧键缺失: {set(idx)}"
     assert idx["paper"] == "D:\\Paper"
     assert idx["Cpp_Hub"] == "F:\\Cpp_Hub"
     assert idx["Auto_Prover"] == "F:\\Auto_Prover"
@@ -54,12 +54,12 @@ def test_cluster_proj_roots_reads_registry_not_the_empty_literal():
 
     2026-10-13 数据化后 `agent-cli.ps1` 的 `$Script:PROJECTS` 已是**空表 + 载入** ⇒ 旧的正则
     静态解析只会读到空表。**实测过**：门禁 `evidence` 曾退化为「$Script:PROJECTS 解析为空」
-    = 详情列不可用（一次真实回归）。本用例钉住：它**改走注册表**且键集/根值仍与真值一致。
+    = 详情列不可用（一次真实回归）。本用例钉住：它**改走注册表**且旧键/根值仍与真值一致。
     """
     import cluster as C
     roots, note = C._agent_proj_roots()
     assert note == "", f"不该降级（详情列不可用）: {note!r}"
-    assert set(roots) == {"paper", "Cpp_Hub", "Auto_Prover", "dogfood"}, f"键集变了: {set(roots)}"
+    assert {"paper", "Cpp_Hub", "Auto_Prover", "dogfood"} <= set(roots), f"旧键缺失: {set(roots)}"
     assert roots["paper"] == Path("D:\\Paper")
 
 
