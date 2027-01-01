@@ -4861,11 +4861,12 @@ mkdir -p "$stWorkDir/.attach/$nm2"
     #     故 `$stModelAlias` 由 `$backendLocal` 决定(单一真值, 回避"两处各写一份而漂移")。
     $stModelAlias = if ($backendLocal) { 'main' } else { $id }
     $execModel = if ($useStation) { "station:$st/$stModelAlias" } else { $id }
-    # O-42 (2026-09-24): claude 通道 `-p` 的权限开关。`settings.json` 的 `defaultMode` 在 `-p` 下**不生效**,
+    # O-42 (2026-09-24) / O-188 (2027-01-01): claude 通道 `-p` 的权限开关。`settings.json` 的 `defaultMode` 在 `-p` 下**不生效**,
     #   须 CLI 显式传。产物型任务(readonly=$false)需要写 ⇒ `--permission-mode acceptEdits`;
-    #   `readonly: true` 的卡**不加**(保持只读 —— 破卡面契约 = D-06/D-07 同级安全面)。
-    #   空串时 argStr 不变(向后兼容)。正反注入见 _fm_golden_test.ps1 的 O-42 段。
-    $pmArg = if ($readonly) { '' } else { ' --permission-mode acceptEdits' }
+    #   `readonly: true` 的卡**显式**传 `--permission-mode default`(Manual) —— 不依赖 `-p` 的版本默认值
+    #   (O-188 U-5: 默认模式随版本/运行方式漂移; 破卡面契约 = D-06/D-07 同级安全面)。
+    #   正反注入见 _fm_golden_test.ps1 的 O-42 段。
+    $pmArg = if ($readonly) { ' --permission-mode default' } else { ' --permission-mode acceptEdits' }
     # 2026-09-25: 站上脚本按后端写**不同的**临时 settings(local = 站上本地引擎 / or = 站上 OpenRouter)。
     #   `-ModelId` 只在 or 模式需要(写进 settings 的 ANTHROPIC_MODEL); local 模式由引擎别名 `main` 管。
     $stMode = if ($backendLocal) { 'local' } else { 'or' }

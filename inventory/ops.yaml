@@ -44,6 +44,9 @@ entry_modules:
   - ops/rpc_governance.py
   - ops/rpc_stations.py
   - ops/rpc_registry.py
+  # O-188 DR-5（2027-01-01）：agent 运行面判据块（MCP / settings 权限 / 桥接）从 rpc_stations.py 外迁
+  #   —— rpc_stations.py 已触 ≤3000 行硬门禁（tests/test_rpc_check_modules.py）；rpc_stations 只重导出。
+  - ops/rpc_agent_runtime.py
   # 8C（2026-10-28）：agent-cli.ps1 的判据库（**dot-source**，与 py 的 import 同属"入口的拆分实现件"）。
   #   顺序真值 = 入口的 `$Script:AGENT_CLI_LIBS`；三处清单由 `tests/test_agent_cli_libs.py` 钉死。
   - ops/station-bin/agent-cli-lib/10-tables.ps1

@@ -1,0 +1,235 @@
+=== 当前 HEAD commit ===
+退出码: 0
+命令: git rev-parse HEAD
+124a9ab71b97922f7a925404f483f8787dca9df0
+
+=== repro B 所用旧模块文件的 git blob hash ===
+退出码: 0
+命令: git hash-object tmp/o188_red_repro/rpc_stations.py
+918f2cd17ab835416a0810f5806bee38187bb281
+
+=== 近期 rpc_stations.py 提交列表 ===
+退出码: 0
+命令: git log --format=%H -n 8 -- ops/rpc_stations.py
+a0fe2ee93d5df1e32dad09dbdc1e63c204285a53
+c42b4f67b374788dfeb480a9d0e6c52cefd294e9
+48ba9902d5a0e55dc42b54150cb2c8e31a879b4e
+392b8484a375bbac3ba7652054a32d9bc60a490a
+
+=== repro B 文件 blob（复读） ===
+退出码: 0
+命令: git hash-object tmp/o188_red_repro/rpc_stations.py
+918f2cd17ab835416a0810f5806bee38187bb281
+
+=== commit a0fe2ee93d5df1e32dad09dbdc1e63c204285a53 的 rpc_stations blob ===
+退出码: 0
+命令: git rev-parse a0fe2ee93d5df1e32dad09dbdc1e63c204285a53:ops/rpc_stations.py
+918f2cd17ab835416a0810f5806bee38187bb281
+
+=== commit c42b4f67b374788dfeb480a9d0e6c52cefd294e9 的 rpc_stations blob ===
+退出码: 0
+命令: git rev-parse c42b4f67b374788dfeb480a9d0e6c52cefd294e9:ops/rpc_stations.py
+bf134a9f07e47f01b79be3f8ae9a26d3c2f945d4
+
+=== commit 48ba9902d5a0e55dc42b54150cb2c8e31a879b4e 的 rpc_stations blob ===
+退出码: 0
+命令: git rev-parse 48ba9902d5a0e55dc42b54150cb2c8e31a879b4e:ops/rpc_stations.py
+dcb1366af47f0d6ad32004da6ef85b7c8292f1e0
+
+=== commit 392b8484a375bbac3ba7652054a32d9bc60a490a 的 rpc_stations blob ===
+退出码: 0
+命令: git rev-parse 392b8484a375bbac3ba7652054a32d9bc60a490a:ops/rpc_stations.py
+bc7c3c6b585524c3648b5cb02dc1067e8e564c13
+
+=== 结论：repro B 精确对应的提交 === ['a0fe2ee93d5df1e32dad09dbdc1e63c204285a53']
+
+=== plugins.yaml 相对当前 HEAD 的全量 diff（供逐 hunk 核对） ===
+退出码: 0
+命令: git diff -- inventory/plugins.yaml
+diff --git a/inventory/plugins.yaml b/inventory/plugins.yaml
+index 61c3d0d6..bc789f3c 100644
+--- a/inventory/plugins.yaml
++++ b/inventory/plugins.yaml
+@@ -15,6 +15,7 @@
+ #   models.yaml  → 模型别名与各站 conf/权重
+ #   impact.yaml  → 影响面反查
+ #   plugins.yaml → **本表**: 插件/技能面的三站同构基线 (版本 / 插件集合 / 技能数)
++#   agent-runtime.yaml → agent 运行面 (MCP server / claude settings 权限 / 飞书桥接; O-188 权限面真值落点 —— 本表不复制)
+ #
+ # 门禁怎么用它 (ops/rpc_check.py 的两条断言):
+ #   ① plugins  (quick, 纯本地):
+@@ -28,7 +29,8 @@
+ #        · known_drift 命中的项降为 WARN（已登记不隐瞒, 但**新出现的差异仍 FAIL**）
+ #
+ # 采集口径 (为什么用这些源, 而不是别的):
+-#   · 版本取自 `opencode --version` / `claude --version` 首个 token
++#   · 版本取自 `opencode --version` / `claude --version`（plugin-probe 正则提取版本号，
++#     兼容 opencode 2.x 的 `opencode v2.6.7` 前缀与 claude 的 `2.1.258 (Claude Code)`）
+ #   · opencode 插件集合取 **opencode.jsonc 的 plugin 数组**（声明口径）。
+ #     刻意**不用** ~/.cache/opencode/packages/ —— 那里会累积历史包:
+ #     2026-09-15 实测 B 站多一个 opencode-qwencode-auth@1.3.0 残留, 拿它当
+@@ -66,14 +68,14 @@ measured_by: >-
+ # scope: 适用站; 缺省 = 三站通用
+ items:
+   # ── 维度 1: 版本 ──
+-  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "1.18.25"}
++  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "2.6.7"}
+   - {id: cli.claude, kind: scalar, purpose: "claude code CLI 版本", expect: "2.1.258"}
+ 
+   # ── 维度 2: 插件集合 ──
+   - id: opencode.plugins
+     kind: set
+-    purpose: "opencode.jsonc 的 plugin 数组 (声明启用)"
+-    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@0.6.5"]
++    purpose: "opencode.jsonc 的 plugins 数组 (V2 对象条目；plugin-probe 兼容旧 plugin 字段)"
++    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@1.0.4"]
+ 
+   - id: claude.plugins
+     kind: set
+@@ -107,11 +109,14 @@ items:
+   # ── ARS 链落点 (opencode 侧学术研究链) ──
+   # 源: ~/tools/opencode-academic-research (本地解包, 非 git checkout —— 故
+   # PLUGIN-LEDGER 记的 commit 1d3032f 在站上**无法自证**, 本表不登记该 commit)
++  # 2027-01-01（opencode 2.6.7 迁移）：ARS 本地插件 `ars-session-loaded.ts` 是 V1 API，
++  # V2 无法加载 ⇒ 三站软链已移出 `~/.config/opencode/plugins/` 到 `plugins-disabled/`
++  # （保留软链与源文件，可原样移回）；故 plugins 计数 1→0、总数 25→24。
+   - {id: ars.links.skills, kind: count, purpose: "ARS 落点 skills 软链数", expect: 4}
+   - {id: ars.links.commands, kind: count, purpose: "ARS 落点 commands 软链数", expect: 16}
+   - {id: ars.links.agents, kind: count, purpose: "ARS 落点 agents 软链数", expect: 4}
+-  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数", expect: 1}
+-  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 25}
++  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数 (V2 迁移后移出 plugins-disabled)", expect: 0}
++  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 24}
+   - {id: ars.broken, kind: count, purpose: "ARS 落点**死链**数 (必须 0: 个数相同不代表可用)", expect: 0}
+   - {id: ars.source, kind: flag, purpose: "ARS 源目录 ~/tools/opencode-academic-research 存在", expect: "yes"}
+ 
+
+[stderr]
+warning: in the working copy of 'inventory/plugins.yaml', LF will be replaced by CRLF the next time Git touches it
+
+=== plugins.yaml diff hunk 清单 ===
+@@ -15,6 +15,7 @@
+@@ -28,7 +29,8 @@
+@@ -66,14 +68,14 @@ measured_by: >-
+@@ -107,11 +109,14 @@ items:
+新增行总数 = 11（其中权限键 defaultMode / permissions 数据新增行数 = 0）
+
+=== plugins.yaml 中是否存在 defaultMode / settings_permissions 数据键（全文件） ===
+退出码: 0
+命令: C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe -c import pathlib; t=pathlib.Path('inventory/plugins.yaml').read_text(encoding='utf-8'); print('defaultMode in file:', 'defaultMode' in t); print('settings_permissions in file:', 'settings_permissions' in t)
+defaultMode in file: False
+settings_permissions in file: False
+
+=== 全量 Python 测试最新读数（当前 HEAD + 本批未提交改动） ===
+退出码: 0
+命令: C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe tests/run_py_tests.py
+Python 测试统一入口 · D:\RPC\tests · 共 81 个
+
+  PASS  test_agent_audit_accept_owner.py   0.4s   ALL PASS
+  PASS  test_agent_audit_failed_run.py   0.4s   ALL PASS
+  PASS  test_agent_cli_libs.py         0.1s   ALL PASS · 失败: 无
+  PASS  test_agent_cli_paths.py        0.1s   ALL PASS · 失败: 无
+  PASS  test_agent_ledger_tenant.py    0.4s   ALL PASS · 失败: 无
+  PASS  test_agent_model_switch.py     1.0s   ALL PASS · 失败: 无
+  PASS  test_ci_workflow.py            0.1s   PASS · 失败: 无
+  PASS  test_cli_concurrency_guards.py   0.1s   ALL PASS
+  PASS  test_cluster_containers.py     0.4s   ALL PASS
+  PASS  test_cluster_lock.py           0.1s   ALL PASS
+  PASS  test_cluster_pp_listen.py      0.4s   PASS · 失败: 无
+  PASS  test_cluster_pure.py           1.0s   ALL PASS
+  PASS  test_cluster_split_facade.py   0.4s   ALL PASS · 失败: 无
+  PASS  test_cluster_web_auth.py       1.4s   PASS · 失败: 无
+  PASS  test_cluster_web_ui.py         0.4s   ALL PASS · 失败: 无
+  PASS  test_conf_lib.py               0.8s   PASS · 失败: 无
+  PASS  test_conf_parse.py             0.1s   PASS · 失败: 无
+  PASS  test_console_pad.py            0.1s   ALL PASS
+  PASS  test_evidence_judges.py        0.5s   ALL PASS
+  PASS  test_id_storage_census.py      0.2s   ALL PASS
+  PASS  test_identity_literals.py      0.1s   PASS · 失败: 无
+  PASS  test_inbox_seal.py             0.4s   ALL PASS
+  PASS  test_infer_load_keep.py        0.1s   ALL PASS
+  PASS  test_infer_load_ready.py       0.1s   ALL PASS
+  PASS  test_infer_load_rpc_user.py    0.1s   ALL PASS
+  PASS  test_infer_unload_alias.py     0.1s   ALL PASS · 失败: 无
+  PASS  test_input_provenance.py       0.2s   ALL PASS
+  PASS  test_mcp_truth.py              0.1s   47/47 passed
+  PASS  test_model_locate.py           3.5s   PASS · 失败: 无
+  PASS  test_no_hardcoded_identity.py   0.1s   ALL PASS
+  PASS  test_rpc_check_adr.py          0.2s   ALL PASS
+  PASS  test_rpc_check_allow_unhit.py   2.5s   ALL PASS
+  PASS  test_rpc_check_artifacts.py    1.1s   ALL PASS
+  PASS  test_rpc_check_capability_inventory.py   0.2s   ALL PASS
+  PASS  test_rpc_check_cluster_deps.py   0.4s   ALL PASS
+  PASS  test_rpc_check_conclusion_ledger.py   0.1s   ALL PASS
+  PASS  test_rpc_check_cross_family.py   0.1s   ALL PASS
+  PASS  test_rpc_check_d7_protocol.py   2.2s   ALL PASS
+  PASS  test_rpc_check_derived_view.py   0.6s   ALL PASS
+  PASS  test_rpc_check_determinism.py   0.4s   ALL PASS
+  PASS  test_rpc_check_dialect.py      0.2s   ALL PASS
+  PASS  test_rpc_check_doc_status.py   0.5s   ALL PASS
+  PASS  test_rpc_check_edges.py        0.2s   ALL PASS
+  PASS  test_rpc_check_engine_bands.py   1.0s   14/14 通过
+  PASS  test_rpc_check_executor_trace.py   1.2s   ALL PASS
+  PASS  test_rpc_check_facade.py       0.4s   ALL PASS
+  PASS  test_rpc_check_graph.py        0.1s   ALL PASS
+  PASS  test_rpc_check_inbox_manifest.py   0.4s   ALL PASS
+  PASS  test_rpc_check_inbox_mirror.py   0.4s   ALL PASS
+  PASS  test_rpc_check_inbox_requires.py   0.5s   ALL PASS
+  PASS  test_rpc_check_interruption.py   0.2s   ALL PASS
+  PASS  test_rpc_check_lan_drift.py    2.4s   ALL PASS
+  PASS  test_rpc_check_ledger.py       0.2s   ALL PASS
+  PASS  test_rpc_check_md_tables.py    0.6s   ALL PASS
+  PASS  test_rpc_check_memory_gates.py   0.3s   ALL PASS
+  PASS  test_rpc_check_mirror.py       0.2s   ALL PASS
+  PASS  test_rpc_check_model_families.py   0.3s   ALL PASS
+  PASS  test_rpc_check_modules.py      0.2s   ALL PASS · 失败: 无
+  PASS  test_rpc_check_multi_round.py   0.3s   ALL PASS
+  PASS  test_rpc_check_ports_range.py   0.3s   ALL PASS  (19/19)
+  PASS  test_rpc_check_projects.py     0.4s   ALL PASS
+  PASS  test_rpc_check_ps1_golden.py  21.0s   ALL PASS
+  PASS  test_rpc_check_review_catalog.py   0.1s   ALL PASS
+  PASS  test_rpc_check_rubric_blindspot.py   0.2s   ALL PASS
+  PASS  test_rpc_check_secret_forms.py   0.1s   PASS 18/18 形态覆盖与误报边界均成立
+  PASS  test_rpc_check_sensitivity.py   0.2s   ALL PASS
+  PASS  test_rpc_check_spec_untested.py   0.2s   ALL PASS
+  PASS  test_rpc_check_split_facade.py   0.1s   ALL PASS · 失败: 无
+  PASS  test_rpc_check_three_classes.py  10.7s   ALL PASS
+  PASS  test_rpc_check_u1.py           0.8s   ALL PASS
+  PASS  test_rpc_check_u4.py           0.1s   ALL PASS
+  PASS  test_rpc_check_u5.py           0.1s   ALL PASS
+  PASS  test_rpc_check_usb4_key.py     0.1s   ALL PASS  (13/13)
+  PASS  test_shell_strict.py           0.1s   ALL PASS · 失败: 无
+  PASS  test_station_bin_layout.py     0.2s   ALL PASS · 失败: 无
+  PASS  test_station_write_races.py    1.1s   ALL PASS
+  PASS  test_strixfold_guards.py       0.1s   ALL PASS (4 checks groups)
+  PASS  test_strixfold_prune.py        0.4s   PASS · 失败: 无
+  PASS  test_systemd_units.py          0.1s   PASS · 失败: 无
+  PASS  test_untested_index_sync.py    0.1s   ALL PASS
+  PASS  test_verdict_rc_domain.py      0.4s   ALL PASS
+
+结果: 81/81 通过 · 用时 66.9s
+ALL PASS
+
+
+=== git show f03ee5a1 -- inventory/projects.yaml（回溯并发提交的外部 2 行项目登记） ===
+commit f03ee5a1fa7f51eddf200d83d829f8ba5ca1d397
+Author: StormstoutLau <92368281+StormstoutLau@users.noreply.github.com>
+Date:   Fri Jan 1 14:52:46 2027 +0800
+
+    chore(projects): register orca-main; refresh id-storage and id-site census truths
+    
+    - projects.yaml: register orca-main (label Orca, root D:\orca-main, active)
+    - id-storage-census: Open_Data.event_id rows/distinct 600845 -> 601191 (+346, DB growth)
+    - id-site-census: Fin_Agent 16->17, Full_Weather 46->71, RPC 30->33 (files 10->11)
+    - U4-INVALIDATION-RULES §1: sync table counts + 2027-01-01 re-emit note
+
+diff --git a/inventory/projects.yaml b/inventory/projects.yaml
+index cfe9ee52..ac3e98ca 100644
+--- a/inventory/projects.yaml
++++ b/inventory/projects.yaml
+@@ -28,3 +28,5 @@ projects:
+   - {id: Cpp_Hub,     label: Cpp_Hub,     root: 'F:\Cpp_Hub',            status: active, since: 2026-09-14}
+   - {id: Auto_Prover, label: Auto_Prover, root: 'F:\Auto_Prover',        status: active, since: 2026-09-14}
+   - {id: dogfood,     label: dogfood,     root: 'd:\RPC\tmp\dogfood-ws', status: active, since: 2026-09-23}
++  - {id: finance2kg, label: finance2kg, root: 'F:\finance2kg',          status: active, since: 2026-12-28}
++  - {id: orca-main,  label: Orca,        root: 'D:\orca-main',          status: active, since: 2027-01-01}

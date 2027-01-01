@@ -1063,13 +1063,30 @@ try { $pyRes = (@($pyProbe | python - $clusterPy 2>&1) | Select-Object -Last 1) 
 Assert-True "ssh: cluster_ssh.py 建连只有唯一入口（AST: SSHClient 调用=1, connect 调用=1）—— 实测 $pyRes" ($pyRes -match '^SSHClient=1 connect=1 ')
 Assert-True "ssh: cluster_ssh.py 的 connect 三超时全显式（否则 auth 默认 30s）—— 实测 $pyRes" ($pyRes -match 'kwargs=auth_timeout,banner_timeout,timeout')
 
-# O-42 (2026-09-24): claude 通道 `-p` 的权限开关 —— 正反注入(AST/文本级, 不真派发)。
-#   反(必拒形态): `readonly: true` 的卡若竟带 acceptEdits ⇒ 破卡面契约(= D-06/D-07 级安全面)。
-#   $pmDef 逐字匹配「if(readonly)空串 else acceptEdits」的定义行, 正反两端同时钉死。
+# O-42 (2026-09-24) / O-188 (2027-01-01): claude 通道 `-p` 的权限开关 —— 正反注入(文本级, 不真派发)。
+#   正: readonly=true 显式 `--permission-mode default`(Manual); readonly=false 为 `acceptEdits`。
+#   反: readonly 卡若带 acceptEdits/bypassPermissions/空串 ⇒ 破卡面契约(= D-06/D-07 级安全面);
+#       写型卡若为 default/bypassPermissions ⇒ 产物型任务写不出/越权。
+#   O-188 U-5: readonly 不再依赖 `-p` 的版本默认(显式传, 消除默认模式漂移)。
 $o42J = ([regex]::Matches($content, '\+ \$pmArg\)')).Count
 Assert-True 'o42: 四处 claude argStr 拼接均带 $pmArg(站上/本地 × 首跑/resume=4)' ($o42J -eq 4)
-$o42Def = "    `$pmArg = if (`$readonly) { '' } else { ' --permission-mode acceptEdits' }"
-Assert-True 'o42: $pmArg 定义受 readonly 分支控制(readonly=false 才 acceptEdits, true 空串保只读)' ($content.Contains($o42Def))
+$o42Def = "    `$pmArg = if (`$readonly) { ' --permission-mode default' } else { ' --permission-mode acceptEdits' }"
+Assert-True 'o42: $pmArg 定义 readonly 显式 default(Manual) / 写型 acceptEdits' ($content.Contains($o42Def))
+$o42M = [regex]::Match($content, '\$pmArg\s*=\s*if\s*\(\s*\$readonly\s*\)\s*\{\s*''(?<ro>[^'']*)''\s*\}\s*else\s*\{\s*''(?<wr>[^'']*)''\s*\}')
+Assert-True 'o42: $pmArg 定义行可解析(readonly/写型两支)' $o42M.Success
+if ($o42M.Success) {
+    $o42Ro = $o42M.Groups['ro'].Value.Trim()
+    $o42Wr = $o42M.Groups['wr'].Value.Trim()
+    Assert-True "o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（实测 '$o42Ro'）" ($o42Ro -notmatch 'acceptEdits|bypassPermissions' -and $o42Ro -ne '')
+    Assert-True "o42 反例: 写型分支不得为 default/bypassPermissions（实测 '$o42Wr'）" ($o42Wr -notmatch '(^|\s)--permission-mode\s+(default|bypassPermissions)\b')
+} else {
+    Assert-True 'o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（定义行不可解析）' $false
+    Assert-True 'o42 反例: 写型分支不得为 default/bypassPermissions（定义行不可解析）' $false
+}
+# O-188: opencode 分支命令模板不得带权限实参（opencode 通道当前无权限层约束, O-204 另立小项）。
+#   基线现状: `opencode run -m "$id"` 无权限实参 ⇒ 断言应绿; 先验红用注入副本验证非恒真。
+$o42Oc = @(($allSrc -split "`n") | Where-Object { $_ -match '\bopencode\s+run\b' -and $_ -match '--permission-mode|--dangerously-skip-permissions|--tools' })
+Assert-True "o42: opencode 分支不得带权限实参（命中 $($o42Oc.Count) 行）" ($o42Oc.Count -eq 0)
 
 # --- O-57-A (2026-09-25): 站上证据暂存件 —— 派发前清理, 且清单**只有一份** ---
 # 根因(实测 2026-09-25): `out/` 是累计的 + 固定名拉回**无 run 窗口** ⇒ 上一次 run 的

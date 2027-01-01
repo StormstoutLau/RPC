@@ -17,7 +17,8 @@ import yaml  # noqa: E402
 
 OPS = ROOT / "ops"
 MODULES = ["rpc_common.py", "rpc_protocol.py", "rpc_docs.py", "rpc_d6.py",
-           "rpc_governance.py", "rpc_stations.py", "rpc_registry.py"]
+           "rpc_governance.py", "rpc_stations.py", "rpc_registry.py",
+           "rpc_agent_runtime.py"]
 DOMAIN = MODULES[1:]
 IMPORT_RPC = re.compile(r"(?m)^\s*(?:from|import)\s+rpc_check\b")
 fails = []

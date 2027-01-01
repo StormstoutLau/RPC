@@ -19,6 +19,11 @@ from pathlib import Path
 from rpc_common import (
     INVENTORY_DIR, ROOT, load_inventory,
 )
+from rpc_agent_runtime import (  # O-188 DR-5：运行面判据块外迁（解 ≤3000 行门禁），此处重导出保持名字可达
+    _argv_tools, _dis_covers, _dis_matches, _mcp_rule_server, _parse_bridge_facts,
+    _parse_mcp_facts, _parse_perm_facts, validate_bridge_truth, validate_mcp_truth,
+    validate_settings_permissions,
+)
 
 # ── 断言 A6: 端口分配表自洽 (P1-4) ────────────────────────────────
 # 目的: 让 inventory/ports.yaml 从"一份文档"变成"一份可断言的分配表"。
@@ -882,6 +887,7 @@ STATION_CMD = (
     #   ⇒ 按 args grep 必自匹配（同 [orph2] 的教训，纪律 12）。
     "printf '\\n[bcfg]\\n'; BU=$(systemctl show rpc-bridge -p ExecStart 2>/dev/null); "
     "if [ -n \"$BU\" ]; then echo unit=present; "
+    "ST=$(systemctl is-active rpc-bridge 2>/dev/null || true); echo \"state=$ST\"; "
     "BC=$(printf '%s' \"$BU\" | grep -o '/[^ ]*config.toml' | head -1); echo \"conf=$BC\"; "
     "if [ -n \"$BC\" ]; then grep -E "
     "'^(allowed_tools|disallowed_tools|permission_mode|reset_on_idle_mins|work_dir|mode)' "
@@ -1130,246 +1136,6 @@ def _is_loopback_addr(a):
     "只覆盖 loopback + 已知 owner")。纯函数 ⇒ 可离线单测。"""
     s = str(a or "").strip()
     return s.startswith("127.") or s in ("::1", "[::1]", "localhost")
-
-
-# ── MCP 真值 / 桥接权限面判据（纯函数，便于正反注入；2026-11-04）──────────────
-def _parse_mcp_facts(raw):
-    """站上 `[mcp]` 段的一行 JSON → {name: {...}}。空/坏 ⇒ None（判不了 ≠ 通过）。"""
-    txt = (raw or "").strip()
-    if not txt:
-        return None
-    try:
-        data = json.loads(txt.splitlines()[0])
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _parse_perm_facts(raw):
-    """站上 `[perm]` 段的一行 JSON（settings.json 的 `.permissions`）→ dict；坏 ⇒ None。"""
-    txt = (raw or "").strip()
-    if not txt:
-        return None
-    try:
-        data = json.loads(txt.splitlines()[0])
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _parse_bridge_facts(cfg_raw, proc_raw):
-    """把 `[bcfg]` / `[bproc]` 两段解析成 dict；没有 `unit=` 行 ⇒ None。
-
-    `[bcfg]` 行形态：`unit=present|absent` / `conf=<path>` / `allowed_tools = [...]`
-    （TOML 数组与 JSON 数组字面同形，故可直接 `json.loads`；解析失败记 None＝缺键）。
-    """
-    facts = {"unit": None, "conf": "", "proc": []}
-    for line in (cfg_raw or "").splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        if s.startswith("unit="):
-            facts["unit"] = s.split("=", 1)[1].strip()
-            continue
-        if s.startswith("conf="):
-            facts["conf"] = s.split("=", 1)[1].strip()
-            continue
-        if "=" in s:
-            k = s.split("=", 1)[0].strip()
-            if k in ("allowed_tools", "disallowed_tools", "permission_mode", "reset_on_idle_mins",
-                     "work_dir", "mode"):
-                v = s.split("=", 1)[1].strip()
-                if v.startswith("["):
-                    try:
-                        facts[k] = json.loads(v)
-                    except Exception:
-                        facts[k] = None
-                else:
-                    facts[k] = v.strip('"')
-    for line in (proc_raw or "").splitlines():
-        f = line.split(None, 3)
-        if len(f) >= 3 and f[0].isdigit():
-            facts["proc"].append({"pid": f[0], "ppid": f[1], "comm": f[2],
-                                  "args": f[3] if len(f) > 3 else ""})
-    return facts if facts["unit"] is not None else None
-
-
-def validate_mcp_truth(doc, station, facts):
-    """单站 MCP 集合 ↔ inventory/agent-runtime.yaml 的 `stations` 段。返回 (d, w, i, n)。
-
-    判据只比 **name / type / command**（刻意不比 args：fetch 的 UA 等调参会变，
-    逐字比对必误报；要防的是「同名不同入口」，例：paper-search 三站分别为
-    Docker 网关 / `~/.local/bin` / 专用 venv）。
-    """
-    detail, warn, info = [], [], []
-    exp = ((doc.get("stations") or {}).get(station) or {})
-    if facts is None:
-        return [], [f"{station} 站无法读取 ~/.claude.json 的 mcpServers —— MCP 面未取证"], [], 0
-    if not exp:
-        return [], [f"inventory/agent-runtime.yaml 未登记 {station} 站的 MCP 基线 —— 判不了 ≠ 通过"], [], 0
-    checked = len(exp)
-    for name, meta in sorted(exp.items()):
-        meta = meta if isinstance(meta, dict) else {}
-        got = facts.get(name)
-        if got is None:
-            detail.append(f"{station} 站缺少已登记 MCP server {name!r} —— 站上被删或 inventory 过期")
-            continue
-        got = got if isinstance(got, dict) else {}
-        etype = str(meta.get("type") or "stdio")
-        gtype = str(got.get("type") or "stdio")
-        if gtype != etype:
-            detail.append(f"{station} 站 MCP {name!r} 传输类型 {gtype} ≠ 基线 {etype}")
-        ecmd, gcmd = meta.get("command"), got.get("command")
-        if ecmd and str(gcmd or "") != str(ecmd):
-            detail.append(f"{station} 站 MCP {name!r} command {gcmd or '(空)'} ≠ 基线 {ecmd}")
-    extra = sorted(set(facts) - set(exp))
-    if extra:
-        detail.append(f"{station} 站有未登记 MCP server: {', '.join(extra)} —— "
-                      f"新装/新加必须先登记 inventory/agent-runtime.yaml")
-    if not detail:
-        info.append(f"{station} 站 MCP {checked} 项与基线一致: {', '.join(sorted(exp))}")
-    return detail, warn, info, checked
-
-
-def validate_settings_permissions(doc, station, facts):
-    """单站 `settings.json` 的 `.permissions` ↔ `claude.settings_permissions`。
-
-    为什么这条**不能**只靠 (a) 的 sha256：三站逐字节同构时，**一起**加
-    `defaultMode: bypassPermissions` 或 `allow: ["mcp__*"]` 仍然全绿 ⇒ 必须判语义。
-    期望 `defaultMode: null` 表示该键**必须不存在**；出现任何未登记键（如 `ask`）即 FAIL。
-    """
-    exp = ((doc.get("claude") or {}).get("settings_permissions") or {})
-    if not exp:
-        return [], [f"inventory/agent-runtime.yaml 未登记 claude.settings_permissions —— "
-                    f"判不了 ≠ 通过"], [], 0
-    if facts is None:
-        return [], [f"{station} 站无法读取 settings.json 的 permissions —— 权限面未取证"], [], 0
-    detail, info = [], []
-    exp_allow = sorted(str(x) for x in (exp.get("allow") or []))
-    got_allow = sorted(str(x) for x in (facts.get("allow") or []))
-    if got_allow != exp_allow:
-        detail.append(f"{station} 站 permissions.allow = {got_allow} ≠ 基线 {exp_allow} "
-                      f"（改 settings.json 须同步 inventory/agent-runtime.yaml）")
-    exp_deny = sorted(str(x) for x in (exp.get("deny") or []))
-    got_deny = sorted(str(x) for x in (facts.get("deny") or []))
-    if got_deny != exp_deny:
-        detail.append(f"{station} 站 permissions.deny = {got_deny} ≠ 基线 {exp_deny}")
-    exp_mode = exp.get("defaultMode")
-    got_mode = facts.get("defaultMode")
-    if exp_mode is None:
-        if got_mode is not None:
-            detail.append(f"{station} 站 permissions.defaultMode = {got_mode!r}，基线为**未声明** "
-                          f"—— 新增默认模式会改全局行为（例 bypassPermissions）")
-    elif str(got_mode) != str(exp_mode):
-        detail.append(f"{station} 站 permissions.defaultMode = {got_mode!r} ≠ 基线 {exp_mode!r}")
-    extra = sorted(set(facts) - {"allow", "deny", "defaultMode"})
-    if extra:
-        detail.append(f"{station} 站 permissions 有未登记键 {extra} —— 新权限面必须先登记再启用")
-    if not detail:
-        info.append(f"{station} 站 settings permissions 与基线一致"
-                    f"（allow {len(exp_allow)} 项 · deny {len(exp_deny)} · defaultMode 未声明）")
-    return detail, [], info, 1
-
-
-def _mcp_rule_server(rule):
-    """`mcp__fetch__fetch` → `fetch`；`mcp__paper-search` → `paper-search`。非法形态返回空串。"""
-    parts = str(rule or "").split("__")
-    return parts[1] if len(parts) >= 2 and parts[1] else ""
-
-
-def validate_bridge_truth(doc, station, facts, settings_facts=None):
-    """单站飞书桥接权限面 ↔ inventory/agent-runtime.yaml 的 `bridge` 段。
-
-    判据四半：① config 的 `work_dir` / `mode` / 两套白名单必须与基线一致；
-    ② ★ **settings 层的 MCP 放行必须被 `disallowed_tools` 覆盖** —— `--allowedTools` 只加白、
-    不排除，settings 的 `permissions.allow` 里若有 `mcp__*`，单靠桥接白名单**不能**保证 deny；
-    ③ 有会话时用运行中 argv 交叉复核；④ 空闲时如实报「runtime argv 未取证」。
-    """
-    br = doc.get("bridge") or {}
-    if not br or str(br.get("station")) != station:
-        return [], [], [], 0
-    detail, info = [], []
-    if facts is None:
-        return [], [f"{station} 站桥接采集段缺失 —— 权限面未取证（判不了 ≠ 通过）"], [], 0
-    if str(facts.get("unit")) != "present":
-        return ([f"{station} 站 {br.get('unit')} unit 不存在 —— 服务被删/改名/换机，"
-                 f"桥接权限面无法对账"], [], [], 1)
-    conf = str(facts.get("conf") or "")
-    if conf != str(br.get("config")):
-        detail.append(f"{station} 站桥接 config 路径 {conf or '(空)'} ≠ 基线 {br.get('config')}")
-    for key in ("work_dir", "mode"):
-        exp, got = br.get(key), facts.get(key)
-        if got is None:
-            detail.append(f"{station} 站 config 缺 {key}（基线 {exp}）—— 缺键等于把默认值交给 cc-connect")
-        elif str(got) != str(exp):
-            detail.append(f"{station} 站桥接 {key} = {got} ≠ 基线 {exp}")
-
-    def _cmp(key):
-        exp = [str(x) for x in (br.get(key) or [])]
-        got = facts.get(key)
-        if got is None:
-            detail.append(f"{station} 站 config 缺或不可解析 {key}（基线 {exp}）—— "
-                          f"缺键等于把默认值交给 cc-connect")
-        elif sorted(str(x) for x in got) != sorted(exp):
-            detail.append(f"{station} 站桥接 {key} = {got} ≠ 基线 {exp} "
-                          f"（改配置须同步 inventory/agent-runtime.yaml + ADR-0015）")
-
-    _cmp("allowed_tools")
-    _cmp("disallowed_tools")
-    policy = str((br.get("mcp") or {}).get("policy") or "deny")
-    why = str((br.get("mcp") or {}).get("why") or "—")
-    allowed = [str(x) for x in (facts.get("allowed_tools") or [])]
-    wild = [t for t in allowed if t.startswith("mcp__")]
-    if policy == "deny" and wild:
-        detail.append(f"{station} 站桥接 allowed_tools 含 MCP 项 {wild}，但基线策略 = deny（{why}）"
-                      f" —— 确需放行只能按 mcp__server__tool 具体名，并同步 ADR-0015")
-    elif policy != "deny" and wild:
-        info.append(f"{station} 站桥接放行 MCP 项 {wild}（已登记策略 = {policy}）")
-
-    # ★ settings 层放行 vs 桥接排除：只统计**本站在装的** server（settings.json 三站同构，
-    #   会带着本站不存在的 server 条目）。MCP_DOCKER 不在 B 站 ⇒ 不要求 deny。
-    if settings_facts:
-        present = set(((doc.get("stations") or {}).get(station) or {}))
-        dis = {str(x) for x in (facts.get("disallowed_tools") or [])}
-        for rule in (settings_facts.get("allow") or []):
-            rule = str(rule)
-            if not rule.startswith("mcp__"):
-                continue
-            srv = _mcp_rule_server(rule)
-            if not srv or srv not in present:
-                continue
-            if f"mcp__{srv}" not in dis and rule not in dis:
-                detail.append(f"{station} 站 settings allow 放行了 {rule}，但桥接 disallowed_tools "
-                              f"未覆盖 mcp__{srv} ⇒ **MCP deny 不成立**"
-                              f"（--allowedTools 只加白、不排除）")
-
-    procs = facts.get("proc") or []
-    ccp = next((p for p in procs if p.get("comm") == "cc-connect"), None)
-    child = next((p for p in procs if p.get("comm") == "claude"
-                  and ccp and p.get("ppid") == ccp.get("pid")), None)
-    if child:
-        args = child.get("args") or ""
-        at = re.search(r"--allowedTools\s+([^\s]+)", args)
-        if at:
-            got = [x for x in at.group(1).split(",") if x]
-            exp = [str(x) for x in (br.get("allowed_tools") or [])]
-            if sorted(got) != sorted(exp):
-                detail.append(f"{station} 站运行时 argv --allowedTools = {got} ≠ 基线 {exp}"
-                              f"（配置改了但进程未重启时，argv 才是事实）")
-            wild2 = [t for t in got if t.startswith("mcp__")]
-            if policy == "deny" and wild2:
-                detail.append(f"{station} 站运行时 argv 含 MCP 项 {wild2}，违反 deny 策略")
-        mt = re.search(r"--permission-mode\s+([^\s]+)", args)
-        if mt and str(mt.group(1)) != str(br.get("mode")):
-            detail.append(f"{station} 站运行时 --permission-mode = {mt.group(1)} "
-                          f"≠ 基线 {br.get('mode')}")
-        info.append(f"{station} 站桥接运行时 argv 已复核（claude pid {child.get('pid')}）")
-    else:
-        info.append(f"{station} 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证")
-    if not detail:
-        info.append(f"{station} 站桥接权限面与基线一致"
-                    f"（work_dir/mode/白名单 + MCP 策略 {policy}）")
-    return detail, [], info, 1
 
 
 def check_stations(ctx):

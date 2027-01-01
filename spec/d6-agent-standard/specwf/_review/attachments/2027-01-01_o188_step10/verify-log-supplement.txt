@@ -1,0 +1,1138 @@
+=== M-04 注入脚本原文 (tmp/o188_m04_inject.ps1) ===
+﻿
+$ErrorActionPreference = 'Stop'
+$src = 'd:\RPC\ops\station-bin\agent-cli.ps1'
+$tmp = Join-Path $env:TEMP 'agent-cli-o188-step10-inject.ps1'
+Copy-Item $src $tmp -Force
+$t = [IO.File]::ReadAllText($tmp, [Text.UTF8Encoding]::new($false))
+$t2 = $t.Replace('timeout -k 10 $timeout opencode run -m "$id"', 'timeout -k 10 $timeout opencode run --permission-mode default -m "$id"')
+if ($t2 -eq $t) { Write-Output 'REPLACE_MISS'; exit 1 }
+[IO.File]::WriteAllText($tmp, $t2, [Text.UTF8Encoding]::new($false))
+$sha = (Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLower()
+$baseHits = @(($t -split "`n") | Where-Object { $_ -match '\bopencode\s+run\b' -and $_ -match '--permission-mode|--dangerously-skip-permissions|--tools' })
+$hits = @(($t2 -split "`n") | Where-Object { $_ -match '\bopencode\s+run\b' -and $_ -match '--permission-mode|--dangerously-skip-permissions|--tools' })
+Write-Output ("TMP_PATH=" + $tmp)
+Write-Output ("TMP_SHA256=" + $sha)
+Write-Output ("BASELINE_HITS=" + $baseHits.Count)
+Write-Output ("INJECT_HITS=" + $hits.Count)
+foreach ($h in $hits) { Write-Output ("HIT_LINE=" + $h.Trim()) }
+Remove-Item $tmp -Force
+Write-Output ("TMP_EXISTS_AFTER_DELETE=" + (Test-Path $tmp))
+
+
+=== M-04 opencode 注入非恒真实测 ===
+说明: 对抗场景：临时副本在 opencode run 行注入 --permission-mode default；基线命中应 0、注入后命中应 >=1
+退出码: 0
+命令: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File d:\RPC\tmp\o188_m04_inject.ps1
+
+TMP_PATH=C:\Users\Peng\AppData\Local\Temp\agent-cli-o188-step10-inject.ps1
+TMP_SHA256=da3ddcacd5489ac9ee405f8d4a41c9da74b26d477774646b9c0c95fc91ed6010
+BASELINE_HITS=0
+INJECT_HITS=1
+HIT_LINE=timeout -k 10 $timeout opencode run --permission-mode default -m "$id" < "`$W/out/.prompt.txt`$EV_SUF" > "`$W/out/.agent-output.txt`$EV_SUF" 2>&1
+TMP_EXISTS_AFTER_DELETE=False
+
+=== golden 全量（含 O-42 明细） ===
+说明: 
+退出码: 0
+命令: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops/station-bin/_fm_golden_test.ps1
+
+DEBUG fns count=142
+DEBUG fn found=True
+DEBUG ROUTE_TABLE keys=26
+DEBUG JUDGE_TABLE keys=6
+DEBUG GATE_TABLE keys=2
+PASS  golden: source parsed
+PASS  golden: cmd parsed
+PASS  golden: other keys unaffected (task)
+PASS  golden: body intact
+PASS  golden: accept empty
+PASS  plain: accept-golden source empty (back-compat)
+PASS  plain: accept-golden cmd empty
+PASS  plain: accept list preserved
+PASS  partial: source parsed, cmd empty
+PASS  fence: header task NOT overwritten by body line (缺口10)
+PASS  fence: header readonly NOT overwritten by body line (缺口10)
+PASS  fence: header model NOT overwritten by body line (缺口10)
+PASS  fence: body keeps the quoted lines verbatim
+PASS  evm: version parsed
+PASS  evm: five subjects
+PASS  evm: subject[0] name/path/digest
+PASS  evm: subject[1] collect parsed, path empty
+PASS  evm: top-level keys NOT clobbered
+PASS  evm: body intact
+PASS  evm: ephemeral true on subject[2]
+PASS  evm: ephemeral default false on subject[0]/[1]
+PASS  evm: subject after in-block comment parsed
+PASS  evm: state 解析(有声明者取到站上路径)
+PASS  evm: state 缺省为空串(未声明者不泄漏/不为 null)
+PASS  evm-state: 正例 out/* 扁平 → ok
+PASS  evm-state: 反例 非 out/ 前缀 → 拒
+PASS  evm-state: 反例 绝对路径 / 根(Linux) → 拒
+PASS  evm-state: 反例 绝对路径(C:) → 拒
+PASS  evm-state: 反例 state 含 .. → 拒
+PASS  evm-state: 反例 path(落盘名)含 .. → 拒
+PASS  evm-state: 反例 path 非扁平(含 /) → 拒(防目录穿越)
+PASS  evm-state: 反例 state 为空 → 拒
+PASS  evm-state: 反例 path 为空 → 拒
+PASS  baseline: 无 accept 无 golden => 10 件
+PASS  baseline: 含 judgment-record/prompt/workspace-diff/executor-trace/card
+PASS  baseline: 无 accept => 不含 accept-output(否则每 run 假报缺件)
+PASS  baseline: 含 review 件(path=review.json)
+PASS  baseline: review 件带 ephemeral=true(否则未 review 的 run 假报 missing-artifact)
+PASS  baseline: 有 accept+golden => 14 件
+PASS  baseline: 有 accept+golden => 含 accept-output/accept-golden-output
+PASS  merge: 基线11 + 卡声明2 - 重复1 = 12
+PASS  merge: 卡声明与基线同 path 只出现一次
+PASS  merge: 卡特有 subject 保留(collect/ephemeral 未丢)
+PASS  merge: 五键齐备(免得下游取键得 null 静默传播)
+PASS  merge: review 件经合并后仍 ephemeral=true(透传, 非仅基线好看)
+PASS  merge: 卡声明 state 透传到合并结果(run.json 留痕)
+PASS  merge: 未声明 state 的件缺省空串(保六键纯净, 不插 null)
+PASS  merge: 空卡仍得 11 件(=> 不再退化为 recipe v1)
+PASS  claude: 无 accept/golden => 5 件
+PASS  claude: 含 agent-output/prompt/stderr/card
+PASS  claude baseline: 含 review 件且 ephemeral=true(否则重演同一条 undeclared 缺口)
+PASS  claude: 无 judgment-record/workdiff/sessmeta/attach/mishap
+PASS  claude: 有 accept+golden => 7 件
+PASS  claude: 含 accept-output/accept-golden-output
+PASS  claude merge: 空卡 => 5 件(claude 基线, 而非主路 11)
+PASS  claude merge: 基线5 + 卡声明2 - 重复1 = 6
+PASS  claude merge: prompt.txt 只出现一次
+PASS  claude merge: 卡特有件保留
+PASS  claude merge: 缺省 baselineFn 仍得主路 11 件(未破坏主路调用)
+PASS  fallback: rc=6 => true(引擎死锁/超时才兜底)
+PASS  fallback: rc in {0,1,5,9,10,12,24,13} 均不触发(不掩盖真实错误)
+PASS  ctxoverflow: llama.cpp 逐字串 ⇒ true
+PASS  ctxoverflow: 异常类名 ContextOverflowError ⇒ true
+PASS  ctxoverflow: 普通 agent 输出 ⇒ false(不误判)
+PASS  ctxoverflow: 空/null ⇒ false(不抛)
+PASS  ctxoverflow: 只提到 context 但非该串 ⇒ false(判据刻意不宽泛)
+PASS  ctxoverflow: 形态B 真实错误体 ⇒ true(实弹逐字)
+PASS  ctxoverflow: 形态B 错误码单独出现也认
+PASS  ctxcode: 形态A(rc=6)+命中 ⇒ 14(分出来, 阻止备路兜错)
+PASS  ctxcode: 形态B(rc=1)+命中 ⇒ **维持 1**(不掩盖 rc=1 的其它含义)
+PASS  ctxcode: 未命中 ⇒ 原码不变(6/1/0/9 抽查)
+PASS  station: avoid='B' ⇒ 异站优先且被排除者排最后 (A,C,B)
+PASS  station: avoid='' ⇒ 原序 (A,B,C)
+PASS  station: 只有被排除的那一站 ⇒ **仍返回它**(不因排除而丢候选)
+PASS  station: 候选为空 ⇒ 空数组(调用方据此 fail-closed)
+PASS  station: pref=B, avoid=B ⇒ **avoid 胜**(B 垫底, 不是第一)(复查修掉的交互缺陷)
+PASS  station: pref=B, avoid='' ⇒ pref 提前 (B,A,C)
+PASS  station: pref=C, avoid=B ⇒ pref 提到最前 (C,A,B)
+PASS  station: pref 不在候选集 ⇒ 顺序不变(不因未知 pref 而丢站)
+PASS  station: 判据已参数化 -backendEgress (-not \)(P2 的核心; D7 起与位置解耦)
+PASS  station: 分流判据 = local-only **或** 路由声明了站(D7 拆成两个量)
+PASS  station: 后端属性独立于位置(判定输入 = 档位 + 卡面 backend; 不含站)(D7 拆锁)
+PASS  station: 站上不可用 ⇒ fail-closed(有 REJECT 行 + return 4, 且该分支内无 Invoke-ClaudeFly 回退)
+PASS  station: fail-closed 分支里**没有**主控本地 spawn(回退=出网)
+PASS  station: 两处 runner 调用点都已分流(首跑 + resume)
+PASS  station: \ 赋值**早于** \ 使用(实弹踩到的顺序 bug)
+PASS  station: \ 解析**早于** \ 使用(同族的顺序硬约束)
+PASS  D7: 旧闸已撤除(无 REJECT claude-station= 残留)
+PASS  D7: 替代闸 = 站上 egress 模式打 local/* id ⇒ 前置拒(fail-closed)
+PASS  D7: 站不可用 ⇒ 拒跑并列出替代站(**不静默换站**, 用户裁定 2026-09-25)
+PASS  D7: 站上 egress 就绪判据是**独立函数**(不是引擎就绪)
+PASS  D7: 该判据含 claude bin + 站上 openrouter.key 两条
+PASS  D7: egress 分支内**不**调 Test-StationEngineReady(该模式不需要引擎)
+PASS  D7: 站上脚本有 or 分支(OpenRouter 三件套语义)且 API_KEY 显式置空
+PASS  D7: or 模式缺站上 openrouter.key ⇒ 站上脚本 fail-closed(不回落本地引擎)
+PASS  D7: 站上 --model 实参按后端分(local=引擎别名 main / or=真 id)
+PASS  D7: 两处 runner 调用点都传 -Mode/-ModelId(站上 settings 按后端分叉)
+PASS  D7: 站上脚本调用透传 mode/model-id(第 5/6 个实参)
+PASS  D7: 生成站上脚本时做 CRLF→LF 归一(本函数自写文件, R9 那道保护不到)
+PASS  D7: 站上脚本的 stdin/out/err 引用带 /tmp/(O-31 前缀化时丢过 ⇒ 实测 rc=7)
+PASS  D7: ROUTE_TABLE claude-a/-b/-c = 同一 id + station A/B/C + cli=claude
+PASS  station: AUTO_FALLBACK 调用点把主路死锁站传进来(-AvoidStation \)
+PASS  station: \ **优先取参数**, env 降级为手工覆盖通道
+PASS  ctxoverflow: 检测点存在且**早于台账行**(四处  一致性)
+PASS  ctxoverflow: 检测**早于** AUTOFALLBACK 判定点(否则备路仍会被触发)
+PASS  reject: local-only + 出网后端 => 'local-only+egress'
+PASS  reject: local-only + 本地引擎(不出网) => 放行
+PASS  reject: sanitized + 出网后端 => 放行(无'训练档'判据 —— 那条规则已撤回)
+PASS  reject: public + 出网后端 => 放行(public 是唯一无闸档)
+PASS  reject: 缺省(空 sensitivity) + 出网后端 => 放行(与既有三处闸'缺省=public'一致)
+PASS  reject: 判据在两个入口均被调用(直接入口 + 兜底入口)
+PASS  reject: 兜底入口用 \True(主控本地=出网), 直接入口用 (-not \) 按后端属性
+PASS  reject: 两条路径的拒绝串可分辨路径(claude-direct / fallback 均在)
+PASS  budget: 卡未设 fallback => first 回落 timeout_s(不回归)
+PASS  budget: 卡未设 fallback => resume 跟随 first(=900)
+PASS  budget: 卡设了 fallback => first 用它(120) 且来源可判
+PASS  budget: fallback 生效时 resume 跟随 first(120), **不**回落主路 10
+PASS  budget: continue-timeout-s > 0 时优先(30)
+PASS  budget: 畸形/非正值一律回落(fallback=-1 => 取 timeout_s 7)
+PASS  budget: 卡里的 fallback-timeout-s 真能解析进 front-matter(白名单不丢)
+PASS  budget: 未写该键的卡 => 归一为 0 sentinel(不是空串/异常)
+PASS  bash: 解析到本地 Git Bash 且**不是** WSL 的 system32\bash.exe
+PASS  bash: 'true' => rc 0 (PS Invoke-Expression 会得 1 = 本次修的 bug)
+PASS  bash: 'false' => rc 非 0(判据真能 FAIL, 非恒过)
+PASS  route: claude 备路型号非 Claude 原生 id(否则经 OpenRouter 403 地区墙)
+PASS  route: claude-opus 备路型号非 Claude 原生 id
+PASS  route: 备路型号形如 OpenRouter id(含 /)
+PASS  route: claude/claude-opus 仍 station=''(本地执行, 不走 ssh)
+PASS  route: claude/claude-opus 仍 cli='claude'
+PASS  route: 备路型号有 full-id 直传条目(env AGENT_FALLBACK_MODEL 才能解析)
+PASS  route: 备路两型号均为 :free(⇒ OPEN-ISSUES 的'依赖免费开关/额度'前提成立)
+PASS  cwd: Invoke-ClaudeFly 存在且形参含 $cwd
+PASS  cwd: Invoke-ClaudeFly 体内**显式**设 WorkingDirectory(不设则继承控制台 cwd)
+PASS  cwd: 两个本地调用点(首跑 + resume)都传 -cwd $projRoot(实测 2 处)
+PASS  egress: 站内本地引擎(local/*) => 不出网
+PASS  egress: 站上 openrouter(openrouter/*) => 出网
+PASS  egress: zen(opencode/*) => 出网
+PASS  egress: ★假想云端后端(brand-new-vendor/*) => 出网(新后端无需改判据)
+PASS  egress: 未知/空 id => 出网(fail-closed, 不默认放行)
+PASS  egress: ROUTE_TABLE 扫 9 个 id => 出网 6 / 站内 3(两类都必须非空, 防判据恒真恒假)
+PASS  egress: JUDGE_TABLE 全部 6 个 judge 都声明 egress+compliance(缺: )
+PASS  judge: local-only × egress judge(ultra) => 拒
+PASS  judge: sanitized × egress judge(ultra) => 放行(compliance 声明 public,sanitized)
+PASS  judge: public × egress judge(ultra) => 放行
+PASS  judge: sanitized × 本地 judge(main) => 放行
+PASS  judge: local-only × 本地 judge(main) => 放行(本地不出网 —— 正是敏感卡该走的路)
+PASS  judge: local-only × commercial(ENV 注入, 按出网) => 拒
+PASS  judge: 未声明 compliance => 拒(fail-closed, 手工构造)
+PASS  gate: AST 中不再存在 -match '<...>opencode/' 形式的判据(注释不算) —— 实测 0 处
+PASS  gate: Get-SensitivityBackendReject 调用点 = 8(实测 8) ⚠ 增删闸须同步改本数
+PASS  gate: review 闸已接线 compliance(调用 Get-JudgeComplianceReject)
+PASS  gate: review 闸已接线 judge 属性(调用 Get-JudgeEgress)
+PASS  review: public => 原样发出(不抹, 保住评审保真度)
+SCRUB[api-key] hit: sk-a8bpr... (len=27) -> [REDACTED-KEY]
+SCRUB[win-path] hit: D:\Paper... (len=30) -> [REDACTED-PATH]
+SCRUB total hits: 2 (sanitized gate active)
+PASS  review: sanitized => 发出的是**被抹后**的文本(原文消失 + 出现占位符)
+PASS  review: 抹是幂等的(对已抹文本再抹不二次破坏)
+PASS  review: 私钥块 => 拒发(不是抹) —— 任何 sensitivity 都拒
+PASS  review: Invoke-Review 函数体可被 AST 定位
+PASS  review: 位置断言(AST) —— 消毒判定(18808) 早于 发请求(36165)
+PASS  review: 抹后的文本**真的被用于发送**($prompt = $rp['prompt'] 存在)
+PASS  attach: 有附件 + 出网后端 + 未声明 => 拒
+PASS  attach: 有附件 + 出网后端 + 声明 ok => 放行
+PASS  attach: 声明的容忍(大小写/空白): 'YES'/' true ' 都放行, 'no' 仍拒
+PASS  attach: 后端**不出网** => 放行(无需声明 —— 本条保证不误伤现存本地附件卡)
+PASS  attach: **无附件** => 放行(与附件无关的卡不受影响)
+PASS  attach: 两个通道各判一次 = 2(实测 2)(opencode 通道 + claude 运行时通道)
+PASS  attach: 前端 schema 已加预置键 attach-egress
+PASS  w3: Invoke-Task-Claude 函数体可被 AST 定位
+PASS  w3: 旧的'站上+附件一律拒绝'闸**已撤**(实测 0 处)
+PASS  w3: 站上 spawn 两处都传 -WorkDir = 2(实测 2)
+PASS  w3: 站上脚本不再 cd 到 HOME(附件/项目相对路径就地可解析)
+PASS  w3: 站上脚本对工作区不可用 **fail-closed**(退 8, 不在错的 cwd 下跑完)
+PASS  w3: 附件上站失败 => fail-closed(实测 1 处; 非零退出, 绝不静默继续)
+PASS  w3: 位置断言(AST) —— 附件上站(20461) 早于 站上 spawn(27491)
+PASS  w3b: 两条路各同步一次项目工作区 = 2(实测 2) —— 站上支复用主路同一套
+PASS  w3b: 站上 cwd = **项目工作区**(不是自建 scratch)
+PASS  w3b: 不存在'第二套工作区概念'(实测 0 处自建 scratch)
+PASS  w3b: 位置断言(AST) —— 工作区同步(19791) 早于 站上 spawn(27491)
+PASS  ledger: 台账行写 execModel(不是路由 id)
+PASS  run.json: model = execModel(不是路由 id)
+PASS  execModel: 站上分支带 station:<站>/<别名> 前缀
+PASS  execModel: --model 实参与执行身份串**同源**($stModelAlias, 实测 2 处=站上首跑+resume)
+PASS  反向: 本地支仍用 \(实测 2 处=本地首跑+resume) —— 别把非站上分支改坏
+PASS  rc: 标量化 —— 单值原样透传 (4 => 4)
+PASS  rc: 标量化 —— **本 bug 的确切形状** @(0,4) => 4(修前 exit @(0,4) 得 0)
+PASS  rc: 标量化 —— @($null,4) => 4(exit @($null,4) 实测得 0)
+PASS  rc: 标量化 —— 文本杂音 @('stray',4) => 4(exit 同样得 0)
+PASS  rc: 标量化 —— 单元素数组 @(6) => 6(不退化为数组)
+PASS  rc: 标量化 —— 返回类型是 Int32(不是数组/字符串)
+PASS  rc: 末元素非数字 => 抛错(响, 而非静默 0)
+PASS  rc: 全仓不再有裸 exit $code 写法(实测 0 处 ⇒ 必须过标量化守卫)
+PASS  rc: exit (Resolve-ExitCode $code) = 6(实测 6) ⚠ 增删子命令须同步改本数（2026-09-26 加 batch ⇒ 5→6）
+PASS  rc: 全仓无**裸调用** Invoke-RemoteScript(返回 int rc ⇒ 裸调用必污染调用方 $code)(实测 0 处)
+PASS  probe: -SmokeOnly 通过(rc=0) —— 探针可驱动那条链、且 stub 未被提取覆盖(顺序不变量)
+        smoke: PROBE_SMOKE_OK: 提取边界@3083; 本文件 18 个函数全部晚于边界(stub 有效); agent-cli.ps1 已提取 142 个函数(免维护: 不提清单); ★ 脚本级赋值已提取 45 个(免维护) · 按 `$PSScriptRoot` 规则排除 2 个[$Script:REPO_ROOT,$Script:REVIEW_DIR]
+PASS  probe: -DryDispatch 通过(rc=0) —— 首次 Invoke-Task 调用不 throw(零触站 · 零出网请求)
+        dry: PROBE_DRY_OK: 首次 Invoke-Task 未 throw · rc=6 · 依赖全桩(站点名=桩值 · 无真实站/无出网请求) ⇒ 兑现"能驱动派发"这一维
+PASS  ssh: 全部 ssh/scp 调用点带 -o BatchMode=yes（实测 35 处，缺 0 处）
+PASS  ssh: _switch_qwen_flavor.ps1 的全部 ssh/scp 也带 BatchMode（实测 5 处，缺 0 处；解析错 0）
+PASS  ssh: .sh 侧无裸调用（文本扫描兜底，实测 agent-cli-smoke.sh bare=0 total=12 | load-gate bare=0 total=7）
+PASS  ssh: Start-Process 形式的 scp 也带 BatchMode（调用 1 处 / $scpArgs 赋值 1 处）
+PASS  ssh: cluster_ssh.py 建连只有唯一入口（AST: SSHClient 调用=1, connect 调用=1）—— 实测 SSHClient=1 connect=1 kwargs=auth_timeout,banner_timeout,timeout,username
+PASS  ssh: cluster_ssh.py 的 connect 三超时全显式（否则 auth 默认 30s）—— 实测 SSHClient=1 connect=1 kwargs=auth_timeout,banner_timeout,timeout,username
+PASS  o42: 四处 claude argStr 拼接均带 $pmArg(站上/本地 × 首跑/resume=4)
+PASS  o42: $pmArg 定义 readonly 显式 default(Manual) / 写型 acceptEdits
+PASS  o42: $pmArg 定义行可解析(readonly/写型两支)
+PASS  o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（实测 '--permission-mode default'）
+PASS  o42 反例: 写型分支不得为 default/bypassPermissions（实测 '--permission-mode acceptEdits'）
+PASS  o42: opencode 分支不得带权限实参（命中 0 行）
+PASS  o57: 暂存件真值**只定义一处**(禁第二份枚举 —— 本仓头号失败形态)
+PASS  o57: 真值表含全部 **12** 个暂存件(逐名核对; 缺: )
+PASS  o57: 合批清单**从真值表派生**(不手写第二份枚举)
+PASS  o57: per-run **后缀**的构造规则**只定义一处**(唯一命名规则)
+PASS  o57: 后缀分隔符**只有一处定义**(Script:EV_SUFFIX_SEP
+PASS  o57: 清理命令由该**唯一真值派生**(不是手写 8 条 rm)
+PASS  o68: 派发前**有按龄 GC**(只删 >7 天死件 ⇒ 不可能误删活件)
+PASS  o68: ★ GC 的**裕度理由**写在源码里(7天 vs 最长 timeout_s=1800s ⇒ 300×)
+PASS  o68: ★★ **已无**'无条件删固定名'(D2 落地 = O-68 修法的**前提条件**; 只看代码)
+PASS  o68: ★ 源码**写明**'不要把它加回来'的理由(防有人手滑复原 reset)
+PASS  o57: 清理段已接进**派发前**那个 body(与附件中转同段); ★ O-156 甲′（2026-10-08）: 中转**只建不清**
+PASS  o68: 站上后缀变量与主控**同源**(body 内 EV_SUF= + PS 变量 evSuf)
+PASS  o68: ★ 后缀定义**早于** body 内第一个写点(位置不变量)
+PASS  o68: ★ golden 段的**插值点**晚于后缀定义(故它那两件也带后缀)
+PASS  o68: ★★ 站上写点**无裸名残留**(逐个核对; 残留: )
+PASS  o68: ★★ 11 个基名**逐个**都插了后缀(缺: )
+PASS  o68: 主控侧三处用 **PS 变量 evSuf**(不是站上那个 bash 变量 ⇒ 语法域不同)
+PASS  o68: 会话遥测 helper 的目标路径也带后缀(它**不走** body ⇒ 单独一处)
+PASS  o68: 合批的远端路径带后缀, 但 **marker 仍发基名**(归档映射靠基名)
+PASS  a2: [cmd]/[env]/[fs]/[tool]/[artifact] 五个采集点**逐个**在 body 里
+PASS  a2: [env] 采集点在**启动器**(fork 前捕获 ⇒ launch_ns 早于 agent 运行)
+PASS  a2: ★ [tool] **恒 uncore**(执行体内部 ⇒ 不可核; 绝不冒充可核证据)
+PASS  a2: ★ 负向自证 —— body 里**不存在**把它标成可核的形态(chain=core/chain=verified)
+PASS  a2: env 采集只用**可达命令**(ree -m, 不读 /proc —— README 纪律 8)
+PASS  a2: [env] 段用 > 建件 + [cmd/fs/tool/artifact] 段用 >> 追加(同 run 分两处采集)
+PASS  a2: 主控侧把留痕件**归档进 runDir**(executor-trace.txt)
+PASS  o57: collect 的拉回清单**改为引用**同一真值(不再手写字面量)
+PASS  o57: 清理段**早于** out/ 任何写入(位置不变量)
+PASS  o71①: 代码行里**每个** Remove-Item 都 | Out-Null(违规: )
+PASS  o71②: Get-UniqueRunStamp 尾注**写明**根因与包装器名(防有人把它当噪声删掉)
+PASS  o71③: $ts 消费点有**形状 fail-closed**(数组 ⇒ exit 13; 绝不静默取一个元素接着跑)
+PASS  o73①: 失败清理**不再预置**固定名(旧四项 out/.meta+out/.progress+lock+state 已删)
+PASS  o73②: 声明产物(subject state)仍被清 —— 收窄没有把它一起关掉
+PASS  o73③: 射程打成**可观测行**(O46_CLEAN_SCOPE:) —— 否则『刻意不清』与『没清』长得一样
+PASS  o75①: 有**有墙钟的探针执行器**(常量 + WaitForExit(ms) + 超时 Kill + 124 码)
+PASS  o75②: -o BatchMode=yes 由该 helper **强制**加(不靠调用方自觉, 见 o75 注释)
+PASS  o75③: Test-RemoteReach 改走该 helper(它是四条主路 ssh 入口的共同前置闸)
+PASS  o75④: 源码写明『派发主体刻意不加墙钟』及其理由(防顺手全加 ⇒ 假全覆盖)
+PASS  o75⑤: 两条站上前置探针改走有**整体墙钟**的执行器（残面②收口）
+PASS  o75⑥: 探针命令**一个双引号都不含**（$HOME 那对引号已去掉 ⇒ 不再有引号地狱可踩）
+PASS  o72①: 采样器**自带上限**且有 reak 自停(SIGKILL 下陷阱不触发 ⇒ 这是最后一道防线)
+PASS  o72①b: reak 在采样循环的 sleep 5 **之前**(位置不变量)
+PASS  o72②: 有 HUP/TERM/EXIT 陷阱兜底杀子壳, 且陷阱体**始终 return 0**(rc 是契约字段)
+PASS  o72③: 站上脚本副本 /tmp/agent-cli-task-*.sh **按龄清**(无出口 ⇒ 腐化; 实测 B 站 101 个)
+PASS  o72④: 源码写明【为什么主 body 不自删】(防后来者照抄 T1 的 trap 自删)
+PASS  o117: 双引号 here-string 内**不得**出现【奇数个反引号 + n/f/t/b/r/v/a/0】(PS 当转义 ⇒ 注入控制字符 ⇒ 生成件坏)（危险点 0 处）
+PASS  o72⑤(行为): 采样循环**真能自停**(上限 12s ⇒ n=3 即 break; 不是'文本在就算过')
+PASS  o72⑥(行为·先验红): 带 $ ⇒ 比较成立; **裸名** ⇒ [ 报错、打不出 CMP_OK
+PASS  o67①: SPLIT_WARN **不再**断言『出网档 fan-out 可能不并行』(只看代码)
+PASS  o67②: 把条件写成**账户/站粒度**（跨站独立 key ⇒ 可并行）；实测数字随取证更新，断言只锚措辞结构
+PASS  o70①: 探针按 **pgid** 排除自己的进程组（结构性修法，不靠模式串）· **读 ops/rpc_*.py**
+PASS  o70②: **反向断言** —— 不许退回 grep -v -e grep 那种'恰好挡住'的文本巧合（它会静默排掉含 grep 的真残留）
+PASS  o76①: 有 gent-stage-* 的按龄清(目录形态 + -mtime +7 + -exec rm -rf)
+PASS  o76②: 代码里**没有**『通配删所有 agent-stage』的危险写法(会误删在飞的)
+PASS  o76③(行为): 8 天前的被删、**刚刚的保留**（= 不误删在飞的；双向）
+PASS  o77①: 唯一真值常量含 agent-out（框架保留目录不再散落各写一份）
+PASS  o77②: sync 并入的是**该常量**，且发生在 Convert-ToExcludeArgs 之前（否则不生效）
+PASS  o77③: 源码里写明了『为什么写在代码而非载体 .agentsync』(版本控制内才是真值源)
+PASS  o78①: 源码**不再**断言『已有排他派发在跑』（实测会说错持有者）
+PASS  o78①b: 拒绝分支改报**实际持有者**，且读不到时明确说不可得（不退回去猜）
+PASS  o78①c: 租约获取时写 who 旁路（Windows 文件锁**没有元数据** ⇒ 只能靠旁路文件）
+PASS  o78②: 站上 diff 过滤的正则**从常量派生**，源码里不再留第二份字面量
+PASS  o78②b: 两条派生正则**确被站上 body 调用**（常量存在 ≠ 真用上了）
+PASS  o79①: helper 重定向 stdin（否则 ssh 等 stdin EOF ⇒ 后台/批处理上下文每次必挂）
+PASS  o79②: 启动后**立即** Close() 子进程 stdin（只设 redirect 不关 = 仍永不 EOF ⇒ 白设）
+PASS  o79③: 三条对照证据留在源码里（继承=TIMEOUT / redirect+Close=179ms / 裸 ssh -n=179ms）
+PASS  o79④: 写明『为什么单发测不出来』（交互上下文 stdin 会 EOF；后台/批处理才触发）
+PASS  o80①: 有 batch verb 且落在既有 $Command 派发链里 + 进 usage 文本
+PASS  o80②: batch 用 Start-Job 机制, 且源码写明『不在本层重复造 stdin 处理』
+PASS  o80③: 输出落日志文件（源码写明不用 OS 管道收集, 防缓冲死锁）
+PASS  o80④: 每站默认并发 1（v1 只跨站并行）
+PASS  o80⑤: 单卡墙钟默认 2400s, 且超时**显式记为未完成**（绝不静默）
+PASS  o80⑥: 三条硬约束写在源码里（ADR-0004 不加脚本 / param 块加不了参数 / env 桥是权宜）
+PASS  o80⑦: >1 每站并发**显式拒绝**（不许静默按 1 跑）+ 说明『计划==现实』的钉站理由
+PASS  o80⑧: 清单支持逐卡附件 ttach=（解析 + 缺失 fail-fast + 传绝对路径进 -Attach）
+PASS  o80⑨: 汇总从 **.agent-run.json** 读真值（不是 
+un.json）+ 回落时显式标来源
+PASS  o80⑨b: src= 打出的**标签**也必须是真名（读对了但说错，仍是'没读到'的同族）
+PASS  o80⑩: 汇总**先按卡切块**（块首 = 子进程写的 marker === CARD <卡> rc=<rc> ===）
+PASS  o80⑩b: TASK_DONE/RUNSTAMP **不再取自整站 $txt**（整站取末行 = 每卡拿到末卡的值）
+PASS  o80⑩c: 两者**取自本卡的块**（$clines），且按卡取块是「取最后一个」（同卡重复行时以末次为准）
+PASS  o56①: 主路基线**不再裸列** accept-cmds(无 accept 的卡永不产出该件)
+PASS  o56①: accept-cmds 已与 accept-output **一起**条件列
+PASS  o56②: 备路基线仍**无条件声明** stderr(未被改成条件声明)
+PASS  o56②: 备路归档侧补空件(声明无条件 ⇒ 产出也必须无条件)
+PASS  t1①: 危险面判据 = 有附件 ∨ golden active(**单一来源** $leaseX, O-62/C1 上移)
+PASS  t1②: 锁模式 = 
+eadonly ∧ ¬危险面 才 shared(否则 exclusive)
+PASS  t1③: .attach 的重置**出现在 LOCK_ACQUIRED 之后**(⇒ 只在锁内)
+PASS  t1④: 落盘段早于 .attach-manifest 采样(manifest 记的是注入的字节)
+PASS  t1⑤: 附件 scp 落点 = 私有中转(不是 $W)
+PASS  t1⑥: golden 只传中转($stage/golden.tgz), 旧的 $goldenInject 已删
+PASS  t1⑦: 中转目录有**失败路径兜底**清理(且用本 run token, 不用通配)
+PASS  t1⑧: 两处附件中转脚本名带 per-run 身份(固定名 + per-run 内容 = 并发互踩)
+PASS  t1⑨: 两处中转脚本**自删**(trap EXIT, 覆盖早退路径)
+PASS  o63①: 用 [IO.File]::Open(..., CreateNew, ...) 做 create-or-fail(文档级原子)
+PASS  o63①b: 抢占**不再**用 New-Item 建目录(实测它会漏)
+PASS  o63②: 主路 + 备路**都**改调 Get-UniqueRunStamp(跨通道同判据 ⇒ 不会互撞)
+PASS  o63③: 旧 check-then-act 去重已消失(TS_DEDUP 不再出现)
+PASS  o63④: 抢占目录有**出口**(对应 runDir 已存在 或 超 7 天 ⇒ 删；防'登记无出口')
+PASS  o63⑤: 抢占物刻意**不在 agent-out 里**(证据根不放判据看不见的杂物)
+PASS  o62①: 租约为 **rwlock**(排他=FileShare.None / 共享=FileShare.Read)
+PASS  o62②: 备路站上取租约在 **staging 之前**($useStation 分支开头)
+PASS  o62③: 备路站上取不到 ⇒ **显式 REJECT**(exit 3, 与主路 LOCK_HELD 同码)
+PASS  o62④(C1): 主路取租约在 TASK sync 之前, 且 key 与备路**同格式**
+PASS  o62⑤(C1): 主路模式按危险面(有附件 ∨ golden) 决定排他/共享
+PASS  o62⑥: 危险面表达式**每通道仅一处**(全仓 2 处; 主路一份 + 备路一份)
+PASS  o62⑦(本地): 本地带附件时取租约(key=local/)且**早于** projRoot\.attach 复制
+PASS  o62⑧(回归): 备路两处租约都按危险面取模式(非硬编码排他)
+PASS  o62⑨(根因): 危险面判据在 if () **之前**(否则无附件站上 golden run 会漏挡)
+PASS  o90①: GATE_TABLE 非空且 rpc-check 映射到真命令（实测 rpc-check|py-tests）
+PASS  o90②: 未登记门禁名 ⇒ $null（fail-closed，不猜）
+PASS  o90③: 有汇总行 ⇒ ok（line=结论: PASS · 绿灯 31 · 黄灯 2 · 红灯 0）
+PASS  o90④: **无汇总行 ⇒ 不 ok**（exit 0 也可能一条断言都没跑）
+PASS  o90⑤: 空输出与纯空白 ⇒ 不 ok
+PASS  o90⑥(先验红): 只看 exit code 的桩放过 ④ ⇒ 真判据不是恒真
+PASS  o90⑦: 卡的 require-gate **真被解析**（白名单已登记）
+PASS  o90⑦b(反向): 未声明 ⇒ 空串 = **不要求**（存量卡行为不变，向后兼容）
+PASS  o90⑧: Invoke-Task 接线（调 Invoke-GateCheck 且失败 return 3）
+PASS  o90⑨: 批量侧逐项接线（fail-fast ⇒ 该行标 GATE_BLOCK，不整批崩）
+PASS  o92⓪: 评审资源目录可得（盲判模板真存在）——否则后面的断言会以误导形式失败
+PASS  o92①: Get-AssertionBlock 正例（真解析出 2 条命题）[ok=True reason=]
+PASS  o92①b: **单条**断言也必须 ok（防「1 条过、2 条红」的不对称）[ok=True reason=]
+PASS  o92②: 无 ```assertions 块 ⇒ 不可用
+PASS  o92②b: 空数组 ⇒ 不可用（防'块在但没内容'被当通过）
+PASS  o92②c: op 不在**封闭枚举** ⇒ 不可用（否则枚举形同虚设）
+PASS  o92②d: 缺 chain ⇒ 不可用（没有链就没法做步数对照）
+PASS  o92③: 盲判提示词含**命题**但**不含**原链任一步（否则=没盲）
+PASS  o92④: 不含产物正文（哨兵）且不含 {{PRODUCT}}（真读真模板，非扫文本）
+PASS  o92④b: 其余占位符**都已被替换**（防'新模板少填一个变量'静默漏）
+PASS  o92⑤: 结论一致 ∧ 步数相同 ⇒ **MATCH** [n=1 state0=MATCH]
+PASS  o92⑤b: 结论一致 ∧ 步数不同 ⇒ **STEP_GAP_OPEN**（机器**不**闭合）[state0=STEP_GAP_OPEN]
+PASS  o92⑤c: 盲判 FALSE ⇒ **CONFLICT**（必须仲裁）[state0=CONFLICT]
+PASS  o92⑤d: 盲判没返回该条 ⇒ **NO_PROBE**（**不算通过**）[state0=NO_PROBE]
+PASS  o92⑤e: 盲判 UNCERTAIN ⇒ **UNCERTAIN**（诚实优先，不算通过）[state0=UNCERTAIN]
+PASS  o92⑥: 状态集内**永不出现** STEP_GAP_CLOSED（差额步无法机器闭合）
+PASS  o92⑥b: **源码里也**没把它写成产物（防注释与实现不符）
+PASS  o92⑦: SKIPPED / REJECT / UNPARSEABLE 三条路径都**显式落状态**
+PASS  o92⑧: 卡的 review-blind **真被解析**（白名单已登记）
+PASS  o92⑧b(反向): 未声明 ⇒ 'false' = **不跑盲判**（存量卡行为不变）
+PASS  o92⑨: 接线（取命题 + 对照 + 写 lind 段）
+PASS  o92⑨b: **默认关**（门控用卡面值，不是「一上来就跑两次」）
+PASS  o92⑨c: 盲判提示词**与主判同规矩**出网（过 Resolve-ReviewPrompt，不绕门面）
+PASS  o92⑨d: lind 段**仅在跑过时**才加（关掉开关时 review.json schema 不变）
+PASS  l1-1 全绿（卡无金标）⇒ ok + green
+PASS  l1-2 金标启用且过 ⇒ green
+PASS  l1-3 金标红 ⇒ 拒（red，reason 点名 golden）
+PASS  l1-4 accept 红 ⇒ 拒（reason 点名 accept）
+PASS  l1-5 status != completed ⇒ 拒（reason 带 status 值）
+PASS  l1-6 ★**金标未启用（键缺）不是红**（防假红：把'没这道门'读成'这道门红了'）
+PASS  l1-7 记录缺 ⇒ unknown + 拒（读不到 != 已通过）
+PASS  l1-8 status 空 ⇒ unknown
+PASS  l1-9 accept 键缺 ⇒ unknown（不可当'不适用=通过'）
+PASS  l1-10 显式 AllowRed ⇒ 放行但 **verdict 仍 red**（降级 != 隐藏）
+PASS  l1-11 放行时 facts 仍如实带 status/exit_code（结论永远带标签）
+PASS  l1-12 接线：L2 里真过了 L1 门（拒 ⇒ return 5）
+PASS  l1-13 接线：L1 门在**读产物之前**（红就不把产物送出去判）
+PASS  l1-14 L1 事实写进 review.json（**两处**写点都带 ⇒ 判官失败也留档）
+PASS  l1-15 **L2 无权改写可机判**：review 自带 run 记录摘要（事后可验）
+PASS  l1-16 ★**结构护栏**：Invoke-Review 函数体内**没有**对 .agent-run.json 的写
+PASS  l1-17 卡面/命令行有**显式放行通道**（不是偷偷放行）
+PASS  cc-1 合法 finding ⇒ ok
+PASS  cc-2 单行 L7 合法
+PASS  cc-3 L7-（开放区间）合法
+PASS  cc-4 缺 path ⇒ NO_PATH
+PASS  cc-5 line_range 形态错（120-134）⇒ BAD_LINE_RANGE
+PASS  cc-6 priority 小数 ⇒ PRIORITY_NOT_INT（浮点 priority 会让排序'看起来有区别'）
+PASS  cc-7 priority 负 ⇒ PRIORITY_NEGATIVE
+PASS  cc-8 confidence 越界 1.5 ⇒ OUT_OF_RANGE
+PASS  cc-9 confidence 不是数（'high'）⇒ NOT_NUMBER
+PASS  cc-10 hit 不是布尔（'yes'）⇒ HIT_NOT_BOOL
+PASS  cc-11 ★**判官自报 agreement ⇒ 拒**（自证；分类只能由综合器算）
+PASS  cc-12 statement 空 ⇒ NO_STATEMENT
+PASS  cc-13 整体：合法 verdict + 合法 findings ⇒ ok
+PASS  cc-14 自造 verdict（looks-good）⇒ BAD_VERDICT
+PASS  cc-15 findings 空 ⇒ **合法**（但 count=0 被显式报出，不是'没问题'）
+PASS  cc-16 一条坏 ⇒ 整体 reason **点名序位**
+PASS  cc-17 ★单判官 ⇒ **只可能 unique** 且显式报 judges=1
+PASS  cc-18 两判官 · 同锚点 · 同 hit ⇒ consensus（措辞不同不影响对齐）
+PASS  cc-19 两判官 · 同锚点 · hit 相反 ⇒ disagreement
+PASS  cc-20 两判官 · 不同锚点 ⇒ 两条各自 unique
+PASS  cc-21 ★**空集不产共识**：opinions=0 且 findings 空（0/0 不许读成'没问题'）
+PASS  cc-22 判官数为 0（null 输入）⇒ judges=0（规模显式）
+PASS  cc-23 综合结果**带规模**（judges 与 opinions 都在）
+PASS  ak-1 ★对照：变体写法在【裸 Trim 口径】下**确实是两个不同键**（否则本组无对象）
+PASS  ak-2 归一化：./Docs/A.MD 与 docs\a.md（同位置）⇒ **同一个键**
+PASS  ak-3 归一化：L6-L6 与 L6（**同行集** = 同位置）⇒ 同一个键
+PASS  ak-4 ★**防过度归一化**：**不同位置**（L1 vs L2）仍**不**合并
+PASS  ak-5 ★端到端：两判官写**变体写法**（同位置同 hit）⇒ **1 锚点 · consensus · judges=2**
+PASS  ak-6 接线：Merge-JudgeFindings 的键**走** Get-AnchorKey（防'写了但没跑'）
+PASS  ak-7 ★#6 报数：同锚点 ⇒ anchors=1（与 judges=2/opinions=2 并读 ⇒ 共识**有可能**）
+PASS  ak-8 ★#6 报数：**异锚点** ⇒ anchors=2（两判官各 1 条 ⇒ 共识**结构性不可能**，区别于'两个孤例'）
+PASS  ak-9 ★#6 报数：空输入 ⇒ anchors=0（**不假装**有锚点；同 cc-21 的 0/0 纪律）
+PASS  cc-24 接线：review.json 写契约段（**两处**写点都带）
+PASS  cc-25 接线：契约段由**校验器 + 综合器**共同产出
+PASS  cc-26 提示词模板**明确禁止**判官自报分类
+PASS  cc-27 提示词模板要求 path/line_range 必填
+PASS  cc-28 ★#8 卡声明产物**在 runDir** ⇒ 取它（source=evidence-manifest.subjects）
+PASS  cc-29 ★#8 声明产物**不在 runDir** ⇒ 回退 agent-output.txt（source=fallback）
+PASS  cc-30 #8 两级回退：agent-output 也没有 ⇒ accept-output.txt
+PASS  cc-31 ★#8 三者都无 ⇒ ok=false 且 tried 逐项列出（不静默）
+PASS  cc-32 ★#8 安全边界：绝对路径 / 含 .. 的声明**驳回并登记**，不 Join 出仓
+PASS  cc-33 #8 无 evidence-manifest ⇒ 直接走回退（不报错）
+PASS  cc-34 接线：Invoke-Review 用 Resolve-ReviewProduct（不再硬编码产物名）
+PASS  cc-35 ★#3 注入：提示词带**产物相对名**，且**无未替换占位**（{{…}} 一个不剩）
+PASS  cc-36 ★#3 注入面写明相对根 = runDir（判官无从自推 ⇒ 只能由外壳喂）
+PASS  cc-37 #3 既有占位仍全部替换（PRODUCT / RUN_ID 逐字在）
+PASS  cc-38 模板已写明 path 相对根 = runDir（#3 的注入面）
+PASS  sr-1 同名 ⇒ self 且**拒**
+PASS  sr-2 ★**跨传输前缀同名** ⇒ self（归一穿透前缀）
+PASS  sr-3 ★**尾参差异**（:free）仍判 self
+PASS  sr-4 大小写与前缀差异 ⇒ self
+PASS  sr-5 不同名 ⇒ ok（放行进 L2）
+PASS  sr-6 ★producer 的 model **读不出 ⇒ 拒**（fail-closed：读不到 ≠ 不同）
+PASS  sr-7 显式 Allow ⇒ 放行但 **verdict 仍 unknown**（降级 != 隐藏）
+PASS  sr-8 显式 Allow ⇒ 放行但 **verdict 仍 self**
+PASS  sr-9 judge id 读不出 ⇒ **Allow 也不放行**（配置错误，不是'不可判'）
+PASS  sr-10 facts 带两侧原始值（可追溯）
+PASS  sr-11 接线：门在**读产物之前**且**拒码独立**（exit 8）
+PASS  sr-12 两处写点都留 self_review_guard
+PASS  sr-13 有显式放行通道（不是偷偷放行）
+PASS  sel-1 ★原选中与产出者同名 ⇒ **被排除**，自动改选
+PASS  sel-2 ★改选**跨传输档优先**（产出者本机 ⇒ 优选出网判官）
+PASS  sel-3 被排除者**点名**（可追溯，不静默）
+PASS  sel-4 产出者是出网档 ⇒ 优选**本机判官**（即 cross_tier 为真，且原选中被排除）
+PASS  sel-5 ★原选中**可用时保持不变**（尊重卡/命令行的显式选择）
+PASS  sel-6 prefer 是无效 alias ⇒ 仍能选出（不因 prefer 错而失败）
+PASS  sel-7 ★全部候选都被排除 ⇒ **ok=false**（fail-closed，不偷偷放行）
+PASS  sel-8 **可复现**（同输入两次同结果）
+PASS  sel-9 接线：**先换后拒**（换在前面，拒在后面）
+PASS  sel-10 接线：换过之后**重新过一遍**门（不是换完就算）
+PASS  sel-11 留痕：review.json 记 switched_from（未换 = 空串）
+PASS  cj-1 Count=2 ⇒ 返回 2 个 picks（排序与 Count=1 同源）
+PASS  cj-2 Count=1 与旧返回**兼容**（alias = picks[0].alias；picked 只增不改）
+PASS  cj-3 ★同 id 去重：ultra/free-1m 只算一个判官 (actual=1; picked=ultra,main)
+PASS  cj-4 候选不足 N ⇒ short=true 且 picks **如实短**（不重复凑数）
+PASS  cj-15 ★local-only ⇒ 候选池**不含出网判官**（避让不可能换到出网） alias=flash-next; rejected=ultra(档位不合规: local-only+egress) m27(与产出者同名)
+PASS  cj-16 ★compliance 缺失 ⇒ 候选被拒（fail-closed，不默认放行）
+PASS  fn-1 ★真表 lash-next 字段正确（C 站 halogen / http-local / 1M / 不出网 / all）actual=type=http-local;id=local/qwen3.8-flash-next;station=C;ctx=1048576;egress=False;compliance=all;maxtokens=16384
+PASS  fn-2 ★main 后端 = StrixFold 1214（与 lash-next 非同后端；2026-12-26 主控改指 strixfold/dsv41）(actual main='strixfold:dsv41' flash-next='c-halogen:qwen3.8-flash-next')
+PASS  fn-3 ★真表无 
+pc-v4flash（O-198 退役移除）
+PASS  fn-4 m27 保留（O-198 仅加互斥注记，非死条目）
+PASS  fn-5 ★main+flash-next（真表条目，已非同后端）Count=2 ⇒ 同时入选 2 个且 short=false (picked=main,flash-next; short=False)
+PASS  fn-6 unknown-judge 报错名单动态取自 JUDGE_TABLE（不再硬编码）
+PASS  o203-1 ★响应 model 与判官 id 同模型（local/ 判官 + halogen 前缀响应）⇒ true
+PASS  o203-2 ★实测反例：判官 local/m27-q4ks 但响应 halogen-qwen3.8-flash-next ⇒ false
+PASS  o203-3 m27 真加载（响应 m27-q4ks）⇒ true
+PASS  o203-4 响应 model 缺失 ⇒ false（fail-closed，读不到 ≠ 通过）
+PASS  o203-5 真表 m27 标 selectable=false（不进自动候选；显式 -Model 仍由响应 model 校验兜底）
+PASS  o203-6 ★selectable=false ⇒ Select-Reviewer 跳过（即使 PreferAlias=m27）picked=flash-next; rejected=m27(表内标记 selectable=false)
+PASS  o203-7 接线：Invoke-JudgeHttp 支持 -ExpectedModel 并校验（不符 throw JUDGE_MODEL_MISMATCH）
+PASS  o203-8 接线：站上直发也校验响应 model（m27 被 halogen 应答 ⇒ throw）
+PASS  o203-9 接线：http-local env 路径把判官 id 作为 -ExpectedModel 传入
+PASS  o200-1 ★9 条死 local 路由已从真 ROUTE_TABLE 清除 (剩余=)
+PASS  o200-2 真 ROUTE_TABLE 补 strixfold/dsv41（id=strixfold/dsv41 · station=A）
+PASS  o200-3 strixfold/* 判站内不出网（Get-BackendEgress ⇒ false；仍 fail-closed 对其它前缀 true）
+PASS  o200-4 下游死引用已清：ctxMax 不再含 nemotron/qwen/gpt-oss；TpBench 不再含 local/gpt-oss|local/nemotron
+PASS  cj-5 全成功 ⇒ mode=all / succeeded=2 / failed 空
+PASS  cj-6 ★部分失败 ⇒ mode=partial + failed **点名**（不得读成一致通过）
+PASS  cj-7 全失败 ⇒ mode=none / succeeded=0（空集不许读成没问题）
+PASS  cj-8 门剔除者：不计入 succeeded，但计入 failed（点名可见）
+PASS  cj-9 投影：13 键齐 + 值域直通 (actual=13; alias=a; verdict=accept)
+PASS  cj-10 投影：gate_rejected 缺键 ⇒ 默认值（status 自证没跑，不假装跑过）
+PASS  cj-11 接线：N>1 路径存在（COUNCIL 段 + 全剔除 fail-closed）
+PASS  cj-12 ★schema 不变钉：N=1 不落 judges 键（两处写点都有 judgesN -gt 1 守卫）
+PASS  cj-13 接线：judges_planned 只在 N>1 落
+PASS  cj-14 接线：盲判逐判官（blind.judges 只在 N>1 落）
+PASS  a1: 是/是/是 ⇒ D7（第一分支 B-1∨B-2 优先，压过 B-3）
+PASS  a1: 否/否/是 ⇒ D6（第二分支：仅本次派发内部质量门，如判官抽检）
+PASS  a1: ★否/否/否 ⇒ D6（**第三分支=约定归属**；ADR §3 三行灰项正是此形）
+PASS  a1: 是/否/否 ⇒ D7（B-1：需非产出方给结论，如需求方验收/跨站派发）
+PASS  a1: 否/是/否 ⇒ D7（B-2：同产物多轮往返，如多轮续聊 审→改→再审）
+PASS  a1: ★8 种取值组合**全命中**（无一落空；落空者: ）
+PASS  a1: 互斥穷尽 ⇒ D6/D7 计数 = 2/6（D7 = B-1∨B-2 为真的 3×2；D6 = 其余 1×2）
+PASS  a1: 任一键未声明 ⇒ resolved=false 且 layer 空（「没判」≠「判了且归 D6」）
+PASS  a1: 非枚举值（yes）不被当成 true ⇒ 未求值（fail-soft，不扩大取值域）
+PASS  a1: 三键经 Get-FrontMatter **解析出来**（登记进白名单生效，非「写了没人读」）
+PASS  a1: 三键与求值闭合（解析出的三键喂给求值 ⇒ 是/否/否 ⇒ D7，与 §3 B-1 行一致）
+PASS  a1: ★存量卡（无这三键）⇒ 三键缺省空串 ⇒ 求值 resolved=false（**向后兼容**，不误判归属）
+PASS  a1: 接线：$run 落 boundary 键（派发前求值随 run.json 留痕）
+PASS  a1: 接线：求值点在**派发前**（早于主路 body 的 out/.progress 写入）
+PASS  o118①: body 在循环检测段（LOOP_DETECTED + **排除空行** + LOOP_N 阈值）
+PASS  o118②: 续跑 while **必须**带 LOOP_DETECTED -eq 0 闸（检测到循环 ⇒ 不续跑; 缺闸 = 白烧 token）
+PASS  o118③: 两处**显式报** LOOP_DETECTED（.meta + executor-trace）⇒ 可审计, 不静默
+PASS  o118④(行为): 同行重复 25 次（且 30 空行被排除）⇒ LD=1 · 续跑**未跑**（RESUME_RAN=0）
+PASS  o118⑤(行为·先验红): **无**重复行 ⇒ LD=0 · 续跑**照常跑**（RESUME_RAN=1）（否则判据会把正常失败也当循环）
+PASS  o124①: local 档日志 ⇒ 实际站 = A（报告将打 A 而不是请求值）
+PASS  o124②: 出网档日志 ⇒ 实际站 = C（**另一种行名也认**）
+PASS  o124③(先验红·边界): 日志里**没有**那两行 ⇒ 返回 ''（**不可判**）—— 必须回落, 不许猜
+PASS  o124④: 同名多行（resume 重选）⇒ 取**最后一条**（= 最终实际用的站）
+PASS  o124⑤: 接线 —— 批报告用 Get-ActualStation 取实际站, 且**取不到时回落请求值**
+PASS  o124b①: host -> 站字母（A/B/C 三条**全部**可反查）
+PASS  o124b②(先验红·边界): **未知 host** ⇒ ''（不许因 Get-TargetHost 的 B 默认而误判成 B）
+PASS  o124b③: 端到端（纯函数链）—— 批行 host 经反查后**真的**成为 pref 首选
+PASS  o124b④: 接线 —— Invoke-Task-Claude 在**路由无站**时回落到 -PreferredStation（pref 回填）
+PASS  o124b⑤: 接线 —— pin 使通道**成为站上通道**（否则出网档的 pin 仍被静默丢弃）
+PASS  o124b⑥: 接线 —— claude 分支把 -hostName 反查成站并**传下去**
+PASS  o125①(先验红·缺省推导): 不带 ackend ⇒ 与旧式**逐字等价**（local-only ⇒ local；其余 ⇒ egress）
+PASS  o125②: 显式 ackend: local 在**非** local-only 档上生效（= 过分类/选链，允许）
+PASS  o125③: 显式 ackend: egress 在 local-only 档上 ⇒ **矛盾**（ok=false，不许猜）
+PASS  o125④: 显式 ackend: egress + 非 local-only 档 ⇒ 与缺省同值（egress）
+PASS  o125⑤(先验红·边界): 未知取值（拼错）⇒ fail-closed（不许静默退回推导值）
+PASS  o125⑥: 接线 —— 唯一赋值点改用该纯函数, 且 $useStation 把 $backendLocal 也算进去
+PASS  o127: 批清单解析**显式 -Encoding UTF8**（裸 Get-Content 会按 ANSI 解码 ⇒ 吞掉换行 ⇒ 0 行）
+PASS  b1①: task_id 取卡身份哈希（本仓唯一的任务标识）
+PASS  b1②: accept 每项含 criteria + criteria_hash，且哈希 = 判据文本的哈希（**可复算**）
+PASS  b1③: 两条不同判据 ⇒ 两个不同哈希（否则「固化」是恒真判据）
+PASS  b1④: golden/inputs/evidence_budget 的**子键键在**（摘要逐字给出的键，值可为空）
+PASS  b1⑤: gaps 如实报出本仓**不提供真值**的三项
+PASS  b1⑥(先验红·空 accept): 无判据的卡 ⇒ accept 为空表（判据会因此拒 ⇒ 非恒真）
+PASS  b1⑦: 空白判据串被跳过（不产生 criteria_hash 空哈希的假条目）
+PASS  b1⑧: 接线 —— P0 立契在 Invoke-Task 内，且**调判据本体**（外壳不重写判据）
+PASS  b1⑨: 接线 —— P0 块内**唯一的 return 是硬拒守卫**（★ 2026-10-13 晚 TC 已转；不再是'整块不阻断'）
+PASS  b2①: RunReport 取到**真值**的五项（run_id/artifact{digest,size}/inputs_digest/exit_code/usage）
+PASS  b2②(★红线): RunReport **不含 verdict**（产出方不得自评 —— 契约 §1.1 的 ★）
+PASS  b2③: gaps 如实报出**无读数项**（★ 2026-10-13 D3/D4 后 = attempt/decisions；evidence 已接线）
+PASS  b2④: RunReport 顶层**恰**八键（摘要逐字；多一个少一个都算漂）
+PASS  b2⑤: 相序列 —— L2 跑过 ⇒ 走 sem_verified；**没跑 ⇒ 跳过**（P4b 可选）
+PASS  b2⑥: 终态 = ccepted **iff L1=green**（L2 是 advisory ⇒ **不翻转**终态）
+PASS  b2⑦(★非法跳自证): 相序列**从不**跳过 mech_verified（跳过 L1 = 红线 2 违规）
+PASS  b2⑧: Verdict.verdict = **整数**（exit code；★ 不是判官四值 —— 值类型即切分）
+PASS  b2⑨: phase/recorded_at/seq 在；l1_results = **原文照收**（复算凭据未丢）
+PASS  b2⑩: l2_marks **可选** —— 传则有键、不传则**键不存在**（不是 null 占位）
+PASS  b2⑪(如实): gaps 含 seq（上游未给其语义 ⇒ 本仓自定**快照语义恒 1**；仍如实标出**非上游真值**）
+PASS  b2⑫: 接线 —— P3 在**两处** .agent-run.json 写出点（主路 + claude 备路）
+PASS  b2⑬: 接线 —— P5 在**两处** review 写出点，且 L2 没跑时**如实**传 -L2Ran false
+PASS  b2⑭: 接线 —— 三个判据入口都被调（envelope / block / transition **各至少一处**）
+PASS  b2⑮(先验红·同源对照): 加 erdict 的副本 与 真产物 **不同**（b2② 非恒真）
+PASS  b3①: 唯一真值 —— 活跃态谓词**只定义一次**，两处 body 插值**同一变量**（不各写一份词表）
+PASS  b3②(★主判据): 孤儿判据**不再逐字比** legacy 词，改用活跃态谓词，且**两处都改**
+PASS  b3③: 两个写入相各有**唯一真值来源**（P1 在 lock 函数 / P2 在任务体，各捕获一次局部名）
+PASS  b3④(★词汇守恒): 写入侧**不再产出** legacy 词 
+unning；两个契约相各**恰一个**写入点
+PASS  b3⑤(★legacy 可读): 活跃态集合**含** 
+unning ⇒ 残留 state 件的孤儿回收不会静默失效
+PASS  b3⑥(★红线 1): 站上状态件**从不**写 D7 终态 —— 完成信号权只在主控站（产出方不得自评）
+PASS  b3⑦: 两个**非契约词**仍在（锁释放 / 孤儿回收 = 生命周期，**不是**相）
+PASS  b3⑧(先验红·同源对照): b3④ 那条**真的在看** —— 同串放进样本里计数为 1，而真源件为 0
+PASS  b3⑨: 接线 —— 备路（claude 本地路）也落 P2 词，并**就地标注 PRM 冲突**（不静默放过）
+PASS  adr17①: 8 条规则全部返回 $false（默认全关 ⇒ 与改造前等价）
+PASS  adr17②: 开关点**唯一**（Resolve-D7RuleEnforce 定义恰 1 处）
+PASS  adr17③: 6 处灰度点**全部**受制于开关（键名各异、非同一键复用）
+PASS  adr17④(先验红): 未知规则名 ⇒ throw（fail-closed，不静默当 $false）
+PASS  adr17⑤(同源对照): 合法键**不** throw（否则 ④ 恒真）
+PASS  adr17⑥: G-3 退场标记在源码里（8 键全 $true ⇒ 删本函数，删则本行一并消失）
+PASS  adr17⑦(受控变异): 翻 I6 键 ⇒ 该键返 $true，其余 7 键仍 $false（键可独立翻）
+PASS  adr17⑧(通道): 6 条规则**各含**硬拒分支（按名点名）+ throw 出现 ≥5 处
+PASS  adr17⑨(P-1): I6 的 decision **三态化**（reject / undecidable 不再压成 not-pass）
+PASS  adr17⑩(P-2): 读数落盘 d7-guards.json（schema + guards 逐键可回看）
+PASS  adr17⑪(负向): 目录不存在 ⇒ 静默跳过、不创建（零副作用）
+PASS  b3⑩: Resolve-D7Hosts 三态 —— 站空 ⇒ 产出==裁决（本地跑=同机）· 站 A/B ⇒ 产出=站 host · 站 Z ⇒ 产出=''（不可判）
+PASS  b3⑪(★不堆在 P5 · 主判据): 四条 --d7-block **各恰一处**调用点（I1 事件流写点 / I6 决策点 / PRM·PRW 角色动作点）
+PASS  b3⑫: I-1 判据在**重试循环之前** ⇒ 只跑一次（放进循环会让重试次数变成判据调用次数）
+PASS  b3⑬: PRH 两侧事实落在**两处** .agent-run.json 写出点（主路 + claude 备路，同一实现）
+PASS  b3⑭: --d7-host-sep 已接 + **自家先判空**（argv 空值不可表达 ⇒ 不许把空串交给 CLI）+ 三态分支齐
+PASS  b3⑮(先验红·同源对照): 四条分支产出**互不相同**（含 'Z' ⇒ ''）⇒ b3⑩ 非恒真（恒真桩会三态同值）
+PASS  b3⑯(★真缺陷①): JSON 入参**按入口分形态** —— --d7-envelope 收位置参数 / --d7-block 收 --d7-ctx，且未知入口 throw
+PASS  b3⑰(★真缺陷②): 末行提取**空管道安全** —— .Trim() 不许与 [string](...) 同表达式（PS 把方法落在内部管道上）
+PASS  b3⑱(先验红·同源对照): 旧写法在空管道上**当场抛**（b3⑰ 非恒真；恒真的断言在这里会红）
+PASS  b3⑲(★真缺陷③): 无读数列表填空 = **空数组**（
+ull 会被判据当场拒）；★ D3 后 evidence 有真值、归 d7w 管
+PASS  d7w①(D1 口径): 无 golden ⇒ golden.checksum **不进 gaps**（不适用 ≠ 缺口）；evidence_budget 未声明 ⇒ 仍报
+PASS  d7w②(先验红·同源对照): **旧口径**（无条件按空 checksum 报）在①样本上必为真、而新口径不入列 ⇒ 判据有对象
+PASS  d7w③(D1): 有 golden 且 checksum 已固化 ⇒ 不进 gaps，且值**逐字=传入值**
+PASS  d7w④(D2): 卡声明 evidence-budget ⇒ 不进 gaps（原样透传，值可复读）
+PASS  d7w⑤(D4): ttempt —— 传 ≥1 ⇒ 真值且不进 gaps；缺/0 ⇒ $null 且仍报
+PASS  d7w⑥(D3): evidence[] —— content_digest 非空 ⇒ 恰一件 {anchor,digest}（**是数组**，不摊平）；空 ⇒ 空表 + gap
+PASS  b3⑳(★O-139 甲·主判据): Verdict 段在**两处**写盘点**之前**注入（一次写盘；旧实现是写盘后才跑）
+PASS  b3㉑(★O-139 甲): 组装点**只有一个**（New-Verdict 仅在 Get-D7Adjudication 内被调），且段**逐字取既有事实**
+PASS  b3㉓(★O-140 主判据): 三态不可混 —— 已在链内 ⇒ true · 不在 ⇒ false · 链件缺/无 entries ⇒ **不可判(null)**
+PASS  b3㉔(★fail-closed): 外壳对**不可判**按「已入链」处理 —— 条件必须是 -ne $false（含 $null）
+PASS  b3㉕(★顺序承重): 入链拦在**幂等守卫之后**（那个守卫不写盘 ⇒ 不该被拦）
+PASS  b3㉖: 显式通道**降级但留痕** —— --allow-after-chain 写进 review.json（**两处**写点各一）
+PASS  b3㉗(先验红·同源对照): 恒 false 桩在「已在链内」样本上给出 false ⇒ b3㉓ 非恒真
+PASS  b3㉘(★主判据): 两分正确 —— TC 的 constraints 与 RR 的 decisions 归 **boundary**（永久不补）
+PASS  b3㉙(★fail-closed): **未登记的 gap 名 ⇒ unknown**，不许静默当成 open（那会高估「可清」）
+PASS  b3㉚: 表**非空且只有两个值**（防空表 ⇒ 全落 unknown 的假绿；也防将来有人加第三个类而不说清）
+PASS  b3㉛(★接线): 分类**只在一处**（唯一汇报壳），且分类行明示「不计入转硬拒门槛」
+PASS  b3㉝(★口径自证): PS 引用语义成立 —— 被调方写 sink，**调用方看得见**（否则全部落点是空的假绿）
+PASS  b3㉞(★类型坑): sink 形参必须是 IDictionary —— [ordered]@{} **不是** [hashtable]（写错会绑定失败）
+PASS  b3㉟(★记录点齐): 九台判据各有一处入 sink（transition 记两键 + RL2/RL1/PRM/PRW/PRH + 信封·I6 由汇报壳记）
+PASS  b3㊱(★假绿防护): 报「跑完了」的 completed 标记**只在函数末尾** ⇒ 聚合能分开「没跑」与「跑了且全 ok」
+PASS  b3㊲(★接线两处 + 顺序承重): 每处都是 sink → 注入 → 写盘（先注入后填充 = 空落盘，只计数会假绿）
+PASS  b3㊳(先验红·同源对照): **错顺序**样本上 sink < 注入 为假 ⇒ b3㊲ 非恒真
+PASS  b3㊴(★两处写点 + 顺序): 主路与 claude 备路**都**落 d7_guard，且**都在写盘之前**（先落键后写盘）
+PASS  b3㊵(★顺序承重·主判据): P3 报数**挪到了写盘之前**（旧位置在写盘之后 ⇒ RUNREPORT.* 赶不上）
+PASS  b3㊶(★P0 与 I1 入 sink): P0 的 CONTRACT.*（经汇报壳 -GuardSink ）与 I1（经 Add-LedgerLine）都记
+PASS  b3㊷(★备路带上 P0): Add-LedgerLine 与 Invoke-Task-Claude **都**收 sink ⇒ 备路 run 记录含 CONTRACT.*
+PASS  b3㊸(先验红·同源对照): **写盘后才落键**样本上 键 < 写盘 为假 ⇒ b3㊴ 非恒真
+PASS  b3㉜(先验红·同源对照): 恒 open 桩把 constraints 也说成 open ⇒ b3㉘ 非恒真
+PASS  b3㉒(先验红·同源对照): **旧顺序**样本上同一条判据为假（b3⑳ 非恒真）
+PASS  b3㊹(★唯一真值表): EV_FILES 恰一条 .d7-phases.txt / pull='batch'（两处枚举漂移会当场红）
+PASS  b3㊺(★主判据): 三个**活性**写点齐（claimed/executing/终态）· 同一文件名表达式 · 全部 best-effort
+PASS  b3㊻: 归档搬移**恰一行**（.d7-phases.txt → d7-phases.txt；漏搬 = 文件烂在 TEMP）
+PASS  b3㊼(★防噪声): subjects 声明 **ephemeral**（早失败路径可缺席 ⇒ 不假报 missing-artifact）
+PASS  b3㊽(★红线 1 + 先验红·同源对照): 流水**从不**写 D7 终态（accepted/rejected）；活性判据**非恒真**
+PASS  b3㊾(★开关·主判据): **VD/TC/RR 三信封全转** · 未登记 ⇒ false（fail-closed）
+PASS  b3㊿(★接线): 两处 review 写出点**各恰一处**硬拒检查（VD）· TC 拒派发 call-site 恰一处 · 且恒 return 3
+PASS  b3-51(★顺序承重: 拒收=不写盘): 两处检查都在各自 Get-D7Adjudication **之后**、写盘 **之前**
+PASS  b3-52(先验红·同源对照): 恒 false 桩 ⇒ 非真；且**写盘在前**样本上 51 的顺序判据为假
+PASS  O141-split①: 2 片/3 站/1 腿 ⇒ ok、容量 3、映射 A,B
+PASS  O141-split②: 3 片/3 站 ⇒ ok（恰好满 ⇒ 边界含等号）
+PASS  O141-split③(先验红·同源对照): 4 片/3 站/legs=1 ⇒ **not ok**（容量 3）
+PASS  O141-split④: 同 4 片/legs=2 ⇒ ok、容量 6（腿乘进去了 ⇒ ③ 非恒真）
+PASS  O141-split⑤(回归): 池=2 站 ⇒ 4 片映射 A,B,A,B（**不得**按字面量 3 错位）
+PASS  O141-split⑥(边界): 空池 ⇒ not ok、容量 0、不崩
+PASS  O141-split⑦(边界): 0 片 ⇒ ok、映射为空
+PASS  O141-split⑧(边界): legs=0 ⇒ 归一为 1（容量 3、3 片 ok）
+PASS  O141-split⑨(结构): Invoke-SplitTask 内无字面「% 3」（映射必须经 Get-SplitDispatchPlan）
+PASS  O147-egress①(按计数排): 计数 0/5/2 ⇒ 序 A,C,B（**用得少在前**）
+PASS  O147-egress②(先验红·同源对照): 同一组站、**只换计数** ⇒ 序必须翻转（① 非恒真）
+PASS  O147-egress③(并列稳定): 三站同计数 ⇒ 保持站池稳定序 A,B,C（不额外轮转）
+PASS  O147-egress④(fail-closed): 计数读不到 ⇒ **按站轮转**、从 B 之后起 = C,A,B（**绝不退回只吃 B**）
+PASS  O147-egress⑤(同源对照): ④ 的首选 ≠ B（证「不退回只吃 B」非恒真）
+PASS  O147-egress⑥(fail-closed·缺键): 缺一个站的计数 ⇒ **判不了** ⇒ 退回轮转（不得按半个计数排）
+PASS  O147-egress⑦(边界): 空站池 ⇒ @()（无候选 ⇒ 调用方须 fail-closed，不得本地代跑）
+PASS  O147-egress⑧(状态件 round-trip): C×2 + A×1 ⇒ **全站键齐**(C=2/A=1/B=0)、last_used=A
+PASS  O147-egress⑨(状态件 ⇒ 喂排序): 该 counts（B 最少）⇒ 候选首站 = B（依据真的接上了）
+PASS  O147-egress⑩(fail-closed): 不存在的状态件 ⇒ $null（判不了 ⇒ 调用方退轮转，**绝不只吃 B**）
+PASS  O147-egress⑪(清单一致性): EGRESS_MULTI_ALIASES 每个别名都在真表里、且都是出网
+PASS  O147-egress⑫(结构): Invoke-Task 内**真的调** Get-EgressStationCandidates（接线不得被摘掉）
+PASS  X1-egress⑬(形状 · X1′=甲 全量): 五键齐 + 键序 == alias,basis,candidates,chosen,route_station
+PASS  X1-egress⑭(值直通): alias/route_station/chosen/basis 原样 + candidates 实名数组
+PASS  X1-egress⑮(先验红·同源对照): 同一别名、**只换依据** ⇒ basis 与 chosen **必须不同**（⑭ 非恒真）
+PASS  X1-egress⑯(边界): 候选里的 $null/空串被剔除（只留实名站）；空候选 ⇒ 空数组
+PASS  X1-egress⑰(★两处写点 + 顺序承重): 注入段**恰 2 处**(主路 + claude 备路) · 写盘恰 2 处 · 每处都 **注入 < 写盘**
+PASS  X1-egress⑱(★防「只落一处」): 注入点分处文件两端(主路在前、备路在后) ⇒ 不是同一处被数两遍
+PASS  X1-egress⑲(先验红·同源对照): **写盘后**才注入的样本上「注入 < 写盘」为假 ⇒ ⑰ 非恒真
+PASS  X1-egress⑳(结构): 主路与备路**各**恰一处调 New-EgressPick（接线不得被摘掉）
+PASS  R7-degrade①(形状): 六键齐 + 键序 == alias,base_basis,from,probe,reason,to
+PASS  R7-degrade②(值直通 · 不加工成结论): alias/from/to/依据/原因 原样；probe 保持**原始读数**
+PASS  R7-degrade③(先验红·同源对照): 同一别名、**只换** from/依据/读数 ⇒ 三值必须不同（② 非恒真）
+PASS  R7-degrade④(结构): Invoke-Task 内**恰一处**调出网探针（接线不得被摘掉）
+PASS  R7-degrade⑤(结构 · 边界(ii)): 探针调用点落在 if(EGRESS_MULTI_ALIASES -contains $m) 块内
+PASS  R7-degrade⑥(结构 · 边界(iv)): 恰一处建降级段 · 落在同一 if 块内 · -To 是字面量 'B'（不走候选序）
+PASS  R7-degrade⑥b(先验红·同源对照): -To 走候选序的样本上「是字面量 'B'」为假 ⇒ ⑥ 非恒真
+PASS  R7-degrade⑦(★顺序承重): 降级段**恰 1 处**注入（只走 opencode 主路）· 写盘恰 2 处 · **注入 < 主路写盘**
+PASS  R7-degrade⑧(先验红·同源对照): 写盘后才注入的样本上「注入 < 写盘」为假 ⇒ ⑦ 非恒真
+PASS  R7-degrade⑨(结构): 探针函数恰 1 处定义，且**真的**走 Invoke-CappedSsh（有墙钟；不是空壳）
+PASS  O141-join①(解析): subject=<X> | <task> ⇒ 两段正确切开
+PASS  O141-join②(附加式): 无前缀 ⇒ subject 为空、task 保留原文（**不推断**）
+PASS  O141-join③(先验红·同源对照): 两条输入产出不同 ⇒ ① 非恒真（恒量桩会两值同）
+PASS  O141-join④: 主体各异 ⇒ 无同主体组 · status=ok · declared=2（**不发明
+PASS  O141-join⑤(★主判据): 同主体 ×2 ⇒ **同主体组报出**（潜在冲突，只报不裁）
+PASS  O141-join⑥(★fail-closed 不变量): 有未声明 ⇒ status='undeclared'（**绝不许当作「无冲突」**）
+PASS  O141-join⑦(先验红·同源对照): 恒 ok 桩在 ⑥ 的输入上**必为假** ⇒ fail-closed 判据有对象
+PASS  O141-join⑧(接线·主控侧): SPLIT_JOIN 恰一处打印 + join.json 恰一处写盘 + Resolve-SplitJoin 恰一处真调用
+PASS  O141-join⑨(接线·片卡声明): 分片卡生成处用了 Expand-DecomposeSubject（恰一处）且 subject 落进片卡文本
+PASS  NEEDS①(解析): subject=/needs= 两前缀 ⇒ 三段正确切开
+PASS  NEEDS②(解析·附加式): 只带 needs ⇒ subject 空、needs 有值、task 保留原文
+PASS  ★NEEDS③(向后兼容·逐字): 旧 subject=X | task ⇒ subject/task 与旧实现逐字相同 · needs 空
+PASS  ★NEEDS④(向后兼容·逐字): 裸字符串 ⇒ subject 空 · task 原文 · needs 空
+PASS  ★NEEDS⑤(向后兼容·同键只解析一次): 第二个 subject= 归 task（保旧语义）
+PASS  ★NEEDS⑥(向后兼容·task 含裸 |): task 里的 | 不失真（旧行为保留）
+PASS  NEEDS⑦(校验·正例): 引用可达 ⇒ ok · with_needs=1 · 恰一条边
+PASS  NEEDS⑧(校验·★反例 悬空): 引用未声明主体 ⇒ !ok · dangling 恰 1
+PASS  NEEDS⑨(校验·★反例 自指): needs 指自己 ⇒ !ok · selfref 恰 1
+PASS  NEEDS⑩(校验·★反例 环): A→B→A ⇒ !ok · cycle 非空
+PASS  NEEDS⑪(校验·★反例 歧义): 被引用主体由两片声明 ⇒ !ok · ambiguous 恰 1（与 join「只报出」立场不同）
+PASS  ★NEEDS⑫(先验红·同源对照): 恒 ok 桩在 ⑧ 的输入上为真 ⇒ 真判据能判红、绝不恒真
+PASS  NEEDS⑬(接线): 校验调用在 · 打印 SPLIT_NEEDS · join.json 增记 needs_graph 且标『派生非真值』
+PASS  ★NEEDS⑭(接线·★顺序不变量): 
+eeds 校验 **早于** 首个 Start-Process（最便宜的失败点）
+PASS  ★NEEDS⑮(接线·★前缀不落片正文): 片卡任务取自**已剥前缀**的 $shardSpec.task（承吃狗粮复审 a-prefix）
+PASS  O161①(父侧接线): Invoke-SplitTask 在派发前把 REPO_ROOT 经 env 传下去
+PASS  O161②(子侧优先·向后兼容): REPO_ROOT 解析**优先取 env**（无 env ⇒ 回退旧算法，常规调用零变化）
+PASS  ★O161③(接线·★顺序): env 赋值 **早于** 首个 Start-Process（否则子进程拿不到）
+PASS  O151①(结构): Invoke-Judge 恰一处（下面所有断言都锚在这一段源文本上）
+PASS  O151②(取段): 能切出 http-local 分支（切不出 ⇒ 下面断言会退化成**空判**）
+PASS  O151③(★接线): http-local 分支**读** judge['station']（该字段此前声明却无人读 = 假防线）
+PASS  O151④(★判序·兼容): env 覆盖在站上直发**之前**（否则 env 形同虚设）
+PASS  O151⑤(兼容): env 那条路**仍然调用**主控侧 Invoke-JudgeHttp（隧道派不失效）
+PASS  O151⑥(★fail-closed): station 缺 ⇒ **throw**（不猜站；猜站会把'打错站'变静默错）
+PASS  O151⑦(结构): Invoke-JudgeHttpOnStation 恰一处，且**调用**既有 Invoke-RemoteCapture（不新造通道）
+PASS  O151⑧: 站上基址取自**具名常量**（函数体内不出现第二份 loopback 字面）
+PASS  O151⑨: 常量 = loopback 引擎面，且注释**指向真值源** inventory/ports.yaml（不造第二份真值）
+PASS  O151⑩(先验红·同源对照): 旧版（env-only）在 ③④ 上**必为假**（同源对照 ⇒ 两条断言非恒真）
+PASS  O154①(结构): Invoke-Task 恰一处（下面锚在这一段源文本上）
+PASS  O154②(取段): 能切出含 $evGcCmd 的那个 here-string（切不出 ⇒ ③④ 退化成**空判**）
+PASS  O154③(★护栏): $evGcCmd 出现处**其前反引号个数必须全为奇数**（裸 $ ⇒ 二次插值 ⇒ 站上脚本零执行）
+PASS  O154④(先验红·同源对照): 旧写法在该判据下**必被标红** ⇒ ③ 非恒真
+PASS  O157①: usage 的 review 开关**逐个**都【已声明 + 已传】(共 4 个; 缺 = )
+PASS  O157②(先验红·同源对照): 摘掉一处传参 ⇒ 同一条判据**必被判红** ⇒ ① 非恒真
+PASS  PROJ①: 硬编码 $PROJECTS 字面量**已收干净**（@{ paper =  不再出现）⇒ 单一真值
+PASS  PROJ②: 载入块在（唯一读路 = 判据侧 --list-projects，外壳不自己解析 YAML）
+PASS  PROJ③: 载入块**晚于** $Script:REPO_ROOT（否则 Join-Path 无根）· 且 fail-closed（不回退硬编码）
+PASS  evm-pull①: 共享函数 Invoke-EvmStatePull 存在（唯一实现点）
+PASS  evm-pull②: 主路/备路**各**恰一处调 Invoke-EvmStatePull（实测 1+1）
+PASS  evm-pull③: 主路段**不再内联**远端枚举（==CAND== 已抽走 ⇒ 无第二份实现）
+EVM_STATE_GLOB: subject 'glob-probe' out/*.txt -> out/new.txt
+EVM_STATE: pulled=1 rejected=0
+PASS  evm-pull④(行为·窗口内恰 1): pulled=1 且以 path 落盘、内容 = 窗口那件
+EVM_STATE_GLOB: subject 'glob-probe' out/*.txt -> out/only.txt
+EVM_STATE: pulled=1 rejected=0
+PASS  evm-pull⑤(行为·窗口 0 且候选恰 1): 取唯一候选（旧语义保留）
+EVM_STATE_REJECT: subject 'glob-probe' state=[out/*.txt] 产物非唯一（窗口内 0 个 / 候选 2 个，要求恰 1）
+EVM_STATE: pulled=0 rejected=1
+PASS  evm-pull⑥(行为·窗口 0 候选 2): rejected=1 且**不落盘**
+EVM_STATE_REJECT: subject 'glob-probe' state=[out/*.txt] 产物非唯一（窗口内 2 个 / 候选 2 个，要求恰 1）
+EVM_STATE: pulled=0 rejected=1
+PASS  evm-pull⑦(行为·窗口内 2): rejected=1 且**不落盘**
+EVM_STATE_REJECT: subject 'bad' state=[tmp/x.txt] path=[x.txt] 原因=not-out-prefix
+EVM_STATE: pulled=0 rejected=1
+PASS  evm-pull⑧(行为·白名单接线): 非 out/ 前缀 ⇒ rejected=1 且不落盘
+PASS  d7-attempt①(结构): 全部 New-RunReport 调用都传 -Attempt（共 2 处；缺 0 处）
+PASS  g165①(结构): $judgeRoot 恰好一处赋值（实测 1）
+PASS  g165②(结构): 全部 Invoke-LocalBashCmd 用 -cwd $judgeRoot（共 2 处；非 judgeRoot 0 处）
+PASS  g165③(结构): 备路站上有 accept 脚本生成点（防只改本地支）
+PASS  g166①(结构): golden 不再注入 scratch（Join-Path $scratch '.golden' 已消失）
+PASS  g166②(结构): 备路站上有 golden 脚本生成点
+PASS  g166③(结构): 本地 golden 失败输出含 GOLDEN_FAIL rc=
+PASS  g167①(结构): 主路 accept 体含 STALE_PRODUCT 前置判据
+PASS  g167②(结构): 备路本地/站上 accept 含 STALE_PRODUCT
+PASS  g168①(结构): 站上 claude 本地模式含 ctx fail-fast
+PASS  g168②(结构): rc=14 fail-fast 不触发 resume
+PASS  g170①(行为): glob subject ⇒ glob=1/src=out/*.txt；非 glob ⇒ glob=0/src=out/v4-evidence.txt
+PASS  g170④(结构): glob-probe 卡 accept 用窗口（find ... -newer .run-marker）
+PASS  g165-4(行为): 站上 accept 脚本可解析/通过/落 PWD + ACCEPT_OK=1
+PASS  g165-5(行为): 缺产物 ⇒ rc=1 + ACCEPT_OK=0（失败闭合）
+PASS  g170②(行为): glob 窗口（旧件+新件）⇒ 恰 1 ⇒ ACCEPT_OK=1
+PASS  g170③(行为): glob 窗口 0 ⇒ STALE_PRODUCT + ACCEPT_OK=0
+PASS  g166-4(行为): 站上 golden 脚本在 judgeRoot 通过（PWD + SMOKE_GOLDEN_OK + ACCEPT_GOLDEN_OK=1）
+PASS  g166-5(行为): 篡改 ⇒ rc=91 + GOLDEN_TAMPERED + ACCEPT_GOLDEN_OK=0
+PASS  d167(结构): worker 入口版本两处逐值一致（ps=1 sh=1）
+PASS  d167(结构): worker 入口被 Invoke-RemoteScript 以固定名调用（版本门 + 消费点接线）
+PASS  d171(结构): 台账路径由 Resolve-LedgerPath 决定（默认关 + 两处写点都走它）
+PASS  d171(结构): 分租户首写先建父目录（Add-LedgerLine 不得因目录缺失丢首条）
+PASS  d171(结构): 内核只读聚合单文件 + 租户目录（cluster_agent 有 AGENT_LEDGER_DIR/_agent_ledger_files）
+PASS  d172(结构): review 在判官调用前套租户独立性门（env 桥 + exit 8 + 无 override）
+PASS  d172(结构): 两处 review 产物都按 CrossTenant 选路径 + adjudicator 段留档（2 处）
+PASS  d172(行为): 未声明裁决方租户 ⇒ legacy 放行（默认关）
+PASS  d172(行为): 裁决方 = 产出方 ⇒ self 拒（自产出方不得自裁）
+PASS  d172(行为): 租户名大小写不同仍判同一租户（self）
+PASS  d172(行为): 跨租户 ⇒ ok
+PASS  d172(行为): 产出方读不出 ⇒ fail-closed（unknown 拒）
+PASS  d172(行为): 默认写 runDir/review.json（逐字不变）
+PASS  d172(行为): 跨租户写内核区（不写租户 runDir）
+PASS  perm⑨: ConvertTo-CanonicalJson 存在
+PASS  perm⑨: ConvertTo-JsonEscapedString 存在
+PASS  perm⑨: New-ManifestEntry 存在
+PASS  perm⑨: Get-InputHash 存在
+PASS  perm⑨: Get-JudgeCapability 存在
+PASS  perm⑨: Get-NormalizedModelId 存在
+PASS  perm⑨: Get-JudgeTrimProfile 存在
+PASS  perm⑨: Test-Perm1Product 存在
+PASS  perm⑨: Test-Perm2Capability 存在
+PASS  perm⑨: Test-Perm3Input 存在
+PASS  perm⑨: Test-Perm4Loaded 存在
+PASS  perm⑨: Get-PermissionSection 存在
+PASS  perm⑨: ConvertTo-AssertionBlockText 存在
+PASS  perm⑨: Resolve-LoadedMatch 存在
+PASS  perm⑨: full ⇒ truncated=false ∧ judge=orig
+PASS  perm⑨: head+tail ⇒ truncated=true ∧ judge≥40000
+PASS  perm⑨: card ⇒ truncated=false ∧ judge=投影长
+PASS  perm⑨: assertions ⇒ judge=orig
+PASS  perm⑨: hash 稳定且 sha256 形
+PASS  perm⑨: 改 1 字节 ⇒ hash 变
+PASS  perm⑨: 空 manifest ⇒ empty/无 hash
+PASS  perm⑨: PERM-1 同哈希 pass
+PASS  perm⑨: PERM-1 异哈希 fail
+PASS  perm⑨: PERM-1 空 before unknown
+PASS  perm⑨: PERM-1 空 after unknown
+PASS  perm⑨: PERM-2 http/none/na pass
+PASS  perm⑨: PERM-2 cli/true/hash pass
+PASS  perm⑨: PERM-2 cli/false fail
+PASS  perm⑨: PERM-2 cli/true/空 hash unknown
+PASS  perm⑨: PERM-2 none/true unknown
+PASS  perm⑨: PERM-2 非法 tools unknown
+PASS  perm⑨: PERM-3 合法 manifest pass
+PASS  perm⑨: PERM-3 记录 hash 不符 fail
+PASS  perm⑨: PERM-3 非法 role fail
+PASS  perm⑨: PERM-3 非法 projection fail
+PASS  perm⑨: PERM-3 截断不自洽 fail
+PASS  perm⑨: PERM-3 card 1500/1100 pass（N1 回归钉）
+PASS  perm⑨: PERM-3 card judge>orig fail
+PASS  perm⑨: PERM-3 product 超长未截断 fail（RULE-5 #3）
+PASS  perm⑨: PERM-3 empty+hash fail
+PASS  perm⑨: PERM-3 empty 无 hash pass
+PASS  perm⑨: PERM-3 盲判行 pass
+PASS  perm⑨: PERM-3 盲判双条 fail
+PASS  perm⑨: PERM-3 盲判 hash 不符 fail
+PASS  perm⑨: 断言块文本 = 冻结 4 键 JSON 数组（Round2 #R1）
+PASS  perm⑨: 断言块文本与对象属性顺序无关（Round2 #R2）
+PASS  perm⑨: 断言块文本忽略 chain（Round2 #R3）
+PASS  perm⑨: 断言块文本转义引号（Round2 #R4）
+PASS  perm⑨: 断言块文本空输入 = []（Round2 #R5）
+PASS  perm⑨: 断言块文本可作 blindHash 输入复算（Round2 #R6）
+PASS  perm⑨(Round4#1): PERM-4 已加载 + 同名 ⇒ exact
+PASS  perm⑨(Round4#2): PERM-4 loaded=false **不算**已加载 ⇒ none
+PASS  perm⑨(Round4#3): PERM-4 缺 loaded 字段 ⇒ none（U-5 不猜）
+PASS  perm⑨(Round4#4): PERM-4 后缀匹配 ⇒ suffix
+PASS  perm⑨(Round4#5): PERM-4 无快照 ⇒ none
+PASS  perm⑨(Round4#6): PERM-4 id 不匹配 ⇒ none
+PASS  perm⑨(Round4#7): PERM-4 混合列表里未加载的同名条目不算 ⇒ none
+PASS  perm⑨(Round4#8): PERM-4 空判官 id ⇒ none
+PASS  perm⑨(Round4#9): ★ConvertFrom-Json 快照（PSCustomObject）已加载 + local/ 判官 id ⇒ suffix
+PASS  perm⑨(Round4#10): ConvertFrom-Json 快照 loaded=false ⇒ none
+PASS  o199-1 接线：Invoke-Judge local 分支临时降 EAP=Continue 包住 native opencode 调用
+PASS  perm⑨(Round3): Invoke-Review 恰一处（下面锚在这段源文本上）
+PASS  perm⑨(Round3#1): 盲判落盘以 $blindManifest 为守卫（SKIPPED 不落空 manifest）
+PASS  perm⑨(Round3#2): 盲判段声明 input_scope（覆盖面：assertions + card(task,body)）
+PASS  perm⑨(Round3#3): 盲判段记 prompt_sha256（判官输入全文可复算）
+PASS  perm⑨(Round3#4): prompt_sha256 取 scrub **后**文本（$brp['prompt']，非 $blindPrompt 原串）
+PASS  perm⑨(Round3#5): 不再有裸 if ($blindSection) { $blindSection['input_manifest'] 形态（旧写法）
+PASS  perm⑨(Round5#1): 可选哈希存在文件 ⇒ sha256 原字节口径
+PASS  perm⑨(Round5#2): 产物消失 ⇒ 空哈希（不抛异常，PERM-1 可落 unknown）
+PASS  perm⑨(Round5#3): 两条写盘路的 after 哈希均走可选封装（不再裸 Get-FileHash）
+PASS  perm⑨(Round5#4): 盲判 prompt_sha256 仅在 action=send 时写（REJECT 不冒充已发送）
+PASS  perm⑨(Round5#5): PERM 结果不参与退出码（失败路仍只按 callCode，正常路仍 return 0）
+PASS  perm⑨(Round6#1): Get-Content $reviewPath 全函数恰一处（仅幂等分支；写盘路不读旧文件拼接）
+PASS  perm⑨(Round6#2): 两条写盘路的 review 均全新 [ordered] 构造（覆盖 = 整段替换，不累积）
+PASS  perm⑨(Round6#3): Set-Content $reviewPath 恰两处（幂等分支零写盘；覆盖面 = 全文件）
+PASS  perm⑨(Round6#4): 幂等守卫先于入链守卫（函数内判序：无事发生的早退不撞链）
+PASS  perm⑨(Round7#1): PERM-2 null capability ⇒ unknown（Stop 宿主不抛异常）
+PASS  perm⑨(Round7#2): PERM-2 空 capability 表 ⇒ unknown
+PASS  perm⑨: PERM-4 ok+exact pass
+PASS  perm⑨: PERM-4 ok+suffix pass
+PASS  perm⑨: PERM-4 ok+none fail
+PASS  perm⑨: PERM-4 无快照 n/a
+PASS  perm⑨: PERM-4 unknown
+PASS  perm⑨: 归一 vendor/model
+PASS  perm⑨: 归一 host:port/model
+PASS  perm⑨: capability http ⇒ none/na
+PASS  perm⑨: capability egress ⇒ cli/true
+PASS  perm⑨: capability 缺 trimmed ⇒ unknown
+PASS  perm⑨: trim profile 有 permission 且 hash 可复算
+PASS  perm⑨: section product.mutated=false
+PASS  perm⑨: section guard 四态齐
+--------------------------------
+FM_GOLDEN_TEST pass=818 fail=0
+
+=== golden O-42 明细与汇总 ===
+PASS  o42: 四处 claude argStr 拼接均带 $pmArg(站上/本地 × 首跑/resume=4)
+PASS  o42: $pmArg 定义 readonly 显式 default(Manual) / 写型 acceptEdits
+PASS  o42: $pmArg 定义行可解析(readonly/写型两支)
+PASS  o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（实测 '--permission-mode default'）
+PASS  o42 反例: 写型分支不得为 default/bypassPermissions（实测 '--permission-mode acceptEdits'）
+PASS  o42: opencode 分支不得带权限实参（命中 0 行）
+FM_GOLDEN_TEST pass=818 fail=0
+
+=== 先验红复现 A：O-42 断言块 + 旧 $pmArg 定义行（内存替换，不改仓库文件） ===
+说明: 可复现重放：把当前 agent-cli.ps1 的 $pmArg 定义行换回 O-188 前旧值（readonly 空串）
+退出码: 0
+命令: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File d:\RPC\tmp\o188_o42_block_replay.ps1 old
+
+=== MODE=old ===
+PASS o42: 四处 claude argStr 拼接均带 $pmArg(站上/本地 × 首跑/resume=4)
+FAIL o42: $pmArg 定义 readonly 显式 default(Manual) / 写型 acceptEdits
+PASS o42: $pmArg 定义行可解析(readonly/写型两支)
+FAIL o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（实测 ''）
+PASS o42 反例: 写型分支不得为 default/bypassPermissions（实测 '--permission-mode acceptEdits'）
+PASS o42: opencode 分支不得带权限实参（命中 0 行）
+O42_BLOCK pass=4 fail=2
+
+=== 后验绿对照：O-42 断言块 + 当前 $pmArg 定义行 ===
+说明: 
+退出码: 0
+命令: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File d:\RPC\tmp\o188_o42_block_replay.ps1 current
+
+=== MODE=current ===
+PASS o42: 四处 claude argStr 拼接均带 $pmArg(站上/本地 × 首跑/resume=4)
+PASS o42: $pmArg 定义 readonly 显式 default(Manual) / 写型 acceptEdits
+PASS o42: $pmArg 定义行可解析(readonly/写型两支)
+PASS o42 反例: readonly 分支不得为 acceptEdits/bypassPermissions/空串（实测 '--permission-mode default'）
+PASS o42 反例: 写型分支不得为 default/bypassPermissions（实测 '--permission-mode acceptEdits'）
+PASS o42: opencode 分支不得带权限实参（命中 0 行）
+O42_BLOCK pass=6 fail=0
+
+=== 先验红复现 B：HEAD 版 rpc_stations.py（2999 行旧实现）+ 当前 test_mcp_truth.py ===
+说明: 在独立 tmp 目录载入 HEAD 旧判据模块，运行当前测试；不修改工作树实现文件
+退出码: 1
+命令: C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe d:\RPC\tmp\o188_red_repro\run_red.py
+
+IMPORTED rpc_stations from: d:\RPC\tmp\o188_red_repro\rpc_stations.py
+PASS  parse mcp: 合法 JSON
+PASS  parse mcp: 坏 JSON ⇒ None（判不了 ≠ 通过）
+PASS  parse bridge: 无 unit 行 ⇒ None
+PASS  parse bridge: work_dir/mode/白名单/进程齐
+PASS  MCP 正向: B 站 2 项一致   detail=[]
+PASS  MCP 反例① 缺 server ⇒ FAIL   detail=["B 站缺少已登记 MCP server 'paper-search' —— 站上被删或 inventory 过期"]
+PASS  MCP 反例② 多未登记 server ⇒ FAIL   detail=['B 站有未登记 MCP server: donsetch —— 新装/新加必须先登记 inventory/agent-runtime.yaml']
+PASS  MCP 反例③ 同名换入口 ⇒ FAIL   detail=["B 站 MCP 'paper-search' command /opt/wrong/paper-search-mcp ≠ 基线 /x/paper-search-mcp"]
+PASS  perm 正向: allow/deny/defaultMode 一致   detail=[]
+PASS  perm 反例① allow 被加项 ⇒ FAIL   detail=["B 站 permissions.allow = ['Bash', 'WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] ≠ 基线 ['WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] （改 settings.json 须同步 inventory/agent-runtime.yaml）"]
+PASS  perm 反例② 新增 defaultMode ⇒ FAIL   detail=["B 站 permissions.defaultMode = 'bypassPermissions'，基线为**未声明** —— 新增默认模式会改全局行为（例 bypassPermissions）"]
+PASS  perm 反例③ 新增未登记键 ⇒ FAIL   detail=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+PASS  桥接正向: work_dir/mode/白名单 + settings 覆盖 + 空闲如实报   detail=[] info=['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  桥接射程: A/C 不适用 ⇒ 不计入
+PASS  桥接反例① 白名单被削 ⇒ FAIL   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）"]
+PASS  桥接反例② work_dir 漂移 ⇒ FAIL   detail=['B 站桥接 work_dir = /home/u/other ≠ 基线 /home/u/work']
+PASS  桥接反例③ mode 漂移 ⇒ FAIL   detail=['B 站桥接 mode = acceptEdits ≠ 基线 dontAsk']
+PASS  桥接反例④ settings 放行 MCP 未被 disallowed 覆盖 ⇒ FAIL   detail=['B 站 settings allow 放行了 mcp__fetch__fetch，但桥接 disallowed_tools 未覆盖 mcp__fetch ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）', 'B 站 settings allow 放行了 mcp__paper-search，但桥接 disallowed_tools 未覆盖 mcp__paper-search ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）']
+PASS  桥接反例⑤ CLI 白名单放行 mcp__ ⇒ FAIL（deny 策略）   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'mcp__donsetch__web_search'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）", "B 站桥接 allowed_tools 含 MCP 项 ['mcp__donsetch__web_search']，但基线策略 = deny（手机端是远程控制面） —— 确需放行只能按 mcp__server__tool 具体名，并同步 ADR-0015"]
+PASS  桥接反例⑥ 有会话且 argv 少了 Write/Edit ⇒ FAIL   detail=["B 站运行时 argv --allowedTools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']（配置改了但进程未重启时，argv 才是事实）"]
+FAIL  U1 parse bridge: state=inactive 行解析   state=None
+PASS  U2 parse bridge: 无 state= 行 ⇒ None（未知不冒充 inactive）   state=None
+FAIL  U3 _argv_tools: 未带该旗标 ⇒ []
+FAIL  U4 _argv_tools: 空格与等号两种形态均支持（逗号拆分）
+FAIL  U5 _argv_tools: 重复/空格多 token/无值/空值/等号后空白/全空项 ⇒ None   got=['MISSING', 'MISSING', 'MISSING', 'MISSING', 'MISSING', 'MISSING', 'MISSING']
+FAIL  U6 _dis_covers: 相等 / b__* 展开 / mcp__* 覆盖 / 无关项
+FAIL  U7 _dis_matches: b__* 可归因基线；mcp__* 不可归因（多出项判据）
+FAIL  U8 (l) state=inactive ⇒ info「未运行（state=inactive）」· 不进入 argv   d=[] w=[] i=['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U9 (l) state=deactivating / activating ⇒ info「未运行（state=…）」   bad=[('deactivating', [], [], ['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']), ('activating', [], [], ['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）'])]
+FAIL  U10 (l) state=failed ⇒ detail「failed 状态」   d=[]
+FAIL  U11 (l) state 缺失 ⇒ warn「状态未取证/未知」· 不冒充 inactive/active   d=[] w=[] i=['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U12 (l) state=unknown（未知值）⇒ warn   d=[] w=[]
+FAIL  U13 (l) active 且无 claude 子进程 ⇒ info「空闲（state=active …」+ 未取证   d=[] w=[] i=['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U14 (l) active + argv 三旗标齐且一致 ⇒ 无 detail + info「已复核（allowed/mode/disallowed」   d=[] w=[] i=['B 站桥接运行时 argv 已复核（claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U15 (l) argv 缺 --allowedTools ⇒ detail「未带 --allowedTools」· info 不含已复核   d=[] i=['B 站桥接运行时 argv 已复核（claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U16 (l) argv 缺 --permission-mode ⇒ detail「未带 --permission-mode」· info 不含已复核   d=[] i=['B 站桥接运行时 argv 已复核（claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U17 (l) argv 缺 --disallowedTools ⇒ detail「未带 --disallowedTools」· info 不含已复核   d=[] i=['B 站桥接运行时 argv 已复核（claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U18 (l) argv --disallowedTools 未覆盖基线项 ⇒ detail「未覆盖基线项」   d=[]
+PASS  U19 (l) argv mcp__fetch__fetch 覆盖基线 mcp__fetch ⇒ 通过（无 detail）   d=[] i=['B 站桥接运行时 argv 已复核（claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+FAIL  U20 (l) argv 用 mcp__* 通配（比真值更宽）⇒ 覆盖成立但报「含基线外项」   d=[]
+FAIL  U21 (l) argv --disallowedTools 含基线外项 ⇒ detail「含基线外项」   d=[]
+FAIL  U22 (l) argv 形态不支持（重复 flag / 空格多 token / mode 多值）⇒ detail「形态不支持」· 无已复核   bad=[('--permission-mode dontAsk --allowedTools Read --allowedTools Grep --disallowedTools WebSearch,WebFetch,mcp__fetch,mcp__paper-search', ["B 站运行时 argv --allowedTools = ['Read'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']（配置改了但进程未重启时，argv 才是事实）"], ['B 站桥接运行时 argv 已复核（claude pid 99）']), ('--permission-mode dontAsk --allowedTools Read Grep --disallowedTools WebSearch,WebFetch,mcp__fetch,mcp__paper-search', ["B 站运行时 argv --allowedTools = ['Read'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']（配置改了但进程未重启时，argv 才是事实）"], ['B 站桥接运行时 argv 已复核（claude pid 99）']), ('--permission-mode default,acceptEdits --allowedTools Read,Grep,Glob,Bash,Write,Edit --disallowedTools WebSearch,WebFetch,mcp__fetch,mcp__paper-search', ['B 站运行时 --permission-mode = default,acceptEdits ≠ 基线 dontAsk'], ['B 站桥接运行时 argv 已复核（claude pid 99）'])]
+FAIL  U23 (k) 真值 defaultMode=default 正向 ⇒ info 含「defaultMode default」   d=[] i=['B 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode 未声明）']
+PASS  U24 (k) 真值 defaultMode=default 但站上缺该键 ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = None ≠ 基线 'default'"]
+PASS  U25 (k) 站上 defaultMode=bypassPermissions ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = 'bypassPermissions' ≠ 基线 'default'"]
+PASS  U26 (k) 真值含 defaultMode 时新增未登记键 ask ⇒ detail「未登记键」   d=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+FAIL  U27 (l) 正向（DOC_DEF + active 空闲）⇒ detail/warn 空 · n=1 · info 含 defaultMode 无涉   d=[] w=[] i=['B 站桥接空闲（无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+
+RESULT: 25/47 passed · FAILED: ['U1 parse bridge: state=inactive 行解析', 'U3 _argv_tools: 未带该旗标 ⇒ []', 'U4 _argv_tools: 空格与等号两种形态均支持（逗号拆分）', 'U5 _argv_tools: 重复/空格多 token/无值/空值/等号后空白/全空项 ⇒ None', 'U6 _dis_covers: 相等 / b__* 展开 / mcp__* 覆盖 / 无关项', 'U7 _dis_matches: b__* 可归因基线；mcp__* 不可归因（多出项判据）', 'U8 (l) state=inactive ⇒ info「未运行（state=inactive）」· 不进入 argv', 'U9 (l) state=deactivating / activating ⇒ info「未运行（state=…）」', 'U10 (l) state=failed ⇒ detail「failed 状态」', 'U11 (l) state 缺失 ⇒ warn「状态未取证/未知」· 不冒充 inactive/active', 'U12 (l) state=unknown（未知值）⇒ warn', 'U13 (l) active 且无 claude 子进程 ⇒ info「空闲（state=active …」+ 未取证', 'U14 (l) active + argv 三旗标齐且一致 ⇒ 无 detail + info「已复核（allowed/mode/disallowed」', 'U15 (l) argv 缺 --allowedTools ⇒ detail「未带 --allowedTools」· info 不含已复核', 'U16 (l) argv 缺 --permission-mode ⇒ detail「未带 --permission-mode」· info 不含已复核', 'U17 (l) argv 缺 --disallowedTools ⇒ detail「未带 --disallowedTools」· info 不含已复核', 'U18 (l) argv --disallowedTools 未覆盖基线项 ⇒ detail「未覆盖基线项」', 'U20 (l) argv 用 mcp__* 通配（比真值更宽）⇒ 覆盖成立但报「含基线外项」', 'U21 (l) argv --disallowedTools 含基线外项 ⇒ detail「含基线外项」', 'U22 (l) argv 形态不支持（重复 flag / 空格多 token / mode 多值）⇒ detail「形态不支持」· 无已复核', 'U23 (k) 真值 defaultMode=default 正向 ⇒ info 含「defaultMode default」', 'U27 (l) 正向（DOC_DEF + active 空闲）⇒ detail/warn 空 · n=1 · info 含 defaultMode 无涉']
+
+注：实现前当次会话终端实跑（工作树旧实现）读数为 25/47、22 FAIL；golden 当次会话实跑为 pass=816 fail=2。上述复现 B 为基于 HEAD:ops/rpc_stations.py 的可重放对照，FAIL 集合如有差异以本日志实跑输出为准。
+
+=== probe 实际 STATION_CMD 中 [bcfg] 段字符串 ===
+printf '\n[bcfg]\n'; BU=$(systemctl show rpc-bridge -p ExecStart 2>/dev/null); if [ -n "$BU" ]; then echo unit=present; ST=$(systemctl is-active rpc-bridge 2>/dev/null || true); echo "state=$ST"; BC=$(printf '%s' "$BU" | grep -o '/[^ ]*config.toml' | head -1); echo "conf=$BC"; if [ -n "$BC" ]; then grep -E '^(allowed_tools|disallowed_tools|permission_mode|reset_on_idle_mins|work_dir|mode)' "$BC" 2>/dev/null; fi; else echo unit=absent; fi; 
+
+=== B 站 probe [bcfg] 段原样 ssh 执行（原始 stdout） ===
+说明: 直接执行 rpc_stations.STATION_CMD 的 [bcfg] 段，不经过解析器，保留原始 unit=/state=/conf=/键值行
+退出码: 0
+命令: ssh scott-lau-GTR-Pro.local printf '\n[bcfg]\n'; BU=$(systemctl show rpc-bridge -p ExecStart 2>/dev/null); if [ -n "$BU" ]; then echo unit=present; ST=$(systemctl is-active rpc-bridge 2>/dev/null || true); echo "state=$ST"; BC=$(printf '%s' "$BU" | grep -o '/[^ ]*config.toml' | head -1); echo "conf=$BC"; if [ -n "$BC" ]; then grep -E '^(allowed_tools|disallowed_tools|permission_mode|reset_on_idle_mins|work_dir|mode)' "$BC" 2>/dev/null; fi; else echo unit=absent; fi; 
+
+[bcfg]
+unit=present
+state=inactive
+conf=/home/scott-lau/.cc-connect/config.toml
+work_dir = "/home/scott-lau/work"
+mode = "dontAsk"
+allowed_tools = ["Read", "Grep", "Glob", "Bash", "Write", "Edit"]
+disallowed_tools = ["WebSearch", "WebFetch", "mcp__fetch", "mcp__paper-search"]
+
+=== U-1 只读取证原始命令（B 站状态与进程） ===
+说明: 只读 systemctl/ps/pgrep；grep 无匹配退出 1 属预期（无 cc-connect/claude 进程）
+退出码: 0
+命令: ssh scott-lau-GTR-Pro.local date -Iseconds; systemctl is-active rpc-bridge; systemctl show rpc-bridge -p ActiveState -p SubState -p NRestarts; pgrep -c cc-connect; ps -eo pid=,ppid=,comm=,args= | grep -E 'cc-connect|claude' | grep -v grep; echo PROC_DONE
+
+2027-01-01T14:54:53+08:00
+inactive
+NRestarts=0
+ActiveState=inactive
+SubState=dead
+0
+PROC_DONE
+
+=== git diff inventory/plugins.yaml（全量，区分本批注释行与既有未提交改动） ===
+说明: 
+退出码: 0
+命令: git diff -- inventory/plugins.yaml
+
+diff --git a/inventory/plugins.yaml b/inventory/plugins.yaml
+index 61c3d0d6..bc789f3c 100644
+--- a/inventory/plugins.yaml
++++ b/inventory/plugins.yaml
+@@ -15,6 +15,7 @@
+ #   models.yaml  → 模型别名与各站 conf/权重
+ #   impact.yaml  → 影响面反查
+ #   plugins.yaml → **本表**: 插件/技能面的三站同构基线 (版本 / 插件集合 / 技能数)
++#   agent-runtime.yaml → agent 运行面 (MCP server / claude settings 权限 / 飞书桥接; O-188 权限面真值落点 —— 本表不复制)
+ #
+ # 门禁怎么用它 (ops/rpc_check.py 的两条断言):
+ #   ① plugins  (quick, 纯本地):
+@@ -28,7 +29,8 @@
+ #        · known_drift 命中的项降为 WARN（已登记不隐瞒, 但**新出现的差异仍 FAIL**）
+ #
+ # 采集口径 (为什么用这些源, 而不是别的):
+-#   · 版本取自 `opencode --version` / `claude --version` 首个 token
++#   · 版本取自 `opencode --version` / `claude --version`（plugin-probe 正则提取版本号，
++#     兼容 opencode 2.x 的 `opencode v2.6.7` 前缀与 claude 的 `2.1.258 (Claude Code)`）
+ #   · opencode 插件集合取 **opencode.jsonc 的 plugin 数组**（声明口径）。
+ #     刻意**不用** ~/.cache/opencode/packages/ —— 那里会累积历史包:
+ #     2026-09-15 实测 B 站多一个 opencode-qwencode-auth@1.3.0 残留, 拿它当
+@@ -66,14 +68,14 @@ measured_by: >-
+ # scope: 适用站; 缺省 = 三站通用
+ items:
+   # ── 维度 1: 版本 ──
+-  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "1.18.25"}
++  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "2.6.7"}
+   - {id: cli.claude, kind: scalar, purpose: "claude code CLI 版本", expect: "2.1.258"}
+ 
+   # ── 维度 2: 插件集合 ──
+   - id: opencode.plugins
+     kind: set
+-    purpose: "opencode.jsonc 的 plugin 数组 (声明启用)"
+-    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@0.6.5"]
++    purpose: "opencode.jsonc 的 plugins 数组 (V2 对象条目；plugin-probe 兼容旧 plugin 字段)"
++    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@1.0.4"]
+ 
+   - id: claude.plugins
+     kind: set
+@@ -107,11 +109,14 @@ items:
+   # ── ARS 链落点 (opencode 侧学术研究链) ──
+   # 源: ~/tools/opencode-academic-research (本地解包, 非 git checkout —— 故
+   # PLUGIN-LEDGER 记的 commit 1d3032f 在站上**无法自证**, 本表不登记该 commit)
++  # 2027-01-01（opencode 2.6.7 迁移）：ARS 本地插件 `ars-session-loaded.ts` 是 V1 API，
++  # V2 无法加载 ⇒ 三站软链已移出 `~/.config/opencode/plugins/` 到 `plugins-disabled/`
++  # （保留软链与源文件，可原样移回）；故 plugins 计数 1→0、总数 25→24。
+   - {id: ars.links.skills, kind: count, purpose: "ARS 落点 skills 软链数", expect: 4}
+   - {id: ars.links.commands, kind: count, purpose: "ARS 落点 commands 软链数", expect: 16}
+   - {id: ars.links.agents, kind: count, purpose: "ARS 落点 agents 软链数", expect: 4}
+-  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数", expect: 1}
+-  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 25}
++  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数 (V2 迁移后移出 plugins-disabled)", expect: 0}
++  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 24}
+   - {id: ars.broken, kind: count, purpose: "ARS 落点**死链**数 (必须 0: 个数相同不代表可用)", expect: 0}
+   - {id: ars.source, kind: flag, purpose: "ARS 源目录 ~/tools/opencode-academic-research 存在", expect: "yes"}
+ 
+
+[stderr]
+warning: in the working copy of 'inventory/plugins.yaml', LF will be replaced by CRLF the next time Git touches it
+
+=== git diff inventory/projects.yaml（全量，核验外部 2 项目键） ===
+说明: 
+退出码: 0
+命令: git diff -- inventory/projects.yaml
+
+
+
+=== git diff 时间/内容对照：agent-cli.ps1 $pmArg 与 opencode 未改动 ===
+说明: 
+退出码: 0
+命令: git diff -U2 -- ops/station-bin/agent-cli.ps1
+
+diff --git a/ops/station-bin/agent-cli.ps1 b/ops/station-bin/agent-cli.ps1
+index 8c3a5767..c2bfb606 100644
+--- a/ops/station-bin/agent-cli.ps1
++++ b/ops/station-bin/agent-cli.ps1
+@@ -4862,9 +4862,10 @@ mkdir -p "$stWorkDir/.attach/$nm2"
+     $stModelAlias = if ($backendLocal) { 'main' } else { $id }
+     $execModel = if ($useStation) { "station:$st/$stModelAlias" } else { $id }
+-    # O-42 (2026-09-24): claude 通道 `-p` 的权限开关。`settings.json` 的 `defaultMode` 在 `-p` 下**不生效**,
++    # O-42 (2026-09-24) / O-188 (2027-01-01): claude 通道 `-p` 的权限开关。`settings.json` 的 `defaultMode` 在 `-p` 下**不生效**,
+     #   须 CLI 显式传。产物型任务(readonly=$false)需要写 ⇒ `--permission-mode acceptEdits`;
+-    #   `readonly: true` 的卡**不加**(保持只读 —— 破卡面契约 = D-06/D-07 同级安全面)。
+-    #   空串时 argStr 不变(向后兼容)。正反注入见 _fm_golden_test.ps1 的 O-42 段。
+-    $pmArg = if ($readonly) { '' } else { ' --permission-mode acceptEdits' }
++    #   `readonly: true` 的卡**显式**传 `--permission-mode default`(Manual) —— 不依赖 `-p` 的版本默认值
++    #   (O-188 U-5: 默认模式随版本/运行方式漂移; 破卡面契约 = D-06/D-07 同级安全面)。
++    #   正反注入见 _fm_golden_test.ps1 的 O-42 段。
++    $pmArg = if ($readonly) { ' --permission-mode default' } else { ' --permission-mode acceptEdits' }
+     # 2026-09-25: 站上脚本按后端写**不同的**临时 settings(local = 站上本地引擎 / or = 站上 OpenRouter)。
+     #   `-ModelId` 只在 or 模式需要(写进 settings 的 ANTHROPIC_MODEL); local 模式由引擎别名 `main` 管。
+@@ -6250,9 +6251,9 @@ echo "REVIEW_B64_END"
+             }
+             $m = $env:REVIEW_MAIN_MODEL
+-            # ★ 2026-12-17: 主控本机无 LLM 引擎（硬件所限/已卸载）⇒ 主控 `opencode.jsonc` 的 `local` provider 经
+-            #   SSH 隧道 18082 指向 C 站 halogen（`qwen3.8-flash-next`）；原默认 `local/nemotron` 是已退役模型
+-            #   （2026-12-17 实测 `opencode run -m local/nemotron` 报 `Model unavailable`）⇒ 改指现役站上模型。
+-            #   可用 `REVIEW_MAIN_MODEL` 覆盖（例如隧道目标换站）。
+-            if (-not $m) { $m = 'local/qwen3.8-flash-next' }
++            # ★ 2026-12-26: 主控本机无 LLM 引擎（硬件所限/已卸载）⇒ 主控 `opencode.jsonc` 仅保留 `strixfold` provider
++            #   （SSH 隧道 18084 → C:18080，模型 `dsv41`）；旧 `local` provider（隧道 18082 → C 站 halogen
++            #   `qwen3.8-flash-next`）随 18082 隧道 2026-12-24 退役并已删除 ⇒ 默认改 `strixfold/dsv41`。
++            #   可用 `REVIEW_MAIN_MODEL` 覆盖（需主控 opencode.jsonc 中存在对应 provider/model）。
++            if (-not $m) { $m = 'strixfold/dsv41' }
+             # ★ RULE-5 复审 finding#12（2026-12-12）：临时目录创建/配置写入**纳入 try** ——
+             #   此前在 try 外，失败即泄漏 $td 且不走失败路（无 trim_error 记因）。
+
+=== 本批触碰文件清单（mtime）与 projects.yaml/cluster.py/rpc_check.py mtime ===
+说明: 
+退出码: 0
+命令: py -c import pathlib,datetime; fs=['inventory/projects.yaml','ops/cluster.py','ops/rpc_check.py','inventory/plugins.yaml','ops/rpc_stations.py','ops/rpc_agent_runtime.py','ops/station-bin/agent-cli.ps1','tests/test_mcp_truth.py'];[print(f, datetime.datetime.fromtimestamp(pathlib.Path(f).stat().st_mtime).isoformat()) for f in fs]
+
+inventory/projects.yaml 2027-01-01T12:16:29.499521
+ops/cluster.py 2026-12-26T15:22:30.005343
+ops/rpc_check.py 2026-12-16T12:50:07.940149
+inventory/plugins.yaml 2027-01-01T14:08:33.528226
+ops/rpc_stations.py 2027-01-01T13:20:24.952095
+ops/rpc_agent_runtime.py 2027-01-01T13:20:24.949094
+ops/station-bin/agent-cli.ps1 2027-01-01T13:15:50.661478
+tests/test_mcp_truth.py 2027-01-01T12:14:05.156090

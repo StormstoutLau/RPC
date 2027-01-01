@@ -1,0 +1,407 @@
+=== 内容锚 sha256 ===
+
+{
+  "ops/rpc_stations.py": "324b6a69e190ad6e9240af7682d900e72c057789dc5cc9c45fa36ef735cb41c6",
+  "ops/rpc_agent_runtime.py": "60fb72b504d417a8269794a7e12018ba6cbe679fc7d2397acd0b8c030bb84493",
+  "ops/station-bin/agent-cli.ps1": "eda0bf206f38f5e93cafb3725d174e9beb78669377ccd139694ab7bd27a7edc3",
+  "ops/station-bin/_fm_golden_test.ps1": "d3a4c2ff0b42b9aca86b34dc4e636bb8342f27dc56d252cdcb825c6aed82d3c0",
+  "tests/test_mcp_truth.py": "948cac8647c201cd1da95b76614e47089f7524afc15cddfb82f0b5a97afdb385",
+  "tests/test_rpc_check_modules.py": "aba68483207732244a121cba77a2333a6e56b7056cef9daa4939091a92d4e687",
+  "inventory/agent-runtime.yaml": "9d86a51f99791f43272515393eb8cb56249ba5489c9eaedacad196735edadd75",
+  "inventory/plugins.yaml": "7bdaa8b15b5a8059ed1e98546e42aa89ddb6d3f48348cdbddb9d388e82b1125d",
+  "inventory/ops.yaml": "43472bcfa009766c03013814e07e7abcf482291e3574d521716b98e3a41f036a"
+}
+
+=== 单测 test_mcp_truth (exit=0, 0.11s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe tests/test_mcp_truth.py
+
+  detail=[]
+PASS  MCP 反例① 缺 server ⇒ FAIL   detail=["B 站缺少已登记 MCP server 'paper-search' —— 站上被删或 inventory 过期"]
+PASS  MCP 反例② 多未登记 server ⇒ FAIL   detail=['B 站有未登记 MCP server: donsetch —— 新装/新加必须先登记 inventory/agent-runtime.yaml']
+PASS  MCP 反例③ 同名换入口 ⇒ FAIL   detail=["B 站 MCP 'paper-search' command /opt/wrong/paper-search-mcp ≠ 基线 /x/paper-search-mcp"]
+PASS  perm 正向: allow/deny/defaultMode 一致   detail=[]
+PASS  perm 反例① allow 被加项 ⇒ FAIL   detail=["B 站 permissions.allow = ['Bash', 'WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] ≠ 基线 ['WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] （改 settings.json 须同步 inventory/agent-runtime.yaml）"]
+PASS  perm 反例② 新增 defaultMode ⇒ FAIL   detail=["B 站 permissions.defaultMode = 'bypassPermissions'，基线为**未声明** —— 新增默认模式会改全局行为（例 bypassPermissions）"]
+PASS  perm 反例③ 新增未登记键 ⇒ FAIL   detail=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+PASS  桥接正向: work_dir/mode/白名单 + settings 覆盖 + 空闲如实报   detail=[] info=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  桥接射程: A/C 不适用 ⇒ 不计入
+PASS  桥接反例① 白名单被削 ⇒ FAIL   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）"]
+PASS  桥接反例② work_dir 漂移 ⇒ FAIL   detail=['B 站桥接 work_dir = /home/u/other ≠ 基线 /home/u/work']
+PASS  桥接反例③ mode 漂移 ⇒ FAIL   detail=['B 站桥接 mode = acceptEdits ≠ 基线 dontAsk']
+PASS  桥接反例④ settings 放行 MCP 未被 disallowed 覆盖 ⇒ FAIL   detail=['B 站 settings allow 放行了 mcp__fetch__fetch，但桥接 disallowed_tools 未覆盖 mcp__fetch ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）', 'B 站 settings allow 放行了 mcp__paper-search，但桥接 disallowed_tools 未覆盖 mcp__paper-search ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）']
+PASS  桥接反例⑤ CLI 白名单放行 mcp__ ⇒ FAIL（deny 策略）   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'mcp__donsetch__web_search'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）", "B 站桥接 allowed_tools 含 MCP 项 ['mcp__donsetch__web_search']，但基线策略 = deny（手机端是远程控制面） —— 确需放行只能按 mcp__server__tool 具体名，并同步 ADR-0015"]
+PASS  桥接反例⑥ 有会话且 argv 少了 Write/Edit ⇒ FAIL   detail=["B 站运行时 argv --allowedTools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']（配置改了但进程未重启时，argv 才是事实）", 'B 站运行中 argv 未带 --disallowedTools（配置未生效或旧进程）']
+PASS  U1 parse bridge: state=inactive 行解析   state='inactive'
+PASS  U2 parse bridge: 无 state= 行 ⇒ None（未知不冒充 inactive）   state=None
+PASS  U3 _argv_tools: 未带该旗标 ⇒ []
+PASS  U4 _argv_tools: 空格与等号两种形态均支持（逗号拆分）
+PASS  U5 _argv_tools: 重复/空格多 token/无值/空值/等号后空白/全空项 ⇒ None   got=[None, None, None, None, None, None, None]
+PASS  U6 _dis_covers: 相等 / b__* 展开 / mcp__* 覆盖 / 无关项
+PASS  U7 _dis_matches: b__* 可归因基线；mcp__* 不可归因（多出项判据）
+PASS  U8 (l) state=inactive ⇒ info「未运行（state=inactive）」· 不进入 argv   d=[] w=[] i=['B 站桥接未运行（state=inactive）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U9 (l) state=deactivating / activating ⇒ info「未运行（state=…）」   bad=[]
+PASS  U10 (l) state=failed ⇒ detail「failed 状态」   d=['B 站 rpc-bridge unit 处于 failed 状态']
+PASS  U11 (l) state 缺失 ⇒ warn「状态未取证/未知」· 不冒充 inactive/active   d=[] w=['B 站桥接 unit 状态未取证/未知（state=None）—— 不假定 active，仅按 config 对账'] i=['B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U12 (l) state=unknown（未知值）⇒ warn   d=[] w=['B 站桥接 unit 状态未取证/未知（state=unknown）—— 不假定 active，仅按 config 对账']
+PASS  U13 (l) active 且无 claude 子进程 ⇒ info「空闲（state=active …」+ 未取证   d=[] w=[] i=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U14 (l) active + argv 三旗标齐且一致 ⇒ 无 detail + info「已复核（allowed/mode/disallowed」   d=[] w=[] i=['B 站桥接运行时 argv 已复核（allowed/mode/disallowed · claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U15 (l) argv 缺 --allowedTools ⇒ detail「未带 --allowedTools」· info 不含已复核   d=['B 站运行中 argv 未带 --allowedTools（配置未生效或旧进程）'] i=[]
+PASS  U16 (l) argv 缺 --permission-mode ⇒ detail「未带 --permission-mode」· info 不含已复核   d=['B 站运行中 argv 未带 --permission-mode（配置未生效或旧进程）'] i=[]
+PASS  U17 (l) argv 缺 --disallowedTools ⇒ detail「未带 --disallowedTools」· info 不含已复核   d=['B 站运行中 argv 未带 --disallowedTools（配置未生效或旧进程）'] i=[]
+PASS  U18 (l) argv --disallowedTools 未覆盖基线项 ⇒ detail「未覆盖基线项」   d=["B 站 argv --disallowedTools 未覆盖基线项 ['mcp__paper-search']（argv=['WebSearch', 'WebFetch', 'mcp__fetch']）"]
+PASS  U19 (l) argv mcp__fetch__fetch 覆盖基线 mcp__fetch ⇒ 通过（无 detail）   d=[] i=['B 站桥接运行时 argv 已复核（allowed/mode/disallowed · claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U20 (l) argv 用 mcp__* 通配（比真值更宽）⇒ 覆盖成立但报「含基线外项」   d=["B 站 argv --disallowedTools 含基线外项 ['mcp__*']（argv=['WebSearch', 'WebFetch', 'mcp__*']） —— 须同步 inventory/agent-runtime.yaml + ADR-0015"]
+PASS  U21 (l) argv --disallowedTools 含基线外项 ⇒ detail「含基线外项」   d=["B 站 argv --disallowedTools 含基线外项 ['Bash']（argv=['WebSearch', 'WebFetch', 'mcp__fetch', 'mcp__paper-search', 'Bash']） —— 须同步 inventory/agent-runtime.yaml + ADR-0015"]
+PASS  U22 (l) argv 形态不支持（重复 flag / 空格多 token / mode 多值）⇒ detail「形态不支持」· 无已复核   bad=[]
+PASS  U23 (k) 真值 defaultMode=default 正向 ⇒ info 含「defaultMode default」   d=[] i=['B 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode default）']
+PASS  U24 (k) 真值 defaultMode=default 但站上缺该键 ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = None ≠ 基线 'default'"]
+PASS  U25 (k) 站上 defaultMode=bypassPermissions ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = 'bypassPermissions' ≠ 基线 'default'"]
+PASS  U26 (k) 真值含 defaultMode 时新增未登记键 ask ⇒ detail「未登记键」   d=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+PASS  U27 (l) 正向（DOC_DEF + active 空闲）⇒ detail/warn 空 · n=1 · info 含 defaultMode 无涉   d=[] w=[] i=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+
+RESULT: 47/47 passed
+
+=== 模块边界 test_rpc_check_modules (exit=0, 0.16s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe tests/test_rpc_check_modules.py
+
+PASS  rpc_common / rpc_protocol 已存在   ['rpc_common.py', 'rpc_protocol.py', 'rpc_docs.py', 'rpc_d6.py', 'rpc_governance.py', 'rpc_stations.py', 'rpc_registry.py', 'rpc_agent_runtime.py']
+PASS  rpc_common.py ≤ 3000 行   163
+PASS  rpc_common.py 不反向 import rpc_check
+PASS  rpc_protocol.py ≤ 3000 行   2325
+PASS  rpc_protocol.py 不反向 import rpc_check
+PASS  rpc_docs.py ≤ 3000 行   1390
+PASS  rpc_docs.py 不反向 import rpc_check
+PASS  rpc_d6.py ≤ 3000 行   2305
+PASS  rpc_d6.py 不反向 import rpc_check
+PASS  rpc_governance.py ≤ 3000 行   1414
+PASS  rpc_governance.py 不反向 import rpc_check
+PASS  rpc_stations.py ≤ 3000 行   2766
+PASS  rpc_stations.py 不反向 import rpc_check
+PASS  rpc_registry.py ≤ 3000 行   513
+PASS  rpc_registry.py 不反向 import rpc_check
+PASS  rpc_agent_runtime.py ≤ 3000 行   357
+PASS  rpc_agent_runtime.py 不反向 import rpc_check
+PASS  负向夹具：反向 import 能被抓到   ['import rpc_check']
+PASS  二次加载不重复注册 CHECKS（幂等）   57 → 57 · uniq 57
+PASS  entry_modules 含 ops/rpc_common.py
+PASS  entry_modules 含 ops/rpc_protocol.py
+PASS  entry_modules 含 ops/rpc_docs.py
+PASS  entry_modules 含 ops/rpc_d6.py
+PASS  entry_modules 含 ops/rpc_governance.py
+PASS  entry_modules 含 ops/rpc_stations.py
+PASS  entry_modules 含 ops/rpc_registry.py
+PASS  entry_modules 含 ops/rpc_agent_runtime.py
+PASS  终态：门面 ≤ 500 行   322
+
+RESULT: ALL PASS · 失败: 无
+
+=== golden 夹具 (exit=0, 20.64s) ===
+$ C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File ops/station-bin/_fm_golden_test.ps1
+
+S  d7-attempt①(结构): 全部 New-RunReport 调用都传 -Attempt（共 2 处；缺 0 处）
+PASS  g165①(结构): $judgeRoot 恰好一处赋值（实测 1）
+PASS  g165②(结构): 全部 Invoke-LocalBashCmd 用 -cwd $judgeRoot（共 2 处；非 judgeRoot 0 处）
+PASS  g165③(结构): 备路站上有 accept 脚本生成点（防只改本地支）
+PASS  g166①(结构): golden 不再注入 scratch（Join-Path $scratch '.golden' 已消失）
+PASS  g166②(结构): 备路站上有 golden 脚本生成点
+PASS  g166③(结构): 本地 golden 失败输出含 GOLDEN_FAIL rc=
+PASS  g167①(结构): 主路 accept 体含 STALE_PRODUCT 前置判据
+PASS  g167②(结构): 备路本地/站上 accept 含 STALE_PRODUCT
+PASS  g168①(结构): 站上 claude 本地模式含 ctx fail-fast
+PASS  g168②(结构): rc=14 fail-fast 不触发 resume
+PASS  g170①(行为): glob subject ⇒ glob=1/src=out/*.txt；非 glob ⇒ glob=0/src=out/v4-evidence.txt
+PASS  g170④(结构): glob-probe 卡 accept 用窗口（find ... -newer .run-marker）
+PASS  g165-4(行为): 站上 accept 脚本可解析/通过/落 PWD + ACCEPT_OK=1
+PASS  g165-5(行为): 缺产物 ⇒ rc=1 + ACCEPT_OK=0（失败闭合）
+PASS  g170②(行为): glob 窗口（旧件+新件）⇒ 恰 1 ⇒ ACCEPT_OK=1
+PASS  g170③(行为): glob 窗口 0 ⇒ STALE_PRODUCT + ACCEPT_OK=0
+PASS  g166-4(行为): 站上 golden 脚本在 judgeRoot 通过（PWD + SMOKE_GOLDEN_OK + ACCEPT_GOLDEN_OK=1）
+PASS  g166-5(行为): 篡改 ⇒ rc=91 + GOLDEN_TAMPERED + ACCEPT_GOLDEN_OK=0
+PASS  d167(结构): worker 入口版本两处逐值一致（ps=1 sh=1）
+PASS  d167(结构): worker 入口被 Invoke-RemoteScript 以固定名调用（版本门 + 消费点接线）
+PASS  d171(结构): 台账路径由 Resolve-LedgerPath 决定（默认关 + 两处写点都走它）
+PASS  d171(结构): 分租户首写先建父目录（Add-LedgerLine 不得因目录缺失丢首条）
+PASS  d171(结构): 内核只读聚合单文件 + 租户目录（cluster_agent 有 AGENT_LEDGER_DIR/_agent_ledger_files）
+PASS  d172(结构): review 在判官调用前套租户独立性门（env 桥 + exit 8 + 无 override）
+PASS  d172(结构): 两处 review 产物都按 CrossTenant 选路径 + adjudicator 段留档（2 处）
+PASS  d172(行为): 未声明裁决方租户 ⇒ legacy 放行（默认关）
+PASS  d172(行为): 裁决方 = 产出方 ⇒ self 拒（自产出方不得自裁）
+PASS  d172(行为): 租户名大小写不同仍判同一租户（self）
+PASS  d172(行为): 跨租户 ⇒ ok
+PASS  d172(行为): 产出方读不出 ⇒ fail-closed（unknown 拒）
+PASS  d172(行为): 默认写 runDir/review.json（逐字不变）
+PASS  d172(行为): 跨租户写内核区（不写租户 runDir）
+PASS  perm⑨: ConvertTo-CanonicalJson 存在
+PASS  perm⑨: ConvertTo-JsonEscapedString 存在
+PASS  perm⑨: New-ManifestEntry 存在
+PASS  perm⑨: Get-InputHash 存在
+PASS  perm⑨: Get-JudgeCapability 存在
+PASS  perm⑨: Get-NormalizedModelId 存在
+PASS  perm⑨: Get-JudgeTrimProfile 存在
+PASS  perm⑨: Test-Perm1Product 存在
+PASS  perm⑨: Test-Perm2Capability 存在
+PASS  perm⑨: Test-Perm3Input 存在
+PASS  perm⑨: Test-Perm4Loaded 存在
+PASS  perm⑨: Get-PermissionSection 存在
+PASS  perm⑨: ConvertTo-AssertionBlockText 存在
+PASS  perm⑨: Resolve-LoadedMatch 存在
+PASS  perm⑨: full ⇒ truncated=false ∧ judge=orig
+PASS  perm⑨: head+tail ⇒ truncated=true ∧ judge≥40000
+PASS  perm⑨: card ⇒ truncated=false ∧ judge=投影长
+PASS  perm⑨: assertions ⇒ judge=orig
+PASS  perm⑨: hash 稳定且 sha256 形
+PASS  perm⑨: 改 1 字节 ⇒ hash 变
+PASS  perm⑨: 空 manifest ⇒ empty/无 hash
+PASS  perm⑨: PERM-1 同哈希 pass
+PASS  perm⑨: PERM-1 异哈希 fail
+PASS  perm⑨: PERM-1 空 before unknown
+PASS  perm⑨: PERM-1 空 after unknown
+PASS  perm⑨: PERM-2 http/none/na pass
+PASS  perm⑨: PERM-2 cli/true/hash pass
+PASS  perm⑨: PERM-2 cli/false fail
+PASS  perm⑨: PERM-2 cli/true/空 hash unknown
+PASS  perm⑨: PERM-2 none/true unknown
+PASS  perm⑨: PERM-2 非法 tools unknown
+PASS  perm⑨: PERM-3 合法 manifest pass
+PASS  perm⑨: PERM-3 记录 hash 不符 fail
+PASS  perm⑨: PERM-3 非法 role fail
+PASS  perm⑨: PERM-3 非法 projection fail
+PASS  perm⑨: PERM-3 截断不自洽 fail
+PASS  perm⑨: PERM-3 card 1500/1100 pass（N1 回归钉）
+PASS  perm⑨: PERM-3 card judge>orig fail
+PASS  perm⑨: PERM-3 product 超长未截断 fail（RULE-5 #3）
+PASS  perm⑨: PERM-3 empty+hash fail
+PASS  perm⑨: PERM-3 empty 无 hash pass
+PASS  perm⑨: PERM-3 盲判行 pass
+PASS  perm⑨: PERM-3 盲判双条 fail
+PASS  perm⑨: PERM-3 盲判 hash 不符 fail
+PASS  perm⑨: 断言块文本 = 冻结 4 键 JSON 数组（Round2 #R1）
+PASS  perm⑨: 断言块文本与对象属性顺序无关（Round2 #R2）
+PASS  perm⑨: 断言块文本忽略 chain（Round2 #R3）
+PASS  perm⑨: 断言块文本转义引号（Round2 #R4）
+PASS  perm⑨: 断言块文本空输入 = []（Round2 #R5）
+PASS  perm⑨: 断言块文本可作 blindHash 输入复算（Round2 #R6）
+PASS  perm⑨(Round4#1): PERM-4 已加载 + 同名 ⇒ exact
+PASS  perm⑨(Round4#2): PERM-4 loaded=false **不算**已加载 ⇒ none
+PASS  perm⑨(Round4#3): PERM-4 缺 loaded 字段 ⇒ none（U-5 不猜）
+PASS  perm⑨(Round4#4): PERM-4 后缀匹配 ⇒ suffix
+PASS  perm⑨(Round4#5): PERM-4 无快照 ⇒ none
+PASS  perm⑨(Round4#6): PERM-4 id 不匹配 ⇒ none
+PASS  perm⑨(Round4#7): PERM-4 混合列表里未加载的同名条目不算 ⇒ none
+PASS  perm⑨(Round4#8): PERM-4 空判官 id ⇒ none
+PASS  perm⑨(Round4#9): ★ConvertFrom-Json 快照（PSCustomObject）已加载 + local/ 判官 id ⇒ suffix
+PASS  perm⑨(Round4#10): ConvertFrom-Json 快照 loaded=false ⇒ none
+PASS  o199-1 接线：Invoke-Judge local 分支临时降 EAP=Continue 包住 native opencode 调用
+PASS  perm⑨(Round3): Invoke-Review 恰一处（下面锚在这段源文本上）
+PASS  perm⑨(Round3#1): 盲判落盘以 $blindManifest 为守卫（SKIPPED 不落空 manifest）
+PASS  perm⑨(Round3#2): 盲判段声明 input_scope（覆盖面：assertions + card(task,body)）
+PASS  perm⑨(Round3#3): 盲判段记 prompt_sha256（判官输入全文可复算）
+PASS  perm⑨(Round3#4): prompt_sha256 取 scrub **后**文本（$brp['prompt']，非 $blindPrompt 原串）
+PASS  perm⑨(Round3#5): 不再有裸 if ($blindSection) { $blindSection['input_manifest'] 形态（旧写法）
+PASS  perm⑨(Round5#1): 可选哈希存在文件 ⇒ sha256 原字节口径
+PASS  perm⑨(Round5#2): 产物消失 ⇒ 空哈希（不抛异常，PERM-1 可落 unknown）
+PASS  perm⑨(Round5#3): 两条写盘路的 after 哈希均走可选封装（不再裸 Get-FileHash）
+PASS  perm⑨(Round5#4): 盲判 prompt_sha256 仅在 action=send 时写（REJECT 不冒充已发送）
+PASS  perm⑨(Round5#5): PERM 结果不参与退出码（失败路仍只按 callCode，正常路仍 return 0）
+PASS  perm⑨(Round6#1): Get-Content $reviewPath 全函数恰一处（仅幂等分支；写盘路不读旧文件拼接）
+PASS  perm⑨(Round6#2): 两条写盘路的 review 均全新 [ordered] 构造（覆盖 = 整段替换，不累积）
+PASS  perm⑨(Round6#3): Set-Content $reviewPath 恰两处（幂等分支零写盘；覆盖面 = 全文件）
+PASS  perm⑨(Round6#4): 幂等守卫先于入链守卫（函数内判序：无事发生的早退不撞链）
+PASS  perm⑨(Round7#1): PERM-2 null capability ⇒ unknown（Stop 宿主不抛异常）
+PASS  perm⑨(Round7#2): PERM-2 空 capability 表 ⇒ unknown
+PASS  perm⑨: PERM-4 ok+exact pass
+PASS  perm⑨: PERM-4 ok+suffix pass
+PASS  perm⑨: PERM-4 ok+none fail
+PASS  perm⑨: PERM-4 无快照 n/a
+PASS  perm⑨: PERM-4 unknown
+PASS  perm⑨: 归一 vendor/model
+PASS  perm⑨: 归一 host:port/model
+PASS  perm⑨: capability http ⇒ none/na
+PASS  perm⑨: capability egress ⇒ cli/true
+PASS  perm⑨: capability 缺 trimmed ⇒ unknown
+PASS  perm⑨: trim profile 有 permission 且 hash 可复算
+PASS  perm⑨: section product.mutated=false
+PASS  perm⑨: section guard 四态齐
+--------------------------------
+FM_GOLDEN_TEST pass=818 fail=0
+
+=== 门禁 stations/plugins/inventory/scripts/syntax (exit=0, 12.64s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe ops/rpc_check.py --only stations,plugins,inventory,scripts,syntax
+
+rpc check · 模式=全量 · D:\RPC
+
+  [PASS] ✓ syntax     语法检查             .json:21文件/0失败 .ps1:20文件/0失败 .ps1-bom:20文件/0失败 .py:169文件/0失败 .py@3.13.5:169文件/0失败 .sh:420文件/0失败 .sh-crlf:433文件/0失败 无扩展名:17文件/0失败
+  [PASS] ✓ scripts    脚本治理             扫描 90 个脚本 · 入口 6 · 拆分模块 24 · 站上运行时 32 · 冻结存量 29 · 未登记 0
+  [PASS] ✓ inventory  真值登记             对账: 声明源 8 端口 / 2 模型标识 · 真值表 45 端口 / 41 模型键 · 未登记 0 / 0
+  [PASS] ✓ plugins    插件同构基线           基线 15 项 · 本地源 1 个 · 已登记漂移 2 项
+  [WARN] ▲ stations   三站实况对账           可达 3/3 站 · 对账 cfg2/ROUTE2/RPC0/conf8/bind4/port83(豁免临时段 30)/plugin45/weight9/orph2/orphx0/mcp6/perm3/bridge1/orphxstale0
+
+  已跳过 (模式=全量): secrets, shell-strict, station-layout, deps, adr, model-families, ledger-status, spec-untested, doclinks, doc-index, doc-frontmatter, research-index, artifacts, sensitivity, input-provenance, dialect, u1-identity, id-census, id-storage, edges, promotion, facade, mirror, ports, impact, aliases, evidence, inbox, ps1-golden, conclusion-ledger, review-catalog, memory-gates, multi-round, interruption-untrusted, rubric-blindspot, capabilities, doc-status, md-tables, determinism, derived-view, executor-trace, ps1-runstamp, py-tests, usb4, gates, halogen-assets, strixfold, engine, engine-manifest, backend, models, projects
+
+  ── stations 明细 ──
+    与 inventory 期望一致: ~/.config/opencode/opencode.jsonc  A=e1458abb509ac7be B=68c1784056cc17d5 C=68c1784056cc17d5
+    与 inventory 期望一致: ~/.claude/settings.json  A=f3dc8725231966b8 B=cfe6061bdc290743 C=cfe6061bdc290743
+    A 站编程 agent 模型配置已对齐（opencode=local/main / Claude=halogen）
+    B 站编程 agent 模型配置已对齐（opencode=strixfold/dsv41 / Claude=strixfold）
+    C 站编程 agent 模型配置已对齐（opencode=strixfold/dsv41 / Claude=strixfold）
+    A 站 MCP 2 项与基线一致: MCP_DOCKER, fetch
+    B 站 MCP 2 项与基线一致: fetch, paper-search
+    C 站 MCP 2 项与基线一致: fetch, paper-search
+    A 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode default）
+    B 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode default）
+    C 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode default）
+    B 站桥接未运行（state=inactive）—— 仅按 config 对账，runtime argv 未取证
+    B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）
+    master 自身 LAN 地址与真值一致: 192.168.10.36
+    A 站 LAN 地址与真值一致: 192.168.10.33 (iface=enp195s0)
+    B 站 LAN 地址与真值一致: 192.168.10.32 (iface=enp193s0)
+    C 站在 net.yaml 里无别名(host: null) ⇒ 无 master 侧绑定可判；该站由下面的『站上实况』覆盖（射程声明, 非跳过）
+    C 站 LAN 地址与真值一致: 192.168.10.37 (iface=eno1)
+    A 站无长龄 orphan (白名单 `opencode|claude|timeout|defunct` · ≥6h)
+    A 站 conf 有未登记条目: all-minilm-l6-v2-embedding (新模型请登记到 inventory/models.yaml; 非模型条目应清理)
+    A 站 claude.mkt 多出已登记项 ['claude-plugins-official'] (inventory/plugins.yaml 的 known_drift, 不阻断)
+    B 站 claude.mkt 多出已登记项 ['claude-plugins-official'] (inventory/plugins.yaml 的 known_drift, 不阻断)
+    B 站发现**长龄 orphan** (⚠ 射程 = 本白名单 `opencode|claude|timeout|defunct` · ≥6h；见台账 O-58/O-70): opencode (pid 1863224, ppid 1, 已 13h31m) —— ⚠ 正在跑的**合法**长 run 也会命中，先确认再清
+    C 站发现**长龄 orphan** (⚠ 射程 = 本白名单 `opencode|claude|timeout|defunct` · ≥6h；见台账 O-58/O-70): opencode (pid 225396, ppid 1, 已 13h28m) —— ⚠ 正在跑的**合法**长 run 也会命中，先确认再清
+
+  ── 处置建议 (红灯优先) ──
+    ▲ stations   conf/权重/凭据/端口/插件任一项不符 —— 见明细, 一律以站上实况为准改仓库侧
+
+  结论: PASS · 绿灯 4 · 黄灯 1 · 红灯 0
+
+=== 文档门禁 9 项 (exit=0, 1.58s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe ops/rpc_check.py --only ledger-status,doclinks,md-tables,doc-frontmatter,doc-index,research-index,conclusion-ledger,doc-status,spec-untested
+
+rpc check · 模式=全量 · D:\RPC
+
+  [PASS] ✓ ledger-status 台账状态可机读          数据行 199 · 状态可机读 199 · ✅ 闭环 184 · **仍开着 15**
+  [PASS] ✓ spec-untested 规范类文档的未实测登记节     规范 6 份 · 违规 0 份 · E 标报数 带取证 129 / 裸 85（**报数，不判**；射程 = spec/d6-agent-standard/*.md + adr/ADR-*.md 共 54 份） · **索引分诊** 条目 53（state boundary=8 · partial=22 · retired=16 · todo=7；blocker decision=2 · external=5 · implementation=12 · none=25 · run=9；needs_decision 0（其中 **0 条由台账 `refs` 推出**））（全部含 `## 未实测登记` 且非空）
+  [PASS] ✓ doclinks   文档链接可达           扫描 479 个 md · 链接 5417 条 (其中非仓库内相对链接/占位词 1377 条不判) · 已登记例外 2 · 失效 0
+  [PASS] ✓ doc-index  文档索引新鲜（生成物）      PASS: docs/INDEX.md 与重算结果逐字节一致（332 篇）
+  [PASS] ✓ doc-frontmatter 文档元数据 / 记录命名     扫描 160 篇 · 有 fm 32 · 记录命名免 fm 128 · 存量活文档豁免 0 · 违规 0
+  [PASS] ✓ research-index research 主题路由完整  research 76 篇 · README 已登记 76 · 漏登 0
+  [PASS] ✓ conclusion-ledger 账本唯一性（不新造账本）     账本 2 本 · 纪律 ['append-only'] · 非账本点名 3 项 · 扫描命中 2 处 · 全部已登记
+  [PASS] ✓ doc-status 文档状态两处声明（判派生过期）  两处都有 71 · 一致 71 · 不等 0（冻结 0 / **新增 0**） · 模板 5（正文行是词表，不入对） · 词表符合 192/192（另有模板 10 位点**跳过、不入分母**——其「状态」行是词表本身） · 读数 2026-10-03
+  [PASS] ✓ md-tables  md 表格列数守恒（防拆错格）  扫描 479 篇 · 表 3395 张 · 违规 31（冻结 31 · **新增 0**）
+
+  已跳过 (模式=全量): secrets, syntax, scripts, shell-strict, station-layout, deps, adr, model-families, inventory, artifacts, sensitivity, input-provenance, dialect, u1-identity, id-census, id-storage, edges, promotion, facade, mirror, ports, plugins, impact, aliases, evidence, inbox, ps1-golden, review-catalog, memory-gates, multi-round, interruption-untrusted, rubric-blindspot, capabilities, determinism, derived-view, executor-trace, ps1-runstamp, py-tests, usb4, gates, halogen-assets, strixfold, engine, engine-manifest, backend, models, stations, projects
+
+  结论: PASS · 绿灯 9 · 黄灯 0 · 红灯 0
+
+=== C-E03 非破坏注入（A sha 改回旧值） (exit=0, 3.37s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe tmp/o188_ce03_check.py
+
+C-E03 injected status = FAIL
+C-E03 sha detail count = 1
+  DETAIL: 与 inventory 期望不符: ~/.claude/settings.json  A=f3dc8725231966b8 ≠ 基线 5f79a14fb6f01b6d70b2575525f93f5ada0bf99f9e1996c938bb90299eb0e792 —— 改站上 settings.json 须同步 inventory/agent-runtime.yaml
+
+=== 全量 Python 测试 run_py_tests.py (exit=1, 63.36s) ===
+$ C:\Users\Peng\AppData\Local\Programs\Python\Python312\python.exe tests/run_py_tests.py
+
+Python 测试统一入口 · D:\RPC\tests · 共 81 个
+
+  PASS  test_agent_audit_accept_owner.py   0.4s   ALL PASS
+  PASS  test_agent_audit_failed_run.py   0.4s   ALL PASS
+  PASS  test_agent_cli_libs.py         0.1s   ALL PASS · 失败: 无
+  PASS  test_agent_cli_paths.py        0.1s   ALL PASS · 失败: 无
+  PASS  test_agent_ledger_tenant.py    0.4s   ALL PASS · 失败: 无
+  PASS  test_agent_model_switch.py     0.9s   ALL PASS · 失败: 无
+  PASS  test_ci_workflow.py            0.1s   PASS · 失败: 无
+  PASS  test_cli_concurrency_guards.py   0.1s   ALL PASS
+  PASS  test_cluster_containers.py     0.3s   ALL PASS
+  PASS  test_cluster_lock.py           0.1s   ALL PASS
+  PASS  test_cluster_pp_listen.py      0.4s   PASS · 失败: 无
+  PASS  test_cluster_pure.py           1.1s   ALL PASS
+  PASS  test_cluster_split_facade.py   0.4s   ALL PASS · 失败: 无
+  PASS  test_cluster_web_auth.py       1.5s   PASS · 失败: 无
+  PASS  test_cluster_web_ui.py         0.4s   ALL PASS · 失败: 无
+  PASS  test_conf_lib.py               0.8s   PASS · 失败: 无
+  PASS  test_conf_parse.py             0.1s   PASS · 失败: 无
+  PASS  test_console_pad.py            0.1s   ALL PASS
+  PASS  test_evidence_judges.py        0.6s   ALL PASS
+  PASS  test_id_storage_census.py      0.2s   ALL PASS
+  PASS  test_identity_literals.py      0.1s   PASS · 失败: 无
+  PASS  test_inbox_seal.py             0.5s   ALL PASS
+  PASS  test_infer_load_keep.py        0.1s   ALL PASS
+  PASS  test_infer_load_ready.py       0.1s   ALL PASS
+  PASS  test_infer_load_rpc_user.py    0.1s   ALL PASS
+  PASS  test_infer_unload_alias.py     0.1s   ALL PASS · 失败: 无
+  PASS  test_input_provenance.py       0.2s   ALL PASS
+  PASS  test_mcp_truth.py              0.1s   47/47 passed
+  PASS  test_model_locate.py           3.4s   PASS · 失败: 无
+  PASS  test_no_hardcoded_identity.py   0.1s   ALL PASS
+  PASS  test_rpc_check_adr.py          0.2s   ALL PASS
+  PASS  test_rpc_check_allow_unhit.py   2.4s   ALL PASS
+  PASS  test_rpc_check_artifacts.py    1.1s   ALL PASS
+  PASS  test_rpc_check_capability_inventory.py   0.2s   ALL PASS
+  PASS  test_rpc_check_cluster_deps.py   0.4s   ALL PASS
+  PASS  test_rpc_check_conclusion_ledger.py   0.2s   ALL PASS
+  PASS  test_rpc_check_cross_family.py   0.1s   ALL PASS
+  PASS  test_rpc_check_d7_protocol.py   2.6s   ALL PASS
+  PASS  test_rpc_check_derived_view.py   0.6s   ALL PASS
+  PASS  test_rpc_check_determinism.py   0.4s   ALL PASS
+  PASS  test_rpc_check_dialect.py      0.2s   ALL PASS
+  PASS  test_rpc_check_doc_status.py   0.5s   ALL PASS
+  PASS  test_rpc_check_edges.py        0.2s   ALL PASS
+  PASS  test_rpc_check_engine_bands.py   1.0s   14/14 通过
+  PASS  test_rpc_check_executor_trace.py   1.1s   ALL PASS
+  PASS  test_rpc_check_facade.py       0.3s   ALL PASS
+  PASS  test_rpc_check_graph.py        0.1s   ALL PASS
+  PASS  test_rpc_check_inbox_manifest.py   0.4s   ALL PASS
+  PASS  test_rpc_check_inbox_mirror.py   0.4s   ALL PASS
+  PASS  test_rpc_check_inbox_requires.py   0.4s   ALL PASS
+  PASS  test_rpc_check_interruption.py   0.2s   ALL PASS
+  PASS  test_rpc_check_lan_drift.py    2.4s   ALL PASS
+  PASS  test_rpc_check_ledger.py       0.1s   ALL PASS
+  PASS  test_rpc_check_md_tables.py    0.6s   ALL PASS
+  PASS  test_rpc_check_memory_gates.py   0.3s   ALL PASS
+  PASS  test_rpc_check_mirror.py       0.1s   ALL PASS
+  PASS  test_rpc_check_model_families.py   0.3s   ALL PASS
+  PASS  test_rpc_check_modules.py      0.2s   ALL PASS · 失败: 无
+  PASS  test_rpc_check_multi_round.py   0.4s   ALL PASS
+  PASS  test_rpc_check_ports_range.py   0.3s   ALL PASS  (19/19)
+  FAIL  test_rpc_check_projects.py     0.4s   2 FAILED -> ['test_cluster_proj_roots_reads_registry_not_the_empty_literal', 'test_real_registry_keys_are_exactly_the_legacy_four']
+  ── test_rpc_check_projects.py 输出 ──
+        ok   test_bad_since_fails
+        ok   test_bad_status_fails
+        FAIL test_cluster_proj_roots_reads_registry_not_the_empty_literal: assert 失败 键集变了: {'Cpp_Hub', 'orca-main', 'dogfood', 'paper', 'finance2kg', 'Auto_Prover'}
+        ok   test_conflict_via_alias_fails
+        ok   test_conflicting_id_fails
+        ok   test_empty_projects_fails
+        ok   test_empty_root_fails
+        ok   test_index_excludes_retired
+        ok   test_missing_id_fails
+        ok   test_nonexistent_root_still_passes
+        ok   test_prered_always_pass_stub_is_distinguishable
+        ok   test_real_registry_is_self_consistent
+        FAIL test_real_registry_keys_are_exactly_the_legacy_four: assert 失败 键集变了: {'Cpp_Hub', 'orca-main', 'dogfood', 'paper', 'finance2kg', 'Auto_Prover'}
+      
+      RESULT: 2 FAILED -> ['test_cluster_proj_roots_reads_registry_not_the_empty_literal', 'test_real_registry_keys_are_exactly_the_legacy_four']
+        （11/13 通过）
+  PASS  test_rpc_check_ps1_golden.py  20.1s   ALL PASS
+  PASS  test_rpc_check_review_catalog.py   0.2s   ALL PASS
+  PASS  test_rpc_check_rubric_blindspot.py   0.2s   ALL PASS
+  PASS  test_rpc_check_secret_forms.py   0.1s   PASS 18/18 形态覆盖与误报边界均成立
+  PASS  test_rpc_check_sensitivity.py   0.1s   ALL PASS
+  PASS  test_rpc_check_spec_untested.py   0.2s   ALL PASS
+  PASS  test_rpc_check_split_facade.py   0.1s   ALL PASS · 失败: 无
+  PASS  test_rpc_check_three_classes.py   7.7s   ALL PASS
+  PASS  test_rpc_check_u1.py           0.8s   ALL PASS
+  PASS  test_rpc_check_u4.py           0.1s   ALL PASS
+  PASS  test_rpc_check_u5.py           0.2s   ALL PASS
+  PASS  test_rpc_check_usb4_key.py     0.2s   ALL PASS  (13/13)
+  PASS  test_shell_strict.py           0.2s   ALL PASS · 失败: 无
+  PASS  test_station_bin_layout.py     0.2s   ALL PASS · 失败: 无
+  PASS  test_station_write_races.py    1.2s   ALL PASS
+  PASS  test_strixfold_guards.py       0.1s   ALL PASS (4 checks groups)
+  PASS  test_strixfold_prune.py        0.4s   PASS · 失败: 无
+  PASS  test_systemd_units.py          0.1s   PASS · 失败: 无
+  PASS  test_untested_index_sync.py    0.1s   ALL PASS
+  PASS  test_verdict_rc_domain.py      0.4s   ALL PASS
+
+结果: 80/81 通过 · 用时 63.3s
+失败:test_rpc_check_projects.py
+
+=== 台账 === 数据行 199 · ✅ 184 · 仍开着 15
+
+开着项: O-86, O-141, O-148, O-173, O-177, O-179, O-180, O-182, O-183, O-184, O-186, O-188, O-189, O-196, O-204

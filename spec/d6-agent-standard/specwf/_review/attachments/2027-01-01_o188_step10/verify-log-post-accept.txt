@@ -1,0 +1,104 @@
+=== 台账转 ✅ 后复跑（2027-01-01）===
+
+--- py ops/rpc_check.py --only ledger-status ---
+
+rpc check · 模式=全量 · D:\RPC
+
+  [PASS] ✓ ledger-status 台账状态可机读          数据行 199 · 状态可机读 199 · ✅ 闭环 185 · **仍开着 14**
+
+  已跳过 (模式=全量): secrets, syntax, scripts, shell-strict, station-layout, deps, adr, model-families, spec-untested, doclinks, doc-index, doc-frontmatter, research-index, inventory, artifacts, sensitivity, input-provenance, dialect, u1-identity, id-census, id-storage, edges, promotion, facade, mirror, ports, plugins, impact, aliases, evidence, inbox, ps1-golden, conclusion-ledger, review-catalog, memory-gates, multi-round, interruption-untrusted, rubric-blindspot, capabilities, doc-status, md-tables, determinism, derived-view, executor-trace, ps1-runstamp, py-tests, usb4, gates, halogen-assets, strixfold, engine, engine-manifest, backend, models, stations, projects
+
+  结论: PASS · 绿灯 1 · 黄灯 0 · 红灯 0
+
+
+--- py ops/rpc_check.py --only <9 项文档门禁> ---
+
+rpc check · 模式=全量 · D:\RPC
+
+  [PASS] ✓ ledger-status 台账状态可机读          数据行 199 · 状态可机读 199 · ✅ 闭环 185 · **仍开着 14**
+  [PASS] ✓ spec-untested 规范类文档的未实测登记节     规范 6 份 · 违规 0 份 · E 标报数 带取证 129 / 裸 85（**报数，不判**；射程 = spec/d6-agent-standard/*.md + adr/ADR-*.md 共 54 份） · **索引分诊** 条目 53（state boundary=8 · partial=22 · retired=16 · todo=7；blocker decision=2 · external=5 · implementation=12 · none=25 · run=9；needs_decision 0（其中 **0 条由台账 `refs` 推出**））（全部含 `## 未实测登记` 且非空）
+  [PASS] ✓ doclinks   文档链接可达           扫描 480 个 md · 链接 5423 条 (其中非仓库内相对链接/占位词 1377 条不判) · 已登记例外 2 · 失效 0
+  [PASS] ✓ doc-index  文档索引新鲜（生成物）      PASS: docs/INDEX.md 与重算结果逐字节一致（333 篇）
+  [PASS] ✓ doc-frontmatter 文档元数据 / 记录命名     扫描 160 篇 · 有 fm 32 · 记录命名免 fm 128 · 存量活文档豁免 0 · 违规 0
+  [PASS] ✓ research-index research 主题路由完整  research 76 篇 · README 已登记 76 · 漏登 0
+  [PASS] ✓ conclusion-ledger 账本唯一性（不新造账本）     账本 2 本 · 纪律 ['append-only'] · 非账本点名 3 项 · 扫描命中 2 处 · 全部已登记
+  [PASS] ✓ doc-status 文档状态两处声明（判派生过期）  两处都有 72 · 一致 72 · 不等 0（冻结 0 / **新增 0**） · 模板 5（正文行是词表，不入对） · 词表符合 194/194（另有模板 10 位点**跳过、不入分母**——其「状态」行是词表本身） · 读数 2026-10-03
+  [PASS] ✓ md-tables  md 表格列数守恒（防拆错格）  扫描 480 篇 · 表 3401 张 · 违规 31（冻结 31 · **新增 0**）
+
+  已跳过 (模式=全量): secrets, syntax, scripts, shell-strict, station-layout, deps, adr, model-families, inventory, artifacts, sensitivity, input-provenance, dialect, u1-identity, id-census, id-storage, edges, promotion, facade, mirror, ports, plugins, impact, aliases, evidence, inbox, ps1-golden, review-catalog, memory-gates, multi-round, interruption-untrusted, rubric-blindspot, capabilities, determinism, derived-view, executor-trace, ps1-runstamp, py-tests, usb4, gates, halogen-assets, strixfold, engine, engine-manifest, backend, models, stations, projects
+
+  结论: PASS · 绿灯 9 · 黄灯 0 · 红灯 0
+
+
+--- py tests/test_mcp_truth.py ---
+RESULT: 47/47 passed
+
+=== 报告 v1.2 verified 定稿后最终复跑（2027-01-01） ===
+
+rpc check · 模式=全量 · D:\RPC
+
+  [PASS] ✓ ledger-status 台账状态可机读          数据行 199 · 状态可机读 199 · ✅ 闭环 185 · **仍开着 14**
+  [PASS] ✓ spec-untested 规范类文档的未实测登记节     规范 6 份 · 违规 0 份 · E 标报数 带取证 129 / 裸 85（**报数，不判**；射程 = spec/d6-agent-standard/*.md + adr/ADR-*.md 共 54 份） · **索引分诊** 条目 53（state boundary=8 · partial=22 · retired=16 · todo=7；blocker decision=2 · external=5 · implementation=12 · none=25 · run=9；needs_decision 0（其中 **0 条由台账 `refs` 推出**））（全部含 `## 未实测登记` 且非空）
+  [PASS] ✓ doclinks   文档链接可达           扫描 483 个 md · 链接 5431 条 (其中非仓库内相对链接/占位词 1377 条不判) · 已登记例外 2 · 失效 0
+  [PASS] ✓ doc-index  文档索引新鲜（生成物）      PASS: docs/INDEX.md 与重算结果逐字节一致（333 篇）
+  [PASS] ✓ doc-frontmatter 文档元数据 / 记录命名     扫描 160 篇 · 有 fm 32 · 记录命名免 fm 128 · 存量活文档豁免 0 · 违规 0
+  [PASS] ✓ research-index research 主题路由完整  research 76 篇 · README 已登记 76 · 漏登 0
+  [PASS] ✓ conclusion-ledger 账本唯一性（不新造账本）     账本 2 本 · 纪律 ['append-only'] · 非账本点名 3 项 · 扫描命中 2 处 · 全部已登记
+  [PASS] ✓ doc-status 文档状态两处声明（判派生过期）  两处都有 72 · 一致 72 · 不等 0（冻结 0 / **新增 0**） · 模板 5（正文行是词表，不入对） · 词表符合 194/194（另有模板 10 位点**跳过、不入分母**——其「状态」行是词表本身） · 读数 2026-10-03
+  [PASS] ✓ md-tables  md 表格列数守恒（防拆错格）  扫描 483 篇 · 表 3406 张 · 违规 31（冻结 31 · **新增 0**）
+
+  已跳过 (模式=全量): secrets, syntax, scripts, shell-strict, station-layout, deps, adr, model-families, inventory, artifacts, sensitivity, input-provenance, dialect, u1-identity, id-census, id-storage, edges, promotion, facade, mirror, ports, plugins, impact, aliases, evidence, inbox, ps1-golden, review-catalog, memory-gates, multi-round, interruption-untrusted, rubric-blindspot, capabilities, determinism, derived-view, executor-trace, ps1-runstamp, py-tests, usb4, gates, halogen-assets, strixfold, engine, engine-manifest, backend, models, stations, projects
+
+  结论: PASS · 绿灯 9 · 黄灯 0 · 红灯 0
+
+
+PASS  parse mcp: 合法 JSON
+PASS  parse mcp: 坏 JSON ⇒ None（判不了 ≠ 通过）
+PASS  parse bridge: 无 unit 行 ⇒ None
+PASS  parse bridge: work_dir/mode/白名单/进程齐
+PASS  MCP 正向: B 站 2 项一致   detail=[]
+PASS  MCP 反例① 缺 server ⇒ FAIL   detail=["B 站缺少已登记 MCP server 'paper-search' —— 站上被删或 inventory 过期"]
+PASS  MCP 反例② 多未登记 server ⇒ FAIL   detail=['B 站有未登记 MCP server: donsetch —— 新装/新加必须先登记 inventory/agent-runtime.yaml']
+PASS  MCP 反例③ 同名换入口 ⇒ FAIL   detail=["B 站 MCP 'paper-search' command /opt/wrong/paper-search-mcp ≠ 基线 /x/paper-search-mcp"]
+PASS  perm 正向: allow/deny/defaultMode 一致   detail=[]
+PASS  perm 反例① allow 被加项 ⇒ FAIL   detail=["B 站 permissions.allow = ['Bash', 'WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] ≠ 基线 ['WebFetch', 'mcp__MCP_DOCKER', 'mcp__fetch__fetch', 'mcp__paper-search'] （改 settings.json 须同步 inventory/agent-runtime.yaml）"]
+PASS  perm 反例② 新增 defaultMode ⇒ FAIL   detail=["B 站 permissions.defaultMode = 'bypassPermissions'，基线为**未声明** —— 新增默认模式会改全局行为（例 bypassPermissions）"]
+PASS  perm 反例③ 新增未登记键 ⇒ FAIL   detail=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+PASS  桥接正向: work_dir/mode/白名单 + settings 覆盖 + 空闲如实报   detail=[] info=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  桥接射程: A/C 不适用 ⇒ 不计入
+PASS  桥接反例① 白名单被削 ⇒ FAIL   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）"]
+PASS  桥接反例② work_dir 漂移 ⇒ FAIL   detail=['B 站桥接 work_dir = /home/u/other ≠ 基线 /home/u/work']
+PASS  桥接反例③ mode 漂移 ⇒ FAIL   detail=['B 站桥接 mode = acceptEdits ≠ 基线 dontAsk']
+PASS  桥接反例④ settings 放行 MCP 未被 disallowed 覆盖 ⇒ FAIL   detail=['B 站 settings allow 放行了 mcp__fetch__fetch，但桥接 disallowed_tools 未覆盖 mcp__fetch ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）', 'B 站 settings allow 放行了 mcp__paper-search，但桥接 disallowed_tools 未覆盖 mcp__paper-search ⇒ **MCP deny 不成立**（--allowedTools 只加白、不排除）']
+PASS  桥接反例⑤ CLI 白名单放行 mcp__ ⇒ FAIL（deny 策略）   detail=["B 站桥接 allowed_tools = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'mcp__donsetch__web_search'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit'] （改配置须同步 inventory/agent-runtime.yaml + ADR-0015）", "B 站桥接 allowed_tools 含 MCP 项 ['mcp__donsetch__web_search']，但基线策略 = deny（手机端是远程控制面） —— 确需放行只能按 mcp__server__tool 具体名，并同步 ADR-0015"]
+PASS  桥接反例⑥ 有会话且 argv 少了 Write/Edit ⇒ FAIL   detail=["B 站运行时 argv --allowedTools = ['Read', 'Grep', 'Glob', 'Bash'] ≠ 基线 ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']（配置改了但进程未重启时，argv 才是事实）", 'B 站运行中 argv 未带 --disallowedTools（配置未生效或旧进程）']
+PASS  U1 parse bridge: state=inactive 行解析   state='inactive'
+PASS  U2 parse bridge: 无 state= 行 ⇒ None（未知不冒充 inactive）   state=None
+PASS  U3 _argv_tools: 未带该旗标 ⇒ []
+PASS  U4 _argv_tools: 空格与等号两种形态均支持（逗号拆分）
+PASS  U5 _argv_tools: 重复/空格多 token/无值/空值/等号后空白/全空项 ⇒ None   got=[None, None, None, None, None, None, None]
+PASS  U6 _dis_covers: 相等 / b__* 展开 / mcp__* 覆盖 / 无关项
+PASS  U7 _dis_matches: b__* 可归因基线；mcp__* 不可归因（多出项判据）
+PASS  U8 (l) state=inactive ⇒ info「未运行（state=inactive）」· 不进入 argv   d=[] w=[] i=['B 站桥接未运行（state=inactive）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U9 (l) state=deactivating / activating ⇒ info「未运行（state=…）」   bad=[]
+PASS  U10 (l) state=failed ⇒ detail「failed 状态」   d=['B 站 rpc-bridge unit 处于 failed 状态']
+PASS  U11 (l) state 缺失 ⇒ warn「状态未取证/未知」· 不冒充 inactive/active   d=[] w=['B 站桥接 unit 状态未取证/未知（state=None）—— 不假定 active，仅按 config 对账'] i=['B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U12 (l) state=unknown（未知值）⇒ warn   d=[] w=['B 站桥接 unit 状态未取证/未知（state=unknown）—— 不假定 active，仅按 config 对账']
+PASS  U13 (l) active 且无 claude 子进程 ⇒ info「空闲（state=active …」+ 未取证   d=[] w=[] i=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U14 (l) active + argv 三旗标齐且一致 ⇒ 无 detail + info「已复核（allowed/mode/disallowed」   d=[] w=[] i=['B 站桥接运行时 argv 已复核（allowed/mode/disallowed · claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U15 (l) argv 缺 --allowedTools ⇒ detail「未带 --allowedTools」· info 不含已复核   d=['B 站运行中 argv 未带 --allowedTools（配置未生效或旧进程）'] i=[]
+PASS  U16 (l) argv 缺 --permission-mode ⇒ detail「未带 --permission-mode」· info 不含已复核   d=['B 站运行中 argv 未带 --permission-mode（配置未生效或旧进程）'] i=[]
+PASS  U17 (l) argv 缺 --disallowedTools ⇒ detail「未带 --disallowedTools」· info 不含已复核   d=['B 站运行中 argv 未带 --disallowedTools（配置未生效或旧进程）'] i=[]
+PASS  U18 (l) argv --disallowedTools 未覆盖基线项 ⇒ detail「未覆盖基线项」   d=["B 站 argv --disallowedTools 未覆盖基线项 ['mcp__paper-search']（argv=['WebSearch', 'WebFetch', 'mcp__fetch']）"]
+PASS  U19 (l) argv mcp__fetch__fetch 覆盖基线 mcp__fetch ⇒ 通过（无 detail）   d=[] i=['B 站桥接运行时 argv 已复核（allowed/mode/disallowed · claude pid 99）', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+PASS  U20 (l) argv 用 mcp__* 通配（比真值更宽）⇒ 覆盖成立但报「含基线外项」   d=["B 站 argv --disallowedTools 含基线外项 ['mcp__*']（argv=['WebSearch', 'WebFetch', 'mcp__*']） —— 须同步 inventory/agent-runtime.yaml + ADR-0015"]
+PASS  U21 (l) argv --disallowedTools 含基线外项 ⇒ detail「含基线外项」   d=["B 站 argv --disallowedTools 含基线外项 ['Bash']（argv=['WebSearch', 'WebFetch', 'mcp__fetch', 'mcp__paper-search', 'Bash']） —— 须同步 inventory/agent-runtime.yaml + ADR-0015"]
+PASS  U22 (l) argv 形态不支持（重复 flag / 空格多 token / mode 多值）⇒ detail「形态不支持」· 无已复核   bad=[]
+PASS  U23 (k) 真值 defaultMode=default 正向 ⇒ info 含「defaultMode default」   d=[] i=['B 站 settings permissions 与基线一致（allow 4 项 · deny 0 · defaultMode default）']
+PASS  U24 (k) 真值 defaultMode=default 但站上缺该键 ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = None ≠ 基线 'default'"]
+PASS  U25 (k) 站上 defaultMode=bypassPermissions ⇒ detail 含 defaultMode   d=["B 站 permissions.defaultMode = 'bypassPermissions' ≠ 基线 'default'"]
+PASS  U26 (k) 真值含 defaultMode 时新增未登记键 ask ⇒ detail「未登记键」   d=["B 站 permissions 有未登记键 ['ask'] —— 新权限面必须先登记再启用"]
+PASS  U27 (l) 正向（DOC_DEF + active 空闲）⇒ detail/warn 空 · n=1 · info 含 defaultMode 无涉   d=[] w=[] i=['B 站桥接空闲（state=active · 无 claude 子进程）—— 仅按 config 对账，runtime argv 未取证', 'B 站桥接权限面与基线一致（work_dir/mode/白名单 + MCP 策略 deny）']
+
+RESULT: 47/47 passed
+

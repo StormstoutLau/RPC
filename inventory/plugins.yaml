@@ -15,6 +15,7 @@
 #   models.yaml  → 模型别名与各站 conf/权重
 #   impact.yaml  → 影响面反查
 #   plugins.yaml → **本表**: 插件/技能面的三站同构基线 (版本 / 插件集合 / 技能数)
+#   agent-runtime.yaml → agent 运行面 (MCP server / claude settings 权限 / 飞书桥接; O-188 权限面真值落点 —— 本表不复制)
 #
 # 门禁怎么用它 (ops/rpc_check.py 的两条断言):
 #   ① plugins  (quick, 纯本地):

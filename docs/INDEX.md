@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **311** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **320** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -259,6 +259,11 @@
 | [Step 8 一致性审查报告（O-190 四文档）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step8.md) | `d6-agent-specwf-p0-step8-consistency` | design | verified | 2026-12-12 |
 | [Step 9 实施报告（O-190 D7-P3-1 权限模型）](../spec/d6-agent-standard/specwf/_review/2026-12-12_step9.md) | `d6-agent-specwf-p0-step9-implementation` | implementation | verified | 2026-12-12 |
 | [复审报告：ADR-0017 草案（D7 灰度转硬拒的可触发终点）](../spec/d6-agent-standard/specwf/_review/2026-12-13_adr-0017-review.md) | `review-2026-12-13-adr-0017` | review | verified | 2026-12-13 |
+| [Step 10 ADD 审计报告（O-188 权限面真值 · 分通道口径落地）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step10.md) | `o188-permission-truth-step10-audit` | implementation | verified | 2027-01-01 |
+| [Step 2 独立审查报告（O-188 权限面真值调研）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step2.md) | `o188-permission-truth-step2-review` | design | verified | 2027-01-01 |
+| [Step 4 独立审查报告（O-188 权限面真值设计）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step4.md) | `o188-permission-truth-step4-review` | design | verified | 2027-01-01 |
+| [Step 6 独立审查报告（O-188 权限面真值实施文档）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step6.md) | `o188-permission-truth-step6-review` | design | verified | 2027-01-01 |
+| [Step 8 独立审查报告（O-188 四文档一致性）](../spec/d6-agent-standard/specwf/_review/2027-01-01_o188_step8.md) | `o188-permission-truth-step8-review` | design | verified | 2027-01-01 |
 | [调研：BS-1 isolate_db（O-09 跨工作区并行 opencode.db 隔离）](../spec/d6-agent-standard/specwf/bs-1-isolate-db/RESEARCH.md) | `bs-1-isolate-db-RESEARCH` | design | draft | 2026-12-11 |
 | [审查验收 Checklist：O-190 D7-P3-1 权限模型](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/CHECKLIST.md) | `d7-p3-1-permissions-CHECKLIST` | design | accepted | 2026-12-12 |
 | [设计：D7-P3-1 权限模型（可机判的权限/真值面）](../spec/d6-agent-standard/specwf/d7-p3-1-permissions/DESIGN.md) | `d7-p3-1-permissions-DESIGN` | design | verified | 2026-12-11 |
@@ -269,6 +274,10 @@
 | [实现：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/IMPLEMENTATION.md) | `d7-p3-2-council-IMPLEMENTATION` | design | verified | 2026-12-13 |
 | [调研：D7-P3-2 多判官编排（Council 实跑）](../spec/d6-agent-standard/specwf/d7-p3-2-council/RESEARCH.md) | `d7-p3-2-council-RESEARCH` | design | verified | 2026-12-13 |
 | [异构审查报告：D7-P3-2 多判官编排（Step 2/4 与 Step 6/8）](../spec/d6-agent-standard/specwf/d7-p3-2-council/REVIEW.md) | `d7-p3-2-council-REVIEW` | review | verified | 2026-12-13 |
+| [审查验收 Checklist：O-188 权限面真值（分通道口径落地）](../spec/d6-agent-standard/specwf/o188-permission-truth/CHECKLIST.md) | `o188-permission-truth-CHECKLIST` | design | accepted | 2027-01-01 |
+| [设计：O-188 权限面真值（分通道口径落地）](../spec/d6-agent-standard/specwf/o188-permission-truth/DESIGN.md) | `o188-permission-truth-DESIGN` | design | verified | 2027-01-01 |
+| [实施：O-188 权限面真值（分通道口径落地）](../spec/d6-agent-standard/specwf/o188-permission-truth/IMPLEMENTATION.md) | `o188-permission-truth-IMPLEMENTATION` | implementation | verified | 2027-01-01 |
+| [调研：O-188 权限面真值（分通道口径与外部锚点）](../spec/d6-agent-standard/specwf/o188-permission-truth/RESEARCH.md) | `o188-permission-truth-RESEARCH` | design | verified | 2027-01-01 |
 | [设计文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/DESIGN.md) | `d6-strong-accept-DESIGN` | design | verified | 2026-09-09 |
 | [实施文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/IMPLEMENTATION.md) | `d6-strong-accept-IMPLEMENTATION` | implementation | verified | 2026-09-09 |
 | [调研文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/RESEARCH.md) | `d6-strong-accept-RESEARCH` | design | draft | 2026-09-09 |

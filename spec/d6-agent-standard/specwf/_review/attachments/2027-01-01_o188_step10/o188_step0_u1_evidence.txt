@@ -1,0 +1,20 @@
+O-188 Step 9 · U-1 前置取证（只读，2027-01-01 12:13 +08:00，B 站 scott-lau-GTR-Pro.local）
+=====================================================================================
+1) systemctl is-active rpc-bridge
+   -> inactive
+   ActiveState=inactive  SubState=dead  NRestarts=0  ActiveEnterTimestamp=(空)  InactiveEnterTimestamp=(空)
+   ExecStart: /usr/bin/cc-connect -config /home/scott-lau/.cc-connect/config.toml
+2) ps -eo pid=,ppid=,comm=,args= | grep -E 'cc-connect|claude'  -> 0 行
+   pgrep -c cc-connect -> 0
+   ⇒ 无 claude 子进程 ⇒ 无真实 argv 可抓（U-1 argv 形态未实测，E4 保持）
+3) config.toml [projects.agent.options] 白名单键（实读，与 inventory/agent-runtime.yaml bridge 真值一致）：
+   work_dir = "/home/scott-lau/work"
+   mode = "dontAsk"
+   allowed_tools = ["Read", "Grep", "Glob", "Bash", "Write", "Edit"]
+   disallowed_tools = ["WebSearch", "WebFetch", "mcp__fetch", "mcp__paper-search"]
+
+结论（按 DESIGN §10.2 处置）：
+- 当前 B 站 rpc-bridge inactive/dead、无 cc-connect/claude 进程 ⇒ 无法抓真实 argv。
+- argv 分支按 DESIGN §4.4 契约实现（`--flag <token>` / `--flag=<token>`，逗号拆分），
+  仅以桩 facts 单测 + 注入验证；真实 argv 留 U-1 触发条件（桥接重新启用且有会话时复抓）。
+- 若届时实测形态与契约不符 ⇒ 先回写 DESIGN §4.4 再调整 `_argv_tools`。

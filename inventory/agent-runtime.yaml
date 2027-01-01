@@ -29,6 +29,8 @@ version: 1
 # 文件可有意不同；Web 切换后自动同步本表对应站的完整 sha256。
 # 当前内容：新增 `strixfold` provider（baseURL http://127.0.0.1:18084/v1，模型 dsv41，
 # limit.context=1000000 / output=16384）；默认 model 仍 opencode/nemotron-3-ultra-free。
+# ⚠ 权限面（O-188 U-2 → 新台账 O-204）：三站 opencode.jsonc **无 `permissions` 键** ⇒ 引擎默认 `*` allow，
+#   wrapper-opencode 通道的 readonly 卡**无权限层约束**（不宣称只读）；补显式 permissions 另立 O-204。
 opencode:
   sha256:
     A: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
@@ -36,7 +38,8 @@ opencode:
     C: 78b593d487a76b8da2da0e9af969de1ed7e37f6e38eee3d6d06a186a7e776bb0
 
 # ── claude settings.json 的权限面（三站逐字节同构，语义按站核对）────────────
-# 实读（2026-11-04）：只有 `allow`，**没有 `deny` / `defaultMode`**。
+# 实读（2027-01-01，O-188 U-3 后）：三站 = `allow` 4 项 + `defaultMode: "default"`（显式 Manual）；
+#   `deny` 键缺省（判据按空列表对账）。（2026-11-04 原状：只有 allow，无 defaultMode。）
 # 注意 `mcp__MCP_DOCKER` 在 B/C 也出现 —— settings.json 是三站同一份，属"文件级同构"，
 # 不代表该站装了那个 server（server 是否存在于 `stations` 段判）。
 claude:
@@ -46,9 +49,11 @@ claude:
   # 旧判据只比"三站是否同构" ⇒ 会把有意分站判成漂移；语义面（权限/白名单）仍由 (k)/(l) 判。
   # ⚠ 改站上 settings.json 必须同步本表，否则 `stations` 红；Web 切换 Claude 入口会自动同步。
   settings_sha256:
-    A: be2f6ca726f7f9b120969feaa3643346f9ca65bc1cfa937c31ed35a06cf64649
-    B: d291364de549859ce55c187e6199fb89470e299315782e00cc09f0ee13eb1b94
-    C: be2f6ca726f7f9b120969feaa3643346f9ca65bc1cfa937c31ed35a06cf64649
+    # 2027-01-01 (O-188 U-3)：三站只加 `permissions.defaultMode="default"`（jq 仅改该键，
+    #   其余键 jq -S 去该键后 cmp 零差异；备份 = ~/.claude/settings.json.bak-pre-o188-20270101）
+    A: f3dc8725231966b80a467e02b0a15d2caa2d3ba804778a045b1eb2bae9d9f3d3
+    B: cfe6061bdc2907436ecc2ce1a78e35641dd84b8b1a9a823ef9c9f732cb19ae66
+    C: cfe6061bdc2907436ecc2ce1a78e35641dd84b8b1a9a823ef9c9f732cb19ae66
   settings_permissions:
     allow:
       - WebFetch
@@ -56,7 +61,10 @@ claude:
       - mcp__paper-search
       - mcp__MCP_DOCKER
     deny: []
-    defaultMode: null
+    # O-188 U-3（2027-01-01）：由 null（未声明）改为显式 "default"（Manual）——
+    #   消除交互终端默认模式随版本/运行方式漂移（旧版 Manual / 新终端内置 auto）；
+    #   `null` 语义 = 该键必须不存在；`"default"` 语义 = 三站必须逐字等于该值。
+    defaultMode: "default"
   # 2026-12-16: 统一管理页 Claude Code 入口 profile（逐站切换；仅改 settings.json env 三项：
   #   ANTHROPIC_BASE_URL / CLAUDE_CODE_MAX_CONTEXT_TOKENS / CLAUDE_CODE_MAX_OUTPUT_TOKENS，
   #   不动 permissions / apiKeyHelper / modelOverrides / model；切换后自动同步上方逐站 sha）
@@ -124,6 +132,14 @@ strixfold_access:
 #   ExecStart = /usr/bin/cc-connect -config /home/scott-lau/.cc-connect/config.toml（User=scott-lau）。
 #   `[projects.agent.options]` 里 work_dir / mode / 两套白名单均在此文件。
 # `mode` 在 config 里是 `dontAsk`，运行时 argv 是 `--permission-mode dontAsk`（有会话时核对）。
+# ★ O-188（2027-01-01）：(l) 判据按 unit `state` 四态分报（failed=detail / inactive·deactivating·activating=info /
+#   未知=warn 不假定 active / active 才有 argv 复核）；有 claude 子进程时 argv 复核三项：
+#   `--allowedTools`（须与 allowed_tools 一致）、`--permission-mode`（须 = mode）、
+#   `--disallowedTools`（覆盖语义：基线项可被相等 / `b__*` 展开 / `mcp__*` 覆盖；argv 多出基线项即红）。
+#   2027-01-01 实读：B 站 rpc-bridge `inactive/dead`、无 cc-connect/claude 进程 ⇒ 真实 argv 形态**未实测（U-1，E4）**；
+#   实测与契约（`--flag <token>` / `--flag=<token>` 逗号拆分）不符时先回写 DESIGN §4.4。
+# ⚠ 口径不夸大（U-4 未决）：allowed_tools 含 `Bash` ⇒ **Bash 网络访问/外部路径未硬禁**；`work_dir`
+#   只是 cc-connect 的工作目录，**不是 fs 沙箱**。本表不得写成「禁出网」或「工作目录限域」。
 # ★ **MCP 的真实边界**：settings.json 的 allow 里已有 3 条 `mcp__*`，而 CLI 的 `--allowedTools`
 #   只做"加白"，不做"排除" ⇒ 单靠桥接白名单**不能**保证 MCP 不可用。故 `disallowed_tools` 必须
 #   显式覆盖本站在用的 MCP server 前缀（B 站 = fetch / paper-search）。
