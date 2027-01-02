@@ -19,9 +19,10 @@ evidence-manifest:
       state: out/shard-written.txt
       digest: sha256
 ---
-> **`needs=` 探针（正向 · 方案 `a` 的"真跑层"）** —— 片2 `needs=路由层`（**引用可达**）。
-> **期望读数**：`SPLIT_NEEDS: n=2 with_needs=1 status=ok` · `SPLIT_DONE` ·
-> `join.json` 含 `needs_graph`（**标「派生非真值」**）。
-> ⚠ **`needs` 不是执行顺序** —— 分片**并行**且互不可见（契约 §6.2-2「片间不共享锚点」）；
->   它只是**声明的血缘/读序**，对执行**零影响**（不排波次）。
+> **`needs=` 探针（正向 · 片2 `needs=路由层`，引用可达）**。
+> **期望读数（P-008 乙期起）**：`SPLIT_NEEDS: n=2 with_needs=1 status=ok` · `SPLIT_NEEDS_UNSUPPORTED` ·
+> **exit 2 · 零子进程**（乙期：带 `needs` 一律响亮拒绝；旧口径「声明可跑」已撤销，见 `graph-shard-dependency` DESIGN §1.3-S1）。
+> **甲1 起**：按波次派发（`SPLIT_DONE` / `SPLIT_SKIPPED`）；**甲2 起**：依赖片真拿到上游产物。
+> `join.json` 含 `needs_graph`（**标「派生非真值」**）与 `waves`/`width_max`/`skipped`/`skipped_count`。
+> ⚠ `needs` 语义 = **数据依赖**（S1 2027-01-02 裁定）；分片间不共享锚点（契约 §6.2-2）。
 > ⚠ `accept:` 是**必需**的（`TaskContract.accept` 非空 ⇒ 否则 D7 P0 硬拒 exit 3，见 2026-10-13「转硬拒」）。

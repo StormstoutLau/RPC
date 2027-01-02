@@ -4034,6 +4034,108 @@ if (Get-Command Get-PermissionSection -ErrorAction SilentlyContinue) {
     Assert-True "perm⑨: section guard 四态齐" (($sec.guard['PERM-1'] -eq 'pass') -and ($sec.guard['PERM-2'] -eq 'pass') -and ($sec.guard['PERM-3'] -eq 'pass') -and ($sec.guard['PERM-4'] -eq 'n/a'))
 } else { Assert-True "perm⑨: section 行为用例（函数缺失）" $false }
 
+# ══ P-008 / graph-shard-dependency：`needs=` 执行面（乙 / 甲1 / 甲2）离线夹具 ══
+#   被测 = 真 `Invoke-SplitTask`（早退闸 / 波次派发 / 失败传播 / 搬运接线）+ 纯函数 `Get-SplitWaves` 等。
+#   最小桩：`Start-Process`（记录调用 + 可控 rc，绝不真起子进程）、`Resolve-Model`/`Get-BackendEgress`/
+#   `Get-SensitivityBackendReject`（不触真路由表）；其余全走真函数。
+$script:SplitOpsDir = $PSScriptRoot
+$splitFnAst = @($fns) | Where-Object { $_.Name -eq 'Invoke-SplitTask' } | Select-Object -First 1
+if (-not $splitFnAst) { throw 'Invoke-SplitTask not found in agent-cli.ps1' }
+# Invoke-Expression 提取的函数体在 PS5.1 下 $MyInvocation.MyCommand.Path 为空 ⇒ 以真实路径字面量代入（仅夹具内）
+$splitSrc = $splitFnAst.Extent.Text.Replace('$MyInvocation.MyCommand.Path', ("'" + (Join-Path $script:SplitOpsDir 'agent-cli.ps1') + "'"))
+Invoke-Expression $splitSrc
+foreach ($nm in @('Assert-AgentOutWritable')) {
+    $f = @($fns) | Where-Object { $_.Name -eq $nm } | Select-Object -First 1
+    if ($f) { Invoke-Expression $f.Extent.Text }
+}
+function Resolve-Model { param([string]$m) return @{ id = 'stub-model'; cli = 'opencode' } }
+function Get-BackendEgress { param($id) return $false }
+function Get-SensitivityBackendReject { param($sensitivity, $backendEgress) return '' }
+$Script:RUN_TOKEN = 'p008test'
+$Script:TMP_ROOT = Join-Path $env:TEMP 'agent-cli-p008-test'
+if (-not (Test-Path $Script:TMP_ROOT)) { New-Item -ItemType Directory -Path $Script:TMP_ROOT -Force | Out-Null }
+$splitTmpProj = Join-Path $env:TEMP 'agent-cli-p008-proj'
+if (-not (Test-Path (Join-Path $splitTmpProj 'agent-out'))) { New-Item -ItemType Directory -Path (Join-Path $splitTmpProj 'agent-out') -Force | Out-Null }
+$Script:PROJECTS = @{ 'p008test' = $splitTmpProj }
+$Script:SplitSpawnLog = New-Object System.Collections.ArrayList
+$Script:SplitSpawnRc = @{}
+$Script:SplitAttachSeen = @{}
+function Start-Process {
+    param([string]$FilePath, [object[]]$ArgumentList, [string]$RedirectStandardOutput, [string]$RedirectStandardError, [string]$WindowStyle, [switch]$PassThru)
+    $al = @($ArgumentList | ForEach-Object { [string]$_ })
+    $cardArg = ''
+    for ($k = 0; $k -lt $al.Count - 1; $k++) { if ($al[$k] -eq '--card') { $cardArg = $al[$k + 1].Trim('"') } }
+    $shard = if ($cardArg -match 'shard(\d+)\.md$') { [int]$Matches[1] } else { 0 }
+    $att = @()
+    for ($k = 0; $k -lt $al.Count - 1; $k++) { if ($al[$k] -eq '--Attach') { $att += $al[$k + 1].Trim('"') } }
+    [void]$Script:SplitSpawnLog.Add(@{ shard = $shard; card = $cardArg; args = $al; attach = @($att) })
+    $rc = 0
+    if ($Script:SplitSpawnRc.ContainsKey($shard)) { $rc = [int]$Script:SplitSpawnRc[$shard] }
+    if ($RedirectStandardOutput) { Set-Content -Path $RedirectStandardOutput -Value "stub log shard$shard" -Encoding utf8 }
+    $fake = New-Object psobject
+    $fake | Add-Member -MemberType NoteProperty -Name Id -Value (1000 + $shard)
+    $fake | Add-Member -MemberType NoteProperty -Name ExitCode -Value $rc
+    $fake | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }
+    $fake | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { return $true }
+    return $fake
+}
+function New-SplitTestCard {
+    param([string]$Name, [string[]]$Decompose, [bool]$Manifest = $false, [string]$DigestMode = '')
+    $p = Join-Path $env:TEMP ("agent-cli-p008-card-$Name.md")
+    $lines = @('---', 'model: stub-model', 'sensitivity: public', 'readonly: true', 'timeout_s: 30', 'accept:', '  - test -s out/x.txt', 'decompose:')
+    foreach ($d in $Decompose) { $lines += "  - $d" }
+    if ($Manifest) {
+        $lines += 'evidence-manifest:'
+        $lines += '  version: 1'
+        $lines += '  subjects:'
+        $lines += '    - name: shard-written'
+        $lines += '      path: shard-written.txt'
+        $lines += '      state: out/shard-written.txt'
+        if ($DigestMode) { $lines += "      digest: $DigestMode" }
+    }
+    $lines += '---'
+    $lines += ''
+    $lines += 'stub body'
+    [System.IO.File]::WriteAllLines($p, $lines, (New-Object System.Text.UTF8Encoding $true))
+    return $p
+}
+function Invoke-SplitCapture {
+    param([string]$Card)
+    # Invoke-Expression 提取的函数体在 PS5.1 下看不到脚本级 $PSScriptRoot（实测为空）⇒ 经动态作用域注入
+    $PSScriptRoot = $script:SplitOpsDir
+    $all = & { Invoke-SplitTask -proj 'p008test' -card $Card } 6>&1
+    $rc = 0
+    $ints = @($all | Where-Object { $_ -is [int] })
+    if ($ints.Count -gt 0) { $rc = [int]$ints[-1] }
+    $txt = (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
+    return @{ rc = $rc; out = $txt }
+}
+
+# ── NEEDS-乙①–④（乙期：带 needs 一律响亮拒绝、零子进程；空 needs= 视作未声明；坏声明仍先报 FAIL）──
+$Script:SplitSpawnLog.Clear()
+$cardYi1 = New-SplitTestCard -Name 'yi1' -Decompose @('subject=路由层 | 说明路由层', 'subject=缓存层 | needs=路由层 | 说明缓存层')
+$rYi1 = Invoke-SplitCapture -Card $cardYi1
+Assert-True "NEEDS-乙①: 带 1 条 needs ⇒ exit 2 · SPLIT_NEEDS_UNSUPPORTED · 零子进程" (
+    ($rYi1.rc -eq 2) -and ($rYi1.out -match 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+
+$Script:SplitSpawnLog.Clear()
+$cardYi2 = New-SplitTestCard -Name 'yi2' -Decompose @('subject=A层 | 说明A', 'subject=B层 | needs=A层 | 说明B', 'subject=C层 | needs=A层,B层 | 说明C')
+$rYi2 = Invoke-SplitCapture -Card $cardYi2
+Assert-True "NEEDS-乙②: 带 2 条 needs（3 片）⇒ exit 2 · SPLIT_NEEDS_UNSUPPORTED · 零子进程" (
+    ($rYi2.rc -eq 2) -and ($rYi2.out -match 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+
+$Script:SplitSpawnLog.Clear()
+$cardYi3 = New-SplitTestCard -Name 'yi3' -Decompose @('subject=A层 | needs= | 任务A', 'subject=B层 | 任务B')
+$rYi3 = Invoke-SplitCapture -Card $cardYi3
+Assert-True "NEEDS-乙③: 带 needs 但全空 ⇒ 视作未声明（不拒；走无 needs 原路，派发 2 片）" (
+    ($rYi3.rc -eq 0) -and ($rYi3.out -notmatch 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 2))
+
+$Script:SplitSpawnLog.Clear()
+$cardYi4 = New-SplitTestCard -Name 'yi4' -Decompose @('subject=A层 | 任务A', 'subject=B层 | needs=不存在 | 任务B')
+$rYi4 = Invoke-SplitCapture -Card $cardYi4
+Assert-True "NEEDS-乙④: 带 needs 且坏声明（悬空）⇒ 先报 SPLIT_NEEDS_FAIL（非 UNSUPPORTED）· exit 2 · 零子进程" (
+    ($rYi4.rc -eq 2) -and ($rYi4.out -match 'SPLIT_NEEDS_FAIL') -and ($rYi4.out -notmatch 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+
 Write-Host "--------------------------------"
 Write-Host "FM_GOLDEN_TEST pass=$pass fail=$fail"
 exit $(if ($fail -eq 0) { 0 } else { 1 })

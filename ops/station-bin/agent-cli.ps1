@@ -4062,9 +4062,9 @@ function Expand-DecomposeSubject {
     #   · 有前缀 ⇒ @{ subject=<X>;  task=<task> }
     #   · 无前缀（或没写 `|`）⇒ @{ subject=''; task=<原文> } ⇒ join 侧计「**未声明**」（fail-closed，见 Resolve-SplitJoin）
     # ⚠ **不做任何归一/推断**（"这俩是不是同一件事"是**语义**判断 ⇒ 归声明面；`O-126` 禁阈值/相似度）。
-    # ── ★★ 2026-10-16（方案 `a`）：追加**可选**前缀 `needs=<s1,s2>`（分片**血缘/读序**声明）────────────
-    #   语义（D1(a)）= **声明的血缘/读序**，**不是执行顺序**（分片并行且互不可见 ⇒ 契约 §6.2-2）⇒ 对执行**零影响**；
-    #   本函数只**解析**，完整性判据 = `Resolve-SplitNeeds`（另处，纯函数）。
+    # ── ★★ 2026-10-16（方案 `a`）：追加**可选**前缀 `needs=<s1,s2>`（分片依赖声明）────────────
+    #   ★ 2027-01-02（P-008 乙 · DESIGN §1.3-S1）：语义改为**数据依赖**（撤销 2026-10-16「对执行零影响」旧口径）；
+    #     本函数只**解析**，完整性判据 = `Resolve-SplitNeeds`（另处，纯函数）；带 `needs` 的执行见 `Invoke-SplitTask`（乙期拒绝）。
     #   解析 = **剥前缀循环**（键 ∈ {subject, needs}，可任意顺序/可缺省；**同一键只解析一次** ⇒
     #   第二个 `subject=` 归 task，保旧语义）。★ **旧语法逐字不变**（旧 `subject=X | task` 与裸字符串的
     #   subject/task = 原值，仅**多一个** `needs` 键）。
@@ -4118,8 +4118,8 @@ function Resolve-SplitJoin {
 
 function Resolve-SplitNeeds {
     # ── ★★ 2026-10-16（方案 `a`）：分片**依赖声明**（`needs=`）的**完整性校验**（纯函数，离线可单测）──
-    # 语义（D1(a)）= **声明的血缘/读序**，**不是执行顺序**：分片并行且互不可见（契约 §6.2-2「片间不共享锚点」）
-    #   ⇒ 本函数**只判声明的引用是否完好**，对执行**零影响**（不排波次、不阻断派发 —— 唯一失败点是**声明本身坏**）。
+    # ★ 2027-01-02（P-008 乙 · DESIGN §1.3-S1）：`needs=` = **数据依赖**（撤销「对执行零影响」旧口径）；
+    #   本函数只判声明的引用是否完好（悬空 / 歧义 / 自指 / 环）；执行语义由 `Invoke-SplitTask` 分期落地（乙拒 → 甲1 波次 → 甲2 搬运）。
     # 规则（D2）：① 引用**恰被一片**声明（重复 `subject` ⇒ **歧义 ⇒ 拒**）—— ⚠ 与 `Resolve-SplitJoin` 的
     #   `same_subject_groups`「**只报出、不裁决**」**立场不同且必须写明**：那边重复是**潜在冲突（只报）**；
     #   这边重复让**引用不可解析** ⇒ **拒**。② **禁自指** ③ **禁环** ④ **禁阈值/相似度**（`O-126`）。
@@ -4214,7 +4214,8 @@ function Invoke-SplitTask {
     }
     # ★★ 2026-10-16（方案 `a`）：分片依赖声明（`needs=`）**完整性校验** —— ★ 位置（D3 写死）= **解析完 `$shards` 后**
     #   即 **早于 model 解析、更早于任何 `Start-Process`** ⇒ 坏声明**不需要**有效模型 / 引擎 / 站（最便宜的失败点）。
-    #   语义（D1(a)）= 声明的**血缘/读序**，**对执行零影响** ⇒ 本处只**拒坏声明**（悬空 / 歧义 / 自指 / 环），**不**改派发。
+    #   ★ 2027-01-02（P-008 乙 · DESIGN §1.3-S1）：`needs=` = **数据依赖**（撤销「对执行零影响」旧口径）⇒
+    #     本处先拒坏声明（悬空 / 歧义 / 自指 / 环）；通过后乙期由下一闸 `SPLIT_NEEDS_UNSUPPORTED` 拒执行（零子进程）。
     #   ⚠ 放在 model 解析**之前**是**判据正确性**要求：否则坏声明卡会先因"未知模型" exit 2 ⇒ 该用例**因错的原因通过**（假绿）。
     $decls = @()
     for ($i = 0; $i -lt $shards.Count; $i++) {
@@ -4228,6 +4229,11 @@ function Invoke-SplitTask {
         return 2
     }
     Write-Host "SPLIT_NEEDS: n=$($decls.Count) with_needs=$($needChk.n_with_needs) status=ok"
+    # ★★ P-008 乙（DESIGN §1.3-S1）：`needs=` = 数据依赖；本版尚未支持依赖执行 ⇒ 带 `needs` 一律响亮拒绝（零子进程）
+    if ($needChk.n_with_needs -gt 0) {
+        Write-Host ("SPLIT_NEEDS_UNSUPPORTED: 本版不支持依赖执行（乙）—— card 含 needs=（$($needChk.n_with_needs) 片声明）；未派发任何子进程 [exit 2]")
+        return 2
+    }
     $m = if ($model) { $model } else { if ($fm['model']) { $fm['model'] } else { '' } }
     if (-not $m) { Write-Host 'REJECT missing-model (exit 2) - card has no model and no --model (inv 3)'; return 2 }
     $sens = if ($sensitive) { $sensitive } else { if ($fm['sensitivity']) { $fm['sensitivity'] } else { 'public' } }
