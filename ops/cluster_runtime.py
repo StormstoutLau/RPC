@@ -30,7 +30,8 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
+    STRIXFOLD_MODELS, CRUCIBLE_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
+    STATION_RESERVED_GIB,
 )
 
 
@@ -54,7 +55,12 @@ _METRICS_CMD = (
     "P=$(ps -eo args 2>/dev/null | grep -E 'llama.cpp/llama-server|llama-server -m' | grep -v grep "
     "| grep -oE '\\-\\-port [0-9]+' | head -1 | awk '{print $2}'); "
     "if [ -z \"$P\" ]; then "
-    "  if ps -eo args 2>/dev/null | grep 'tensorfold-native' | grep -v grep | grep -q ' serve'; then "
+    "  if ps -eo comm= 2>/dev/null | grep -q -x crucible; then "
+    "    KIND=crucible; "
+    "    P=$(ps -eo args 2>/dev/null | grep '[c]rucible serve' "
+    "| grep -oE '\\-\\-port [0-9]+' | head -1 | awk '{print $2}'); "
+    "    [ -n \"$P\" ] || P=8790; "
+    "  elif ps -eo args 2>/dev/null | grep 'tensorfold-native' | grep -v grep | grep -q ' serve'; then "
     "    KIND=strixfold; "
     "    P=$(ps -eo args 2>/dev/null | grep 'tensorfold-native' | grep -v grep | grep ' serve' "
     "| grep -oE '\\-\\-port [0-9]+' | head -1 | awk '{print $2}'); "
@@ -140,6 +146,24 @@ def probe_metrics(st: str) -> dict:
             try:
                 if h.get("context_length"):
                     d["ctx"] = int(h["context_length"])
+            except (TypeError, ValueError):
+                pass
+        return d
+    if d["engine"] == "crucible":
+        d["slots_known"] = False
+        d["slots_busy"] = None
+        d["n_slots"] = None
+        try:
+            h = json.loads(h_part.strip()) if h_part.strip() else {}
+        except Exception:
+            h = {}
+        if isinstance(h, dict):
+            d["health"] = {k: h.get(k) for k in
+                           ("status", "model", "context_length", "context", "sessions") if k in h}
+            try:
+                _c = h.get("context_length") or h.get("context")
+                if _c:
+                    d["ctx"] = int(_c)
             except (TypeError, ValueError):
                 pass
         return d
@@ -425,7 +449,7 @@ FRAME_CMD = (
     "echo '[litellm]'; systemctl is-active litellm 2>/dev/null; "
     "echo '[opencode]'; pgrep -f '[o]pencode' >/dev/null && echo running; "
     "echo '[claude]'; pgrep -f '[c]laude-code' >/dev/null && echo running; "
-    # ★ 2026-12-16: StrixFold pair 进程（A rank0=tensorfold-nati / B rank1=tf-dsv41-lanes）
+    # ★ 2026-12-16: StrixFold pair 进程（rank0=tensorfold-nati / rank1=tf-dsv41-lanes；2026-12-22 起 C/B）
     "echo '[strixfold]'; ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes >/dev/null && echo running")
 
 
@@ -539,10 +563,17 @@ def cmd_status(html: bool, frames: bool = False, all_planes: bool = False) -> in
                 state = "READY" if sf.get("ready") else "rank1 未就绪/API 未响应"
                 print(f"  引擎          : StrixFold rank0 :18080 : {state}")
             else:
-                print(f"  引擎          : StrixFold rank1 (pair 由 A 站 :18080 服务；"
+                _r0 = next((sp.get("rank0") for sp in (STRIXFOLD_MODELS or {}).values()
+                            if sp.get("rank1") == st), "rank0")
+                print(f"  引擎          : StrixFold rank1 (pair 由 {_r0} 站 :18080 服务；"
                       f"本机 :18084 隧道)")
         else:
-            print(f"  llama :{STATION_PORT.get(st, 8080)} : {s.get('llama', '?')}")
+            _cr = s.get("crucible") or {}
+            if _cr:
+                _cr_state = "READY" if _cr.get("ready") else "进程在但 /health 未就绪"
+                print(f"  引擎          : Crucible :8790 : {_cr_state} (model={_cr.get('model')})")
+            else:
+                print(f"  llama :{STATION_PORT.get(st, 8080)} : {s.get('llama', '?')}")
         print(f"  加载实例      : {s.get('loaded', '?')}")
         print()
     for st in ("A", "B", "C"):
@@ -634,6 +665,17 @@ class AliasError(Exception):
     """别名解析失败 (歧义)。"""
 
 
+def _crucible_key(alias: str):
+    """别名 → CRUCIBLE_MODELS 键（精确匹配，忽略大小写）；非 crucible ⇒ None。"""
+    if not alias:
+        return None
+    low = str(alias).strip().lower()
+    for k in (CRUCIBLE_MODELS or {}):
+        if k.lower() == low:
+            return k
+    return None
+
+
 def resolve_alias(alias: str) -> tuple:
     """把用户输入解析为 (station, matched_alias, is_rpc, how)。
 
@@ -661,6 +703,12 @@ def resolve_alias(alias: str) -> tuple:
     for name, (st, real) in STATION_ROUTES.items():
         if name.lower() == low:
             return st, real, real in RPC_MODELS, "station"
+
+    # 0b) Crucible 按需配方别名（裸名 → 配方默认站，现 A；按站名走上面的 STATION_ROUTES）
+    _ck = _crucible_key(alias)
+    if _ck:
+        _sp = CRUCIBLE_MODELS[_ck]
+        return (_sp.get("default_station") or DEFAULT_STATION), _ck, False, "exact"
 
     def pick(cands):
         exact = [c for c in cands if c.lower() == low]
@@ -894,9 +942,23 @@ def reclaim_and_unload(station: str, alias: str = None) -> dict:
     ok_c, detail_c = _reclaim_containers(station, alias)
     steps = [{"name": "containers", "ok": ok_c, "detail": detail_c}]
     if not ok_c:
+        steps.append({"name": "crucible", "ok": False, "detail": "skipped: containers failed"})
         steps.append({"name": "infer-unload", "ok": False, "rc": None,
                       "detail": "skipped: containers failed"})
         return {"station": station, "ok": False, "steps": steps}
+
+    # 2026-12-23: Crucible 按需引擎（无 systemd unit）必须先于 infer-unload 停止（否则其 GTT 占用
+    # 会让 infer-unload 的 wait_gtt 白等）；alias 非 None 且非 crucible 别名时 `_crucible_stop` 跳过。
+    ok_x, detail_x = _crucible_stop(station, alias)
+    steps.append({"name": "crucible", "ok": ok_x, "detail": detail_x})
+    if not ok_x:
+        steps.append({"name": "infer-unload", "ok": False, "rc": None,
+                      "detail": "skipped: crucible failed"})
+        return {"station": station, "ok": False, "steps": steps}
+    if alias is not None and _crucible_key(alias):
+        steps.append({"name": "infer-unload", "ok": True, "rc": None,
+                      "detail": "skipped: crucible alias"})
+        return {"station": station, "ok": True, "steps": steps}
 
     rc, ok_u, detail_u = None, False, ""
     cmd = "infer-unload" if alias is None else f"infer-unload {sh_single_quote(alias)}"
@@ -1147,7 +1209,7 @@ def _load_container_model(alias: str, station: str, keep: bool = False) -> int:
 
 
 # ── StrixFold 双机 pair 编排（2026-12-16, ADR-0018 D1/D3）──────────────────
-# 形态：A=rank0（API 127.0.0.1:18080）/ B=rank1 + 控制站；B 站 first_light.sh 起两 rank。
+# 形态：2026-12-22 起 C=rank0（API 127.0.0.1:18080）/ B=rank1 + 控制站；B 站 first_light.sh 起两 rank。
 # 与 CONTAINER_MODELS / DS4_PP_MODELS 同构：别名精确命中 STRIXFOLD_MODELS 后走专用编排；
 # 不新增并列脚本，所有动作经 cluster.py 入口，执行面复用 /opt/strixfold 的站上运行时。
 def _strixfold_key(alias: str):
@@ -1162,7 +1224,7 @@ def _strixfold_key(alias: str):
 
 
 def _strixfold_node_stations() -> set:
-    """pair 节点站集合（A/B）；无配置时为空集（fail-closed 由调用方判）。"""
+    """pair 节点站集合（rank0/rank1，2026-12-22 起 = C/B）；无配置时为空集（fail-closed 由调用方判）。"""
     out = set()
     for spec in (STRIXFOLD_MODELS or {}).values():
         for k in ("rank0", "rank1"):
@@ -1221,7 +1283,7 @@ def _strixfold_first_light_cmd(spec: dict, action: str) -> str:
 def _strixfold_health(spec: dict):
     """rank0 /health → (ok_and_matches, health_dict|None, detail)."""
     ok, out = ssh_run(
-        spec.get("rank0", "A"),
+        spec.get("rank0", "C"),
         f"curl -s --max-time 5 {spec.get('health_url', '')} 2>/dev/null")
     if not ok or not (out or "").strip():
         return False, None, (out or "no response").strip()[:120]
@@ -1311,13 +1373,14 @@ def _strixfold_stop_if_running(spec: dict):
 
 
 def _guard_strixfold_conflict(station: str, alias: str = None, keep: bool = False) -> int:
-    """非 StrixFold 模型加载到 pair 节点（A/B）前的双向互斥。
+    """非 StrixFold 模型加载到 pair 节点（rank0/rank1）前的双向互斥。
 
     返回 0=继续；3=`--keep` 与 pair 冲突（拒绝，不杀 pair）；1=判不了或停 pair 失败。
     """
     if station not in _strixfold_node_stations():
         return 0
     for key, spec in (STRIXFOLD_MODELS or {}).items():
+        nodes = f"{spec.get('rank0')}+{spec.get('rank1')}"
         ok, running, state = _strixfold_running_any(spec)
         if not ok:
             print(f"[cluster] ⚠ 无法判定 {station} 站是否运行 StrixFold pair（{state}）"
@@ -1326,10 +1389,10 @@ def _guard_strixfold_conflict(station: str, alias: str = None, keep: bool = Fals
         if not running:
             continue
         if keep:
-            print(f"[cluster] ⛔ {station} 站有 StrixFold pair 在跑（{key}，占 A+B）；"
+            print(f"[cluster] ⛔ {station} 站有 StrixFold pair 在跑（{key}，占 {nodes}）；"
                   f"--keep 不允许叠加，先 `cluster.py unload --alias {key}` (exit 3)")
             return 3
-        print(f"[cluster] {station} 站上有 StrixFold pair（{key}）在跑 ⇒ 先停 pair（A+B）"
+        print(f"[cluster] {station} 站上有 StrixFold pair（{key}）在跑 ⇒ 先停 pair（{nodes}）"
               f"再加载 '{alias}' ...")
         ok2, detail = _strixfold_stop_if_running(spec)
         if not ok2:
@@ -1347,7 +1410,8 @@ def _load_strixfold(key: str, backend: str = None, engine: str = None,
         print(f"[cluster] '{key}' 只能走 --backend {spec.get('backend')}（无单机回退路径）(exit 1)")
         return 1
     if keep:
-        print(f"[cluster] --keep 不支持 StrixFold pair（{key} 占 A+B 双机资源；先 unload）(exit 1)")
+        print(f"[cluster] --keep 不支持 StrixFold pair（{key} 占 "
+              f"{spec.get('rank0')}+{spec.get('rank1')} 双机资源；先 unload）(exit 1)")
         return 1
     if engine or worker or port is not None:
         print("[cluster] --engine/--worker/--port 对 StrixFold pair 无意义，已拒绝 (exit 1)")
@@ -1392,6 +1456,328 @@ def _load_strixfold(key: str, backend: str = None, engine: str = None,
     print(f"[cluster] [4/4] READY ✓ ({key} 由 StrixFold pair 服务: rank0={r0} API :{spec.get('port')}, "
           f"rank1={r1}; 收尾用 cluster.py unload)")
     return 0
+
+
+# ── Crucible 按需引擎编排（2026-12-23, Mistral 5 Nano 纳入统一管理）────────────
+# 形态：单站、无 systemd unit、`~/crucible/crucible serve <checkpoint> --port 8790 ...`，
+# 用完即停（配方单一真值 = cluster_const.CRUCIBLE_MODELS）；不新增并列脚本，起停经 cluster.py。
+def _crucible_proc_state(station: str, spec: dict):
+    """探测站上 Crucible 进程 → (ok, pid|None, detail)。pid=None=未运行；ok=False=ssh 失败。"""
+    ckpt = str(spec.get("checkpoint") or "").rstrip("/")
+    ckpt_base = os.path.basename(ckpt) if ckpt else ""
+    pidfile = str(spec.get("pidfile") or "$HOME/.crucible-nano.pid")
+    pat = f"[c]rucible serve .*{ckpt_base}" if ckpt_base else "[c]rucible serve"
+    cmd = (f"P=$(cat \"{pidfile}\" 2>/dev/null || true); "
+           f"if [ -n \"$P\" ] && kill -0 \"$P\" 2>/dev/null; then echo \"pid=$P\"; exit 0; fi; "
+           f"P=$(pgrep -f '{pat}' 2>/dev/null | head -1 || true); "
+           f"if [ -n \"$P\" ]; then echo \"pid=$P\"; else echo \"pid=\"; fi")
+    ok, out = ssh_run(station, cmd, timeout=20)
+    if not ok:
+        return False, None, (out or "").strip()[:160]
+    pid = ""
+    for line in (out or "").splitlines():
+        if line.startswith("pid="):
+            pid = line[4:].strip()
+    if pid and not pid.isdigit():
+        return False, None, f"非法 pid: {pid[:20]}"
+    return True, (pid or None), ""
+
+
+def _crucible_stop(station: str, alias: str = None):
+    """停站上 Crucible 进程（alias=None 停全部登记配方；非 crucible 别名 ⇒ skipped）。
+
+    返回 (ok, detail)。先 TERM 等 stop_timeout_s，仍存活再 KILL，并等端口释放。
+    """
+    if alias is not None and _crucible_key(alias) is None:
+        return True, "skipped: 非 crucible 别名"
+    keys = [_crucible_key(alias)] if alias is not None else sorted(CRUCIBLE_MODELS or {})
+    msgs = []
+    for key in keys:
+        spec = (CRUCIBLE_MODELS or {}).get(key) or {}
+        ok, pid, detail = _crucible_proc_state(station, spec)
+        if not ok:
+            return False, f"ssh:{detail}"
+        if not pid:
+            msgs.append(f"{key}:not-running")
+            continue
+        timeout = int(spec.get("stop_timeout_s") or 60)
+        pidfile = str(spec.get("pidfile") or "$HOME/.crucible-nano.pid")
+        port = int(spec.get("port") or 8790)
+        cmd = (f"kill -TERM {pid} 2>/dev/null || true; "
+               f"for i in $(seq 1 {timeout}); do kill -0 {pid} 2>/dev/null || break; sleep 1; done; "
+               f"if kill -0 {pid} 2>/dev/null; then kill -KILL {pid} 2>/dev/null || true; sleep 1; fi; "
+               f"for i in $(seq 1 30); do ss -ltn 2>/dev/null | grep -q ':{port} ' || break; sleep 1; done; "
+               f"rm -f \"{pidfile}\" 2>/dev/null || true; "
+               f"if kill -0 {pid} 2>/dev/null; then echo ALIVE; else echo STOPPED; fi")
+        ok2, out2 = ssh_run(station, cmd, timeout=timeout + 45)
+        if not ok2:
+            return False, f"ssh-stop:{str(out2 or '').strip()[:160]}"
+        if "STOPPED" not in (out2 or ""):
+            return False, f"{key}:stop-failed:{str(out2 or '').strip()[:120]}"
+        msgs.append(f"{key}:stopped")
+    return True, "; ".join(msgs) or "not-running"
+
+
+def _crucible_preflight(alias: str, station: str) -> list:
+    """只读预检：二进制可执行 / 权重目录与 safetensors / manifest 版本 pin / --trunk 目录。"""
+    spec = CRUCIBLE_MODELS.get(alias) or {}
+    binary = str(spec.get("binary") or "$HOME/crucible/crucible")
+    ckpt = str(spec.get("checkpoint") or "")
+    if not ckpt:
+        return ["配方缺 checkpoint"]
+    qckpt = sh_single_quote(ckpt)
+    args = [str(a) for a in (spec.get("args") or [])]
+    trunk = ""
+    if "--trunk" in args:
+        i = args.index("--trunk")
+        if i + 1 < len(args):
+            trunk = args[i + 1]
+    trunk_cmd = ""
+    if trunk:
+        # 用双引号包住以让远端 shell 展开 `$HOME`（配方里是 `$HOME/.local/share/...`；单引号会把
+        # `$HOME` 当字面量，preflight 误报 TRUNK_DIR_MISSING）。路径来自本仓配方，不含引号。
+        qtrunk = '"' + trunk.replace('"', "") + '"'
+        trunk_cmd = (f"test -d {qtrunk} && echo TRUNK_DIR_OK || echo TRUNK_DIR_MISSING; "
+                     f"ls {qtrunk}/trunk.safetensors {qtrunk}/trunk.safetensors.index.json "
+                     f">/dev/null 2>&1 && echo TRUNK_FILES_OK || echo TRUNK_FILES_MISSING; ")
+    cmd = (f"test -x \"{binary}\" && echo BIN_OK || echo BIN_MISSING; "
+           f"test -d {qckpt} && echo DIR_OK || echo DIR_MISSING; "
+           f"ls {qckpt}/*.safetensors >/dev/null 2>&1 && echo FILES_OK || echo FILES_MISSING; "
+           + trunk_cmd +
+           f"cat \"$HOME/crucible/manifest.json\" 2>/dev/null | tr -d '\\n' | head -c 400")
+    ok, out = ssh_run(station, cmd, timeout=20)
+    if not ok:
+        return [f"{station} 站不可达/预检失败: {(out or '').strip()[:120]}"]
+    txt = out or ""
+    problems = []
+    if "BIN_MISSING" in txt:
+        problems.append(f"Crucible 二进制不可执行: {binary}")
+    if "DIR_MISSING" in txt:
+        problems.append(f"权重目录不存在: {ckpt}")
+    elif "FILES_MISSING" in txt:
+        problems.append(f"权重目录无 *.safetensors: {ckpt}")
+    if trunk:
+        if "TRUNK_DIR_MISSING" in txt:
+            problems.append(f"trunk 目录不存在: {trunk}")
+        elif "TRUNK_FILES_MISSING" in txt:
+            problems.append(f"trunk 目录缺 trunk.safetensors / index.json: {trunk}")
+    want_ver = str(spec.get("version") or "")
+    m = re.search(r'"tag"\s*:\s*"([^"]+)"', txt)
+    if want_ver and m and m.group(1) != want_ver:
+        problems.append(f"Crucible 版本不符: 期望 {want_ver} / 实际 {m.group(1)}")
+    return problems
+
+
+def _crucible_health(station: str, spec: dict):
+    """→ (ready, health_dict|None, detail)。先 /health，再回退 /v1/models（按 model_id 判定）。"""
+    url = str(spec.get("health_url") or "http://127.0.0.1:8790/health")
+    ok, out = ssh_run(station, f"curl -s --max-time 5 {sh_single_quote(url)}")
+    txt = (out or "").strip() if ok else ""
+    if txt.startswith("{"):
+        try:
+            h = json.loads(txt)
+        except ValueError:
+            h = None
+        if isinstance(h, dict):
+            mid = str(spec.get("model_id") or "")
+            if h.get("status") == "ok" or (mid and (h.get("model") == mid
+                                                    or mid in (h.get("model_ids") or []))):
+                return True, h, ""
+    mid = str(spec.get("model_id") or "")
+    if mid:
+        base = url.rsplit("/health", 1)[0]
+        ok2, out2 = ssh_run(station, f"curl -s --max-time 5 {sh_single_quote(base + '/v1/models')}")
+        if ok2 and mid in (out2 or ""):
+            return True, {"model": mid, "model_ids": [mid]}, ""
+    return False, None, (txt or "no health response")[:120]
+
+
+def _crucible_start_cmd(alias: str, spec: dict) -> str:
+    """生成站上后台启动命令（nohup + 重定向 + pidfile；ssh 立即返回）。"""
+    ckpt = sh_single_quote(str(spec.get("checkpoint") or ""))
+    # args 来自 cluster_const 配方（非用户输入），直接拼接以保持可读命令形态（--port 8790）
+    args = " ".join(str(a) for a in (spec.get("args") or []))
+    log = str(spec.get("log") or "$HOME/crucible-nano.log")
+    pidfile = str(spec.get("pidfile") or "$HOME/.crucible-nano.pid")
+    # 用 `;` 而非 `&&`：`cd && nohup ... &` 会把整个 AND-list 放进子 shell，`$!` 未必是 crucible PID
+    return (f"cd \"$HOME/crucible\" || exit 1; nohup ./crucible serve {ckpt} {args} "
+            f"> \"{log}\" 2>&1 < /dev/null & echo $! > \"{pidfile}\"")
+
+
+def _load_crucible_model(alias: str, station: str, backend: str = None, engine: str = None,
+                         port: int = None, keep: bool = False) -> int:
+    """Crucible 按需引擎加载编排（2026-12-23）：预检 → 回收/停旧 → nohup 启动 → /health 就绪。"""
+    spec = CRUCIBLE_MODELS[alias]
+    if backend not in (None, spec.get("backend", "crucible")):
+        print(f"[cluster] '{alias}' 只能走 --backend {spec.get('backend', 'crucible')}（无单机回退路径）(exit 1)")
+        return 1
+    if keep:
+        print(f"[cluster] --keep 不支持 Crucible 按需引擎（{alias} 占站内 ~{spec.get('mem_gib', 60)} GiB；"
+              f"先 unload）(exit 1)")
+        return 1
+    if engine:
+        print("[cluster] --engine 对 Crucible 按需引擎无意义，已拒绝 (exit 1)")
+        return 1
+    if port is not None:
+        print(f"[cluster] --port 对 Crucible 配方固定 :{spec.get('port', 8790)} 无意义，已拒绝 (exit 1)")
+        return 1
+    host = STATIONS[station]["host"]
+    print(f"[cluster] Crucible 按需引擎: {alias} -> {station} 站 ({host}) · {spec.get('version')} · "
+          f"port {spec.get('port')} · model_id {spec.get('model_id')}")
+    print(f"[cluster]   checkpoint: {spec.get('checkpoint')}（驻留 ≈{spec.get('mem_gib')} GiB）")
+    print("[cluster] [0/4] 只读预检（二进制/权重/版本）...")
+    probs = _crucible_preflight(alias, station)
+    ok_p, pid, det_p = _crucible_proc_state(station, spec)
+    if not ok_p:
+        probs.append(f"{station} 站不可达/进程探测失败: {det_p}")
+    if not probs and not pid:
+        m = _station_mem(station)
+        if not m:
+            probs.append(f"{station} 站内存读数取不到（fail-closed）")
+        else:
+            need = float(spec.get("mem_gib") or 60.0) + 8.0
+            av = float(m.get("avail") or 0)
+            if av < need:
+                probs.append(f"{station} 站内存余量不足: avail {av:.1f} GiB < 需求 "
+                             f"{spec.get('mem_gib')}+8={need:.0f} GiB")
+    if probs:
+        for p in probs:
+            print(f"[cluster]    ✕ {p}")
+        print("[cluster] PREFLIGHT 失败 ⇒ 未触碰任何旧服务。")
+        return 1
+    print("[cluster] PREFLIGHT ok" + (f"（已有 Crucible 运行 pid={pid}，将重启）" if pid else ""))
+    print("[cluster] [1/4] 停止站内既有引擎/容器/Crucible ...")
+    _r = reclaim_and_unload(station, None)
+    if not _r["ok"]:
+        print(f"[cluster] 回收/卸载失败 ⇒ 中止: {_r['steps']}")
+        return 1
+    print("[cluster] [2/4] 启动 Crucible（后台 nohup，无 systemd unit）...")
+    ok_s, out_s = ssh_run(station, _crucible_start_cmd(alias, spec), timeout=30, strict=True)
+    if not ok_s:
+        print(f"[cluster] 启动失败: {str(out_s or '').strip()[:200]}")
+        return 1
+    print("[cluster] [3/4] 等待 /health 就绪 ...")
+    timeout = int(spec.get("ready_timeout_s") or 300)
+    deadline = time.time() + timeout
+    health = None
+    ready = False
+    while time.time() < deadline:
+        ready, health, _hd = _crucible_health(station, spec)
+        if ready:
+            break
+        ok_p2, pid2, _d2 = _crucible_proc_state(station, spec)
+        if ok_p2 and not pid2:
+            ok_l, logs = ssh_run(station, f"tail -30 \"{spec.get('log')}\" 2>&1")
+            print(f"[cluster] Crucible 进程已退出，最后 30 行日志:\n{logs if ok_l else '(取日志失败)'}")
+            return 1
+        time.sleep(3)
+    if not ready:
+        ok_l, logs = ssh_run(station, f"tail -30 \"{spec.get('log')}\" 2>&1")
+        print(f"[cluster] 就绪超时 ({timeout}s)。最后 30 行日志:\n{logs if ok_l else '(取日志失败)'}")
+        _crucible_stop(station, alias)
+        return 1
+    mid = (health or {}).get("model") or spec.get("model_id")
+    print(f"[cluster] [4/4] READY ✓ ({alias} 由 Crucible 按需引擎服务; :{spec.get('port')} · model={mid}; "
+          f"用完 `cluster.py unload --alias {alias}`)")
+    return 0
+
+
+def estimate_crucible(key: str, spec: dict, station_opt=None, ctx=None, npar=None) -> dict:
+    """Crucible 按需引擎固定预算预估（结构化；CLI 与 Web /api/estimate 共用单一口径）。"""
+    station = station_opt or spec.get("default_station") or DEFAULT_STATION
+    need = float(spec.get("mem_gib") or 60.0)
+    pad = 8.0
+    threshold = need + pad
+    out = {
+        "ok": True, "alias": key, "station": station,
+        "engine": "crucible", "kind": "crucible",
+        "ctx": spec.get("ctx_native"), "n_parallel": 4, "ctk": "—", "ctv": "—",
+        "weights_gib": round(float(spec.get("size_gb") or 0), 1),
+        "kv_gib": 0.0, "ssm_gib": 0.0, "overhead_gib": 0.0,
+        "need_gib": round(need, 1), "pad_gib": pad,
+        "threshold_gib": round(threshold, 1),
+        "avail_effective": None, "mem": {},
+        "model": {
+            "name": key, "arch": "safetensors", "block_count": None,
+            "head_count_kv": None, "context_length": spec.get("ctx_native"),
+            "version": spec.get("version"), "quant": spec.get("quant"),
+            "checkpoint": spec.get("checkpoint"), "port": spec.get("port"),
+            "model_id": spec.get("model_id"),
+        },
+        "verdict": "UNKNOWN", "running": False, "pid": None, "proc_unknown": False,
+        "notes": [], "reasons": [], "advice": [],
+    }
+    if ctx or npar:
+        out["notes"].append("Crucible 为固定配方（args 见 CRUCIBLE_MODELS），ctx/parallel 不参与固定预算")
+    ok_p, pid, det = _crucible_proc_state(station, spec)
+    if not ok_p:
+        out["proc_unknown"] = True
+        out["notes"].append(f"运行态无法判定（{det}）")
+        out["reasons"].append("Crucible 运行态读取失败 —— fail-closed")
+        return out
+    mem = _station_mem(station)
+    if mem:
+        out["mem"] = {k: round(float(v), 1) for k, v in mem.items()
+                      if isinstance(v, (int, float))}
+        out["avail_effective"] = round(float(mem.get("avail") or 0), 1)
+    if pid:
+        out["running"] = True
+        out["pid"] = pid
+        out["notes"].append(f"运行中（pid={pid}）—— 当前正在运行，无需再次加载")
+        out["verdict"] = "FITS"
+        return out
+    if not mem:
+        out["reasons"].append("内存读数缺失 —— fail-closed")
+        return out
+    av = float(mem.get("avail") or 0)
+    if av < need:
+        out["verdict"] = "NO_FIT"
+        out["reasons"].append(f"{station} 站 avail {av:.1f} GiB < 需求 {need:.0f} GiB")
+        out["advice"].append(f"先卸载 {station} 站既有引擎/容器（或换 `{key}-{{a,b,c}}`）再 load")
+    elif av < threshold:
+        out["verdict"] = "TIGHT"
+        out["reasons"].append(
+            f"{station} 站 avail {av:.1f} GiB < {need:.0f}+{pad:.0f}={threshold:.0f} GiB")
+    else:
+        out["verdict"] = "FITS"
+    return out
+
+
+def _cmd_estimate_crucible(key: str, spec: dict, station_opt=None, ctx=None, npar=None) -> int:
+    """Crucible 按需引擎固定预算预估（≈60 GiB + 8 GiB 垫 = 68 GiB）。"""
+    station = station_opt or spec.get("default_station") or DEFAULT_STATION
+    r = estimate_crucible(key, spec, station_opt=station, ctx=ctx, npar=npar)
+    need, pad = r["need_gib"], r["pad_gib"]
+    print(f"[cluster] 路由: {key} -> Crucible {station} 站（按需引擎固定预算）")
+    print(f"\n=== 事前预估: {key} @ Crucible {station} 站 ===")
+    print(f"  形态      : {spec.get('version')} · checkpoint {spec.get('checkpoint')} · "
+          f"port {spec.get('port')} · model_id {spec.get('model_id')}")
+    _ctx_txt = f"{spec.get('ctx_native')} ctx / 4 streams" if spec.get("ctx_native") else "4 streams"
+    print(f"  固定预算  : 驻留 ≈{need:g} GiB + {pad:.0f} GiB 垫 = {r['threshold_gib']:.0f} GiB（{_ctx_txt} 实测口径）")
+    if ctx or npar:
+        print("[cluster] 注: Crucible 为固定配方（args 见 CRUCIBLE_MODELS），--ctx/--parallel 不参与固定预算")
+    if r["running"]:
+        print(f"  运行态    : 运行中（pid={r['pid']}）")
+    elif r["proc_unknown"]:
+        print("  运行态    : 无法判定")
+    else:
+        print("  运行态    : 未加载")
+    if r["mem"]:
+        m = r["mem"]
+        print(f"  站上内存  : {station} total {m.get('total', 0)} / "
+              f"used {m.get('used', 0)} / avail {m.get('avail', 0)} GiB")
+    else:
+        print(f"  站上内存  : {station} (取不到)")
+    print(f"  结论      : 【{r['verdict']}】")
+    for x in r["notes"]:
+        if x.startswith("Crucible 为固定配方"):
+            continue
+        print(f"    · {x}")
+    for x in r["reasons"]:
+        print(f"    ✗ {x}")
+    for x in r["advice"]:
+        print(f"    → {x}")
+    return 0 if r["verdict"] in ("FITS", "TIGHT") else 3
 
 
 # ── O-178 × O-175：反向冲突预检（2026-10-28）──────────────────────────
@@ -1714,18 +2100,31 @@ def cmd_load(alias: str, backend: str = None, engine: str = None, worker: str = 
     _sf_key = _strixfold_key(matched)
     if _sf_key:
         if how == "station":
-            print(f"[cluster] 按站路由: {alias} -> {station} 站；但 {_sf_key} 是 A+B 双机 pair，忽略单站语义")
+            _sp = STRIXFOLD_MODELS[_sf_key]
+            print(f"[cluster] 按站路由: {alias} -> {station} 站；但 {_sf_key} 是 "
+                  f"{_sp.get('rank0')}+{_sp.get('rank1')} 双机 pair，忽略单站语义")
         return _load_strixfold(_sf_key, backend=backend, engine=engine, worker=worker,
                                port=port, keep=keep)
     if backend == "strixfold":
         print(f"[cluster] '{matched}' 不在 STRIXFOLD_MODELS 中（已登记: "
               f"{', '.join(sorted(STRIXFOLD_MODELS))}）(exit 1)")
         return 1
-    # ★ 2026-12-16 (ADR-0018 D3): 非 pair 模型加载到 A/B 前处理 StrixFold 互斥
+    # ★ 2026-12-16 (ADR-0018 D3): 非 pair 模型加载到 pair 节点前处理 StrixFold 互斥
     #   （--keep ⇒ 拒绝 exit 3；默认 ⇒ 自动停 pair；判不了/停失败 ⇒ 中止）。
     _sfg = _guard_strixfold_conflict(station or DEFAULT_STATION, matched, keep)
     if _sfg:
         return _sfg
+    # ★ 2026-12-23: Crucible 按需引擎（Mistral 5 Nano）—— 别名精确命中 CRUCIBLE_MODELS。
+    _cr_key = _crucible_key(matched)
+    if _cr_key:
+        if how == "station":
+            print(f"[cluster] 按站路由: {alias} -> {station} 站, Crucible 配方 {matched}")
+        return _load_crucible_model(_cr_key, station or DEFAULT_STATION, backend=backend,
+                                    engine=engine, port=port, keep=keep)
+    if backend == "crucible":
+        print(f"[cluster] '{matched}' 不在 CRUCIBLE_MODELS 中（已登记: "
+              f"{', '.join(sorted(CRUCIBLE_MODELS))}）(exit 1)")
+        return 1
     # ★ O-179 P0：容量门只在 --keep 时判（默认路径会先清空该站，读数会是卸载前的假阴性）。
     if keep:
         _cap = _guard_capacity(station or DEFAULT_STATION, matched)
@@ -2159,22 +2558,32 @@ def cmd_load_on(station: str, alias: str, backend: str = None, port: int = None,
         if not (1 <= port <= 65535):
             print(f"[cluster] 非法 --port {port}（需 1-65535 的整数）(exit 1)")
             return 1
-    # ★ 2026-12-16 (ADR-0018 D3): StrixFold 双机 pair（别名精确命中）—— A/B 均可发起，C 拒绝。
+    # ★ 2026-12-16 (ADR-0018 D3): StrixFold 双机 pair（别名精确命中）—— pair 节点均可发起，其余站拒绝。
     _sf_key = _strixfold_key(alias)
     if _sf_key:
         spec = STRIXFOLD_MODELS[_sf_key]
         if station not in (spec.get("rank0"), spec.get("rank1")):
-            print(f"[cluster] '{_sf_key}' 是 A+B 双机 pair，不能在 {station} 站加载 (exit 1)")
+            print(f"[cluster] '{_sf_key}' 是 {spec.get('rank0')}+{spec.get('rank1')} 双机 pair，"
+                  f"不能在 {station} 站加载 (exit 1)")
             return 1
         return _load_strixfold(_sf_key, backend=backend, engine=engine, port=port, keep=keep)
     if backend == "strixfold":
         print(f"[cluster] '{alias}' 不在 STRIXFOLD_MODELS 中（已登记: "
               f"{', '.join(sorted(STRIXFOLD_MODELS))}）(exit 1)")
         return 1
-    # 非 pair 模型加载到 A/B 前处理 StrixFold 互斥（同 cmd_load）
+    # 非 pair 模型加载到 pair 节点前处理 StrixFold 互斥（同 cmd_load）
     _sfg = _guard_strixfold_conflict(station, alias, keep)
     if _sfg:
         return _sfg
+    # ★ 2026-12-23: Crucible 按需引擎（同 cmd_load 分派判据）
+    _cr_key = _crucible_key(alias)
+    if _cr_key:
+        return _load_crucible_model(_cr_key, station, backend=backend,
+                                    engine=engine, port=port, keep=keep)
+    if backend == "crucible":
+        print(f"[cluster] '{alias}' 不在 CRUCIBLE_MODELS 中（已登记: "
+              f"{', '.join(sorted(CRUCIBLE_MODELS))}）(exit 1)")
+        return 1
     # 容器化模型 (CONTAINER_MODELS): 与 cmd_load 同一分派判据 (显式别的后端 ⇒ 保留回退路径)。
     if alias in CONTAINER_MODELS and backend in (None, CONTAINER_MODELS[alias]["backend"]):
         return _load_container_model(alias, station)
@@ -2210,8 +2619,8 @@ def cmd_unload_on(station: str, alias: str = None) -> int:
     """只卸载**指定站** (web 按站操作; 三站并行卸载仍用 cmd_unload)。
 
     `alias` 非 None ⇒ 只卸该别名（O-179 P1）；None ⇒ 整站清空（旧语义）。
-    ★ 2026-12-16 (ADR-0018 D3): StrixFold pair 跨 A+B：`--alias <pair>` 或对 pair 节点
-      整站卸载（alias=None）都要经 B 站 `first_light.sh down` 停整对（停一端必须停整对）。
+    ★ 2026-12-16 (ADR-0018 D3): StrixFold pair 跨双机：`--alias <pair>` 或对 pair 节点
+      整站卸载（alias=None）都要经控制站 `first_light.sh down` 停整对（停一端必须停整对）。
     """
     if station not in STATIONS:
         print(f"[cluster] 未知站 '{station}'")
@@ -2223,7 +2632,8 @@ def cmd_unload_on(station: str, alias: str = None) -> int:
             print(f"[cluster] {station} 站无 StrixFold pair {_sf_key}（pair 在 "
                   f"{spec.get('rank0')}+{spec.get('rank1')}）")
             return 0
-        print(f"[cluster] {station} 站卸载 StrixFold pair {_sf_key} (A+B) ...")
+        print(f"[cluster] {station} 站卸载 StrixFold pair {_sf_key} "
+              f"({spec.get('rank0')}+{spec.get('rank1')}) ...")
         ok, detail = _strixfold_stop_if_running(spec)
         print(f"[cluster] StrixFold pair: {'OK' if ok else 'FAIL'} ({str(detail)[:200]})")
         return 0 if ok else 1
@@ -2256,7 +2666,8 @@ def cmd_unload(alias: str = None) -> int:
         _sf_key = _strixfold_key(alias)
         if _sf_key:
             spec = STRIXFOLD_MODELS[_sf_key]
-            print(f"[cluster] 卸载 StrixFold pair {_sf_key} (A+B) ...")
+            print(f"[cluster] 卸载 StrixFold pair {_sf_key} "
+                  f"({spec.get('rank0')}+{spec.get('rank1')}) ...")
             ok, detail = _strixfold_stop_if_running(spec)
             print(f"[cluster] StrixFold pair {_sf_key}: {'OK' if ok else 'FAIL'} ({str(detail)[:200]})")
             return 0 if ok else 1
@@ -2315,21 +2726,23 @@ def _cmd_estimate_strixfold(key: str, spec: dict, ctx=None, npar=None, station_o
     nodes = [x for x in (spec.get("rank0"), spec.get("rank1")) if x]
     print(f"[cluster] 路由: {key} -> StrixFold {('+'.join(nodes))} pair（固定预算; 非 GGUF 元数据）")
     if station_opt:
-        print(f"[cluster] 注: --station {station_opt} 不影响 pair —— 1214 必须同时占 A+B")
+        print(f"[cluster] 注: --station {station_opt} 不影响 pair —— 1214 必须同时占 "
+              f"{'+'.join(nodes)}")
     if ctx or npar:
         print("[cluster] 注: StrixFold 为固定配方（CONTEXT/STREAMS 见 conf），--ctx/--parallel 不参与固定预算")
     ok_run, running, state = _strixfold_running_any(spec)
-    print(f"\n=== 事前预估: {key} @ StrixFold A+B pair ===")
-    print(f"  形态      : A=rank0 / B=rank1 双机 TP2；API 127.0.0.1:{spec.get('port', 18080)}"
+    print(f"\n=== 事前预估: {key} @ StrixFold {'+'.join(nodes)} pair ===")
+    print(f"  形态      : {spec.get('rank0')}=rank0 / {spec.get('rank1')}=rank1 双机 TP2；"
+          f"API 127.0.0.1:{spec.get('port', 18080)}"
           f"（仅 loopback；agent 访问面 127.0.0.1:18084）")
     print(f"  固定预算  : 每站 {need_gib} GiB (现役 1M/4 流实测 GTT≈106.45 GiB) "
           f"+ {pad_gib} GiB 垫 = {threshold} GiB")
     if not ok_run:
         print("  运行态    : 无法判定（ssh 探测失败）")
         print(f"  结论      : 【UNKNOWN】")
-        print("    ✗ 探测 A/B 进程失败，无法判断当前是否运行/余量是否足够")
+        print(f"    ✗ 探测 {'/'.join(nodes)} 进程失败，无法判断当前是否运行/余量是否足够")
         return 3
-    print(f"  运行态    : {'运行中（pair 已占 A+B）' if running else '未加载'}")
+    print(f"  运行态    : {'运行中（pair 已占 ' + '+'.join(nodes) + '）' if running else '未加载'}")
     mems = {}
     for st in nodes:
         m = _station_mem(st)
@@ -2346,7 +2759,7 @@ def _cmd_estimate_strixfold(key: str, spec: dict, ctx=None, npar=None, station_o
         else:
             print(f"  站上内存  : {st} (取不到)")
     if running:
-        print("  结论      : 【FITS】（当前正在运行；固定预算口径 —— pair 已合法占 A+B，无需再次加载）")
+        print(f"  结论      : 【FITS】（当前正在运行；固定预算口径 —— pair 已合法占 {'+'.join(nodes)}，无需再次加载）")
         print("    · 若要加载其它模型: 先 `cluster.py unload --alias deepseek-v4-flash-1214`"
               "（cluster.py 互斥会自动先停 pair）")
         return 0
@@ -2365,11 +2778,11 @@ def _cmd_estimate_strixfold(key: str, spec: dict, ctx=None, npar=None, station_o
     if bad:
         verdict = "NO_FIT"
         reasons = bad + tight
-        advice = ["先卸载 A/B 既有引擎/容器（或降低占用来腾出内存）再 load pair"]
+        advice = [f"先卸载 {'/'.join(nodes)} 既有引擎/容器（或降低占用来腾出内存）再 load pair"]
     elif tight:
         verdict = "TIGHT"
         reasons = tight
-        advice = ["余量紧（低于 8 GiB 垫）；建议卸载 A/B 其它引擎/容器后加载"]
+        advice = [f"余量紧（低于 8 GiB 垫）；建议卸载 {'/'.join(nodes)} 其它引擎/容器后加载"]
     else:
         verdict = "FITS"
         reasons = []
@@ -2412,6 +2825,10 @@ def cmd_estimate(argv) -> int:
     if sf_key:
         return _cmd_estimate_strixfold(sf_key, STRIXFOLD_MODELS[sf_key], ctx=ctx, npar=npar,
                                        station_opt=station)
+    cr_key = _crucible_key(alias)
+    if cr_key:
+        return _cmd_estimate_crucible(cr_key, CRUCIBLE_MODELS[cr_key], station_opt=station,
+                                      ctx=ctx, npar=npar)
     if not station:
         try:
             station, matched, is_rpc, how = resolve_alias(alias)

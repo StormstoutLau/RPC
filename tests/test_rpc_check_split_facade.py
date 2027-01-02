@@ -35,7 +35,7 @@ def main() -> int:
     chk("门面可达全部基线符号", not missing, f"缺 {len(missing)} 个: {missing[:8]}")
 
     ids = [c["id"] for c in R.CHECKS]
-    chk("CHECKS 数量 = 57", len(ids) == 57, len(ids))
+    chk("CHECKS 数量 = 58", len(ids) == 58, len(ids))   # ★ 2027-01-02: 57→58（+`g1-decision`·O-186）
     chk("CHECKS id 唯一", len(ids) == len(set(ids)), len(ids) - len(set(ids)))
     for key in ("secrets", "syntax", "scripts", "shell-strict", "station-layout", "py-tests", "strixfold"):
         chk(f"CHECKS 含 {key}", key in ids)

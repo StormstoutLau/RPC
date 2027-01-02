@@ -518,16 +518,16 @@ def check_aliases(ctx):
     # ★ 2026-10-26 (T14): 容器配方只证明"站上能加载"，不证明"该站有模型库条目"。
     #   再补一层 stations 声明校验：有配方但 inventory 未声明该站 ⇒ 站上大概率没权重，
     #   加载会走到预检才失败。提前在门禁里点名（区分"无配方"与"未声明"两种缺口）。
-    container_backed = set(getattr(cluster, "CONTAINER_MODELS", None) or {})
+    recipe_backed = set(getattr(cluster, "CONTAINER_MODELS", None) or {}) | set(getattr(cluster, "CRUCIBLE_MODELS", None) or {})
     for name, (st, real) in sorted(cluster.STATION_ROUTES.items()):
         n += 1
         if (real, st) in declared_conf:
             continue
-        if real not in container_backed:
+        if real not in recipe_backed:
             detail.append(f"按站路由名 {name!r} -> ({st}, {real!r}), 但 inventory/models.yaml "
-                          f"未声明 {real} 在 {st} 站有 conf（且该别名无 halogen 容器配方）")
+                          f"未声明 {real} 在 {st} 站有 conf（且该别名无 halogen/crucible 配方）")
         elif (real, st) not in declared_stations:
-            detail.append(f"按站路由名 {name!r} -> ({st}, {real!r}) 有容器配方，"
+            detail.append(f"按站路由名 {name!r} -> ({st}, {real!r}) 有配方，"
                           f"但 inventory/models.yaml 未声明 {real} 在 {st} 站有模型库条目 "
                           f"(stations 字段)")
     named = {(real, st) for _, (st, real) in cluster.STATION_ROUTES.items()}
@@ -629,12 +629,9 @@ def check_halogen_assets(ctx):
 
 def check_strixfold(ctx):
     """StrixFold 双机 pair 配方/路径/pin 核对（ADR-0018 阶段 A；只读，非 quick）。
-
-    核对：两站 conf sha256 == STRIXFOLD_MODELS.conf_sha256；deploy DEPLOY.json commit 匹配；
-    bundle inputs_manifest.json sha256 匹配；关键路径在位（deploy tools / bundle / engram /
-    vision sidecar）；若 pair 在跑，则 A 站 /health model/status 正确且两站进程各就位。
-    站不可达 ⇒ 跳过并记 WARN（与 halogen-assets 同纪律，不对掉线站假红）。
-    """
+    核对：两站 conf sha256 == STRIXFOLD_MODELS.conf_sha256；deploy DEPLOY.json commit 匹配；bundle
+    inputs_manifest.json sha256 匹配；关键路径在位；pair 在跑时 rank0 站 /health 正确且两站进程各就位。
+    站不可达 ⇒ 跳过并记 WARN（与 halogen-assets 同纪律，不对掉线站假红）。"""
     sys.path.insert(0, str(ROOT / "ops"))
     try:
         import cluster
@@ -706,7 +703,7 @@ def check_strixfold(ctx):
                     if hj.get("model") == mid or mid in mids:
                         running = True
                     else:
-                        detail.append(f"{alias}: A 站 18080 /health 模型不符（期望 {mid}，实际 {hj.get('model')}）")
+                        detail.append(f"{alias}: rank0 站 {spec.get('rank0')} 18080 /health 模型不符（期望 {mid}，实际 {hj.get('model')}）")
             if running:
                 for st, comm in ((spec.get("rank0"), "tensorfold-nati"),
                                  (spec.get("rank1"), "tf-dsv41-lanes")):
@@ -715,8 +712,11 @@ def check_strixfold(ctx):
                     if not ok or comm not in (ps or ""):
                         detail.append(f"{st} 站 {alias} 运行态缺进程 {comm}: {(ps or '').strip()[:80]}")
     # 2026-12-16 (ADR-0019 D1/D2/B-1): 三站 18084 访问面基线 —— 仅 loopback 监听 + 单元 active/enabled
+    # 2026-12-22: rank0 站（现 C）用 relay.socket；其余站（A/B）用 tunnel.service 指向 rank0。
+    _sf_spec0 = next(iter(specs.values()), {})
+    _sf_rank0 = _sf_spec0.get("rank0") or "C"
     for st in ("A", "B", "C"):
-        unit = "strixfold-relay.socket" if st == "A" else "strixfold-tunnel.service"
+        unit = "strixfold-relay.socket" if st == _sf_rank0 else "strixfold-tunnel.service"
         ok, out = cluster.ssh_run(
             st,
             f"ss -ltn 2>/dev/null | awk '$4 ~ /:18084$/ {{print $4}}' | tr '\\n' ','; echo; "
@@ -1204,9 +1204,9 @@ def check_stations(ctx):
         else:
             info.append(f"三站一致: {row}")
 
+    cluster.agent_alignment_patrol(reach, info, detail, warn)  # (a2) 编程 agent 模型对齐巡检 (2026-12-26)
     # (b) 路由键 / RPC 模型 必须在目标站真实存在 (判据用 conf —— infer-load 读的就是它)
-    def has(st, key):
-        return key in (live.get(st) or {}).get("conf", "").split()
+    def has(st, key): return key in (live.get(st) or {}).get("conf", "").split()
 
     for key, st in cluster.ROUTE.items():
         if st in reach and not has(st, key):
@@ -1729,7 +1729,7 @@ NET_ENDS = ("10.10.10.1", "10.10.10.2", "10.10.11.1", "10.10.11.3",
 #   （刻意不占 8080，给将来的 deepseek head 让位），旧列表看不见它 ⇒ 容器内进程被误判成
 #   「无引擎端口在听、却占 63G RSS」的残留。8731 的宿主占用者是 `docker-proxy`，
 #   已由 `_OCCUPANT_KINDS` 归入 `docker-publish`（允许形态），加它不新增告警。
-ENGINE_PORTS = ("8080", "8081", "8731", "18080", "18081", "50052")
+ENGINE_PORTS = ("8080", "8081", "8731", "8790", "18080", "18081", "50052")
 
 
 # ★ O-146（2026-10-05）：**8080 的占用者是哪条路径的引擎** —— 取数分类（**只报数、不进判定**）。
@@ -1755,8 +1755,9 @@ _OCCUPANT_KINDS = (("opt-vulkan", "/opt/llama.cpp/"),  # /opt/llama.cpp/（Vulka
                    #   是 docker 的 **userland proxy**，不是引擎进程本身（实测 B 站:
                    #   `127.0.0.1:8080 users:(("docker-proxy",pid=…))`，容器内引擎叫 flash_serve）。
                    ("docker-publish", "docker-proxy"),
-                   # ★ 2026-12-16 (ADR-0018 D3): StrixFold rank0 原生进程（A 站 18080）
-                   ("strixfold", "tensorfold-native"))
+                   # ★ 2026-12-16 (ADR-0018 D3): StrixFold rank0 原生进程（2026-12-22 起 C 站 18080）
+                   ("strixfold", "tensorfold-native"),
+                   ("crucible", "crucible/crucible"))
 # ⚠⚠ **顺序承重（2026-10-05 活体检查抓到）**：`/opt/llama.cpp` 是 **symlink → `/opt/llama.cpp-master-<hash>`**
 #   ⇒ 若按 `readlink -f` 的 **exe** 分类，**当前基线**会撞上 `llama.cpp-` 而被误标 `opt-variant`。
 #   故：① **opt-vulkan 必须排在 opt-variant 之前**；② 分类用的 blob **含 cmdline**（cmdline 保留
@@ -1788,7 +1789,7 @@ def classify_engine_occupant(path, listening=False, cmdline=""):
 
 # ★★ O-146 乙′（2026-10-05）：**允许出现的占用者形态**（有限已知集，NIST SP 800-167 白名单同构）。
 #   ⚠ 刻意**不**含"哪一站该跑哪个" —— 那正是被否的甲案（期望随外部消费者时变）。
-_OCCUPANT_OK = ("studio", "opt-vulkan", "opt-variant", "docker-publish", "strixfold")
+_OCCUPANT_OK = ("studio", "opt-vulkan", "opt-variant", "docker-publish", "strixfold", "crucible")
 
 
 def _engine_api_ports():
@@ -1893,8 +1894,8 @@ STATION_BINS = ("infer-load", "infer-unload", "infer-list", "llama-serve-instanc
                 "llama-mem-precheck",
                 # 2026-12-16 (ADR-0019 B-2): 站上采样器（支持 llama + StrixFold tensorfold 指标）
                 "reqlog",
-                # 2026-12-16 (ADR-0019 D3/B-1): Claude Code 显式 opt-in 1214 wrapper
-                "claude-1214")
+                # 2026-12-16 (ADR-0019 D3/B-1): claude-1214 wrapper; 2026-12-22: thermal-monitor L1 sampler
+                "claude-1214", "thermal-monitor")
 
 _HEALTH_CMD = (
     "echo '===ADDR==='; ip -o -4 addr show 2>/dev/null "
@@ -1915,7 +1916,7 @@ _HEALTH_CMD = (
     #   不纳入则"有端口 + 无 llama 系进程"会把它误判成"端口被占" (classify_engine_band)。
     # ★ 2026-12-16: tensorfold-nati = StrixFold rank0(A)；rank1 tf-dsv41-lanes 刻意不纳入本统计
     #   (B 无监听口，纳入会假 WARN；pair 状态由 strixfold 断言核对)
-    "| grep -E 'llama-server|ggml-rpc-server|llama-cli|flash_serve|tensorfold-nati' | grep -v grep "
+    "| grep -E 'llama-server|ggml-rpc-server|llama-cli|flash_serve|tensorfold-nati|crucible' | grep -v grep "
     "| awk '{s+=$1; n++; if (n==1 || $2+0<m) m=$2+0} "
     "END {printf \"rss_mb=%d\\n\", s/1024; printf \"etimes_min_s=%d\\n\", m; "
     "printf \"n_proc=%d\\n\", n}'; "
@@ -1946,7 +1947,7 @@ _HEALTH_CMD = (
     "i=$(docker inspect --format '{{.Config.Image}}' \"$c\" 2>/dev/null); "
     "d=$(docker inspect --format '{{.RepoDigests}}' \"$i\" 2>/dev/null); "
     "printf '%s|%s|%s\\n' \"$c\" \"$i\" \"$d\"; done; "
-    # 2026-12-16: StrixFold pair 进程态（供 check_gates 判 pair 占 A+B 时余量判据不适用）
+    # 2026-12-16: StrixFold pair 进程态（供 check_gates 判 pair 占两站时余量判据不适用）
     "echo '===STRIX==='; ps -eo comm= 2>/dev/null | grep -x -e tensorfold-nati -e tf-dsv41-lanes | sort -u"
 )
 
@@ -2250,8 +2251,8 @@ def check_gates(ctx):
             detail.append(f"{st} 站 load-gate 不可用 (command -v 取不到) —— 站上加载门禁失效")
         strix_procs = live[st].get("strix_procs") or []
         if strix_procs:
-            # 2026-12-16: pair 合法占满 A+B（GTT 114GB，avail ~13G）；余量≤0 属预期，先 unload pair 再加载其它
-            info.append(f"{st} 站 StrixFold pair 运行中（{', '.join(strix_procs)}）→ 内存余量判据不适用（pair 占 A+B；先 unload pair 再加载其它模型）")
+            # 2026-12-16: pair 合法占满两站（GTT 114GB，avail ~13G）；余量≤0 属预期，先 unload pair 再加载其它
+            info.append(f"{st} 站 StrixFold pair 运行中（{', '.join(strix_procs)}）→ 内存余量判据不适用（pair 占 rank0+rank1；先 unload pair 再加载其它模型）")
         if headroom <= 0 and not strix_procs:
             detail.append(f"{st} 站余量 {headroom}G ≤ 0 —— 当前**任何**模型都过不了门禁, "
                           f"需先卸载或清理残留")

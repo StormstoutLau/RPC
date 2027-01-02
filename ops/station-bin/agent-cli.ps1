@@ -1939,6 +1939,10 @@ function Get-FrameworkSubjects($accept, [bool]$goldenActive) {
         #   （同 `accept-cmds`/`golden-cmd` 的教训）；正常路径**无条件产出**（三写点均 best-effort）。
         #   ⚠ 它**不是判据**、**不入链**（见 `EV_FILES` 表注释）；此处只做"归档件 ↔ subjects"的对账声明。
         @{ name = 'd7-phases';       path = 'd7-phases.txt'; ephemeral = $true }
+        # ★ 2027-01-02（覆盖缺口修复）：`d7-guards` —— `Write-D7GuardSink`（ADR-0017 P-2）的拦截读数落盘，
+        #   **ephemeral**（同 `review`/`d7-phases` 第三态：3 处落盘点均 best-effort，失败/早退可缺席）。
+        #   不加则每个产出该件的 run 都被 audit 报「已归档但未被任何 subject 覆盖」（实测 25 条新增缺口）。
+        @{ name = 'd7-guards';       path = 'd7-guards.json'; ephemeral = $true }
     )
     $hasAccept = $false
     foreach ($a in @($accept)) { if ("$a".Trim()) { $hasAccept = $true } }
@@ -1980,6 +1984,8 @@ function Get-ClaudeFrameworkSubjects($accept, [bool]$goldenActive) {
         @{ name = 'stderr';             path = 'stderr.txt' }
         @{ name = 'card';               path = 'card.md' }
         @{ name = 'review';             path = 'review.json'; ephemeral = $true }
+        # ★ 2027-01-02（同主路）：本路落盘点也调 `Write-D7GuardSink`（L5154）⇒ 补 `d7-guards`（ephemeral）。
+        @{ name = 'd7-guards';          path = 'd7-guards.json'; ephemeral = $true }
     )
     $hasAccept = $false
     foreach ($a in @($accept)) { if ("$a".Trim()) { $hasAccept = $true } }
@@ -6258,10 +6264,9 @@ echo "REVIEW_B64_END"
                 throw "JUDGE_UNREADY: source 5 (main opencode CLI) not installed - run: npm i -g opencode-ai, then: opencode auth login"
             }
             $m = $env:REVIEW_MAIN_MODEL
-            # ★ 2026-12-17: 主控本机无 LLM 引擎（硬件所限/已卸载）⇒ 主控 `opencode.jsonc` 的 `local` provider 经
-            #   SSH 隧道 18082 指向 C 站 halogen（`qwen3.8-flash-next`）；原默认 `local/nemotron` 是已退役模型
-            #   （2026-12-17 实测 `opencode run -m local/nemotron` 报 `Model unavailable`）⇒ 改指现役站上模型。
-            #   可用 `REVIEW_MAIN_MODEL` 覆盖（例如隧道目标换站）。
+            # ★ 2027-01-02: 主控 opencode `local` provider 已指回 A 站 halogen Qwen（隧道 18083 → 192.168.10.33:8080）；
+            #   `strixfold/dsv41`（18084，StrixFold 1214）留给需要 dsv41 的任务，judge 默认不再占用它。
+            #   可用 `REVIEW_MAIN_MODEL` 覆盖（需主控 opencode.jsonc 中存在对应 provider/model）。
             if (-not $m) { $m = 'local/qwen3.8-flash-next' }
             # ★ RULE-5 复审 finding#12（2026-12-12）：临时目录创建/配置写入**纳入 try** ——
             #   此前在 try 外，失败即泄漏 $td 且不走失败路（无 trim_error 记因）。

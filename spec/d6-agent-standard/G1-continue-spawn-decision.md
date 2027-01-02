@@ -128,3 +128,25 @@ opencode 无头 run **不打印 session context 占用**（§3.1 已弃 session-
 - **改动② `.meta` 落账**：`.meta` 新增 `REVIEW_NEEDED=%s`（=RN），失败任务供主控/collect 感知"失败未复核"。
 - **验证**：BOM 补回（Edit 剥离→EF BB BF 确认）+ `ParseInput` UTF8 AST=0 错误 + `_fm_golden_test.ps1` pass=9 fail=0（zero regression）。
 - **信号可行性硬约束（记录决策）**: C1-C3 占率路由需 context usage，但 wrapper 远端 `.agent-output.txt` 无该信号（CLOSED-LOOP §3.1 实证 opencode 无头 run 不打印 usage）→ 硬编码阈值是"从不触发的死代码/误触发的过度实现"，不做。C4 纯 RC 驱动，即时可上线。
+
+---
+
+### §6 机械判据（O-186，2027-01-02 落地）
+
+四路决策表（continue / fork / spawn / human）由**纯函数 + 卡面声明-求值一致**落成可机判判据（不再只是文档）：
+
+- **纯函数**（唯一实现）：`ops/rpc_protocol.py` 的 `resolve_g1_decision(context_remaining_pct, evidence_conflict, tool_fail_count)` ⇒ `(decision, rule)`；非法输入 fail-closed 抛 `BAD_G1_INPUT`。有序规则：
+
+| # | 规则 | 条件 | 决策 |
+|---|---|---|---|
+| 1 | G1-H1 | `evidence_conflict == true` | `human` |
+| 2 | G1-H2 | `tool_fail_count >= 3` | `human` |
+| 3 | G1-S1 | `context_remaining_pct < 20` | `spawn` |
+| 4 | G1-F1 | `context_remaining_pct < 50` | `fork` |
+| 5 | G1-F2 | `tool_fail_count >= 1` | `fork` |
+| 6 | G1-C1 | 以上都不命中 | `continue` |
+
+- **卡面字段**（可选；声明了 `decision:` ⇒ 三输入必填）：`decision`（`continue|fork|spawn|human`）、`g1-context-remaining-pct`（0..100 余量）、`g1-evidence-conflict`（`true|false`）、`g1-tool-fail-count`（≥0 整数）。
+- **门禁** `g1-decision`（`CHECKS`，quick）：只判**声明与求值一致**，**不判**决策本身对错、也不判三输入是否属实；命中集为 0（无卡声明）⇒ FAIL（防退化空判）。
+- **射程**：不做运行时自动路由（C1-C3 仍按 §5 结论不硬编码进 wrapper —— 现役无头 run 无 usage 信号）；本判据只保证「卡面声明与决策表求值不再可以互相矛盾」。
+- **用例**：`tests/test_g1_decision.py`（六规则 + 边界 + 优先级 + 非法输入 + 声明-求值正反夹测 + 空判护栏 + 真实基线）。

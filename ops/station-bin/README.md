@@ -27,6 +27,7 @@
 | claude-1214          | /usr/local/bin/claude-1214          | **Claude Code 显式 opt-in 1214 包装命令**（ADR-0019 D3，三站同内容；`--settings` 覆盖 `ANTHROPIC_BASE_URL=127.0.0.1:18084`/1M/16k；不改 `settings.json`；`STATION_BINS` md5 对账） |
 | llama-mem-precheck   | /usr/local/bin/llama-mem-precheck   | **拉起前内存预检**（O-196；由 `llama-serve-instance` 调用；97=内存不足/98=已知 No-Go 128k 单站；三站同构，`STATION_BINS` md5 对账） |
 | reqlog               | /usr/local/bin/reqlog               | 请求/时延/token 采样式日志（ADR-0019 B-2：支持 llama 与 StrixFold `tensorfold:` 指标；无 /slots 不伪造槽；`STATION_BINS` md5 对账） |
+| thermal-monitor      | /usr/local/bin/thermal-monitor      | **L1 温度/功耗采样+阈值告警**（2026-12-22 A 站热管理；`thermal-monitor.timer` 每 5s oneshot，JSONL 写 `/var/log/thermal-monitor.jsonl`，超阈值写 `/dev/kmsg` 经 netconsole 到对端；三站同件 `STATION_BINS` md5 对账，当前仅 A 启用 timer） |
 
 ## 站上一致性
 
@@ -35,7 +36,8 @@
 llama-serve-instance **`8cc80844...`**、**rpc-serve-instance `3296d972...`**、infer-list **`c7fc5176...`**、
 **cluster-ttl `89af1078...`**、**model-locate.sh `c9e0374c...`**、**conf-lib.sh `8a311f9e...`**、
 **conf-get `c079f0a2...`**、load-mem-gate **`0f3ee521...`**、wait-gtt-release **`a27edcc9...`**、
-cluster-watchdog **B/C `070572d5...` · A `96fe98b2...`**。
+cluster-watchdog **B/C `daa35204...` · A `a89c4a62...`**（2026-12-22 M5 加入 StrixFold 识别：`STRIXFOLD=$(pgrep -f 'native-hip/bin/(tensorfold-native|tf-dsv41-lanes)')`，有 StrixFold 进程时跳过 GTT 残留告警；三站已同步，A 为 PEER=192.168.10.32 变体，备份 `.bak-m5strixfold-20261222`；C 仅同步脚本不启用 timer）。
+**thermal-monitor `324caa53...`**（2026-12-22 新增；三站同件已部署，A 启用 `thermal-monitor.timer`（每 5s，`/var/log/thermal-monitor.jsonl` + 超阈值 `/dev/kmsg`→netconsole 到 B），B/C 仅同步脚本未启用 timer；仓库单元 `ops/thermal-monitor.service`/`.timer`）。
 （2026-10-28 `review-p2-big` 改动：12 个执行件 prologue → `set -euo pipefail`（`load-gate` 保留 `set +e` 豁免）；
 `cluster-watchdog` 的远端探测改**引用型 heredoc**（原单引号串里嵌 `awk '{print $1}'` 被提前闭合 ⇒ `$1` 本地展开，
 开 `-u` 后当场暴露）；`infer-list`/`ocrun` 补显式守卫。部署：三站「备份 `*.bak-p2big-20261028` → `install -m 755`

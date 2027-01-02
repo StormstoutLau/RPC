@@ -16,7 +16,7 @@
 #   - inventory/impact.yaml 的 updated 至少 >= 最近一次改声明的日期, 否则提示
 # ============================================================================
 version: 1
-updated: 2026-09-15
+updated: 2026-12-24
 
 # ── 模型影响面: 键 = inventory/models.yaml 里的 alias ─────────────────
 # consumers = 直接消费该模型名/别名的文件或入口; 用 "file:path" 指代码/脚本,
@@ -56,6 +56,25 @@ models:
     consumers:
       - "file:ops/cluster.py"            # STATION_ROUTES
     variants: [davidau-q38-27b-q4k-b]
+  mistral-5-nano:
+    consumers:
+      - "file:ops/cluster.py"            # CRUCIBLE_MODELS + STATION_ROUTES
+      - "file:ops/cluster_web.py"        # /api/models 清单
+      - "doc:docs/三机推理集群使用手册.md" # §2.2 / §3.6 模型清单
+    variants: [mistral-5-nano-a, mistral-5-nano-b, mistral-5-nano-c]
+  glm-5.3-flash:
+    consumers:
+      - "file:ops/cluster.py"            # CRUCIBLE_MODELS + STATION_ROUTES
+      - "file:ops/cluster_web.py"        # /api/models 清单
+      - "doc:docs/三机推理集群使用手册.md" # §2.2 / §3.6 模型清单
+    variants: [glm-5.3-flash-a, glm-5.3-flash-b, glm-5.3-flash-c]
+  qwen3-embedding-8b:
+    consumers:
+      - "file:ops/cluster.py"            # ROUTE + STATION_ROUTES
+      - "file:ops/cluster_web.py"        # /api/models 清单
+      - "file:ops/station-bin/infer-load" # qwen3-embedding* -> llama-single + --embedding --pooling last
+      - "doc:docs/三机推理集群使用手册.md" # §2.2 / §3.6 模型清单
+    variants: [qwen3-embedding-8b-a]
 
 # ── 端口影响面: 键 = 数字端口 ─────────────────────────────────────────
 # consumers = 在代码/脚本/配置里硬编码该端口的文件。改端口前先同步这些。
@@ -68,6 +87,11 @@ ports:
     consumers:
       - "file:ops/cluster.py"            # STATION_PORT / 引擎 /health 探测
       - "file:ops/rpc_check.py"          # 站上实况对账 expect_bind
+  "8790":
+    consumers:
+      - "file:ops/cluster.py"            # CRUCIBLE_MODELS / 探测 / e2e
+      - "file:ops/rpc_stations.py"       # ENGINE_PORTS / 占用者分类
+      - "file:inventory/ports.yaml"      # managed 登记
       - "file:ops/llama-server.service"  # ExecStart --port 8080
   "8095":
     consumers:

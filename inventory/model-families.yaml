@@ -33,7 +33,7 @@
 #           **逐条按 engine_id 判血统**得出（2026-09-26）。
 # ============================================================================
 version: 1
-updated: 2026-12-17
+updated: 2026-12-23
 
 families:
   - id: gpt-oss
@@ -58,9 +58,13 @@ families:
     basis: 智谱 Z.ai 自研权重（GLM 系列）
     members: [glm-5.3-flash]
     note: "2026-09-29 入 `models.yaml`（重新启用 ⇒ 本表须同步归类, 否则门禁 `model-families` 双向对账会点名）。★ 架构 `glm5next` **未进主线** ⇒ 需变体引擎"
+  - id: mistral
+    basis: Mistral 自研权重（Mistral 5 Nano / NemoChonk 95B-A7B Preview）
+    members: [mistral-5-nano]
+    note: "2026-12-23 入 models.yaml（Crucible 按需引擎，别名 mistral-5-nano）⇒ 本表同一次改动同步归类（否则门禁 model-families 双向对账点名）"
   - id: sentence-embedding
     basis: 句子嵌入模型（**非生成模型**，用于向量检索而非判官/产出）
-    members: [all-minilm-l6-v2-embedding]
+    members: [all-minilm-l6-v2-embedding, qwen3-embedding-8b]
     kind: embedding
 
 # ── 站↔**已加载**模型（J-1 的第二个输入）—— ★ **2026-09-26 已实测；结论 = 它是【运行时状态】** ──

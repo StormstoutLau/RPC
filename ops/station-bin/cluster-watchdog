@@ -39,6 +39,9 @@ inst_port() {
 
 ACTIVE=$(systemctl list-units 'llama-server@*' --state=active --no-legend 2>/dev/null | awk '{print $1}' | head -1 || true)
 LOADING=$(pgrep -f 'infer-load|infer-unload|load-mem-gate' >/dev/null 2>&1 && echo yes || echo no)
+# ★ 2026-12-22: StrixFold 1214 进程识别（A rank0=tensorfold-native / B rank1=tf-dsv41-lanes）
+#   用于 M5：运行时 GTT 占用 ≈105G 属正常，不是残留（避免每分钟 WARN 误报）。
+STRIXFOLD=$(pgrep -f 'native-hip/bin/(tensorfold-native|tf-dsv41-lanes)' 2>/dev/null | head -1 || true)
 
 # ── 探测 1: 本机服务冻结 (M2, 处置) ────────────────────
 if [ -z "$ACTIVE" ]; then
@@ -63,7 +66,8 @@ else
 fi
 
 # ── 探测 2: 本机 GTT 残留 (M5, 只告警) ────────────────
-if [ -z "$ACTIVE" ]; then
+# ★ 2026-12-22: StrixFold 1214 运行时 GTT 占用属正常（非残留）⇒ 有 STRIXFOLD 进程时跳过 M5。
+if [ -z "$ACTIVE" ] && [ -z "$STRIXFOLD" ]; then
   used=$(cat /sys/class/drm/card*/device/mem_info_gtt_used 2>/dev/null | head -1 || true)
   if [ -n "$used" ] && [ "$used" -gt "$GTT_WARN_BYTES" ]; then
     log "WARN: GTT 残留 $((used/1024/1024/1024))G (无 active 实例) [M5: LM Studio GUI 或孤儿进程?]"

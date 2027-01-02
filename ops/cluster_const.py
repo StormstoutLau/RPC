@@ -40,7 +40,7 @@ STATIONS = {
 SERVICE_USER = STATIONS["B"]["user"]
 # 各站引擎 /health 端口 (A/B/C 均 8080; 原 C=18080 为过时值)
 STATION_PORT = {"A": 8080, "B": 8080, "C": 8080}
-ROUTE = {"m27-q4ks": "C"}     # 其余一律 B (DEFAULT_STATION)
+ROUTE = {"m27-q4ks": "C", "qwen3-embedding-8b": "A"}     # 其余一律 B (DEFAULT_STATION)；qwen3-embedding-8b 仅 A 站
 # 注: qwen3.8-flash-next 三站齐备 (2026-09-16) 但仍**保持默认 B** —— 不改既有路由行为;
 # 要指定站用按站路由名 qwen3.8-flash-next-{a,b,c}。m27-q4ks 为新增, 默认归 C (源站/基线站)。
 # ⚠ **别名必须以站上 infer-load 的 alias 空间为准** (`infer-list` 第一列), 不能照模型技术名自造:
@@ -63,7 +63,8 @@ STATION_ROUTES = {
     # 2026-12-15: `deepseek-v4-flash-0731-b` **已删** —— 该模型 A/B/C 三站权重与缓存均已删除,
     #   B 站 conf 同日删除 ⇒ 保留按站路由名只会解析到必然失败的加载 (退役记录见
     #   inventory/models.yaml 的 known_issues)。
-    "glm-5.3-flash-b": ("B", "glm-5.3-flash"),   # 2026-09-29: 146.1 GiB 单文件 ⇒ RPC 双机 (见 RPC_MODELS)
+    # 2026-12-22: `glm-5.3-flash-b` **已删** —— GLM RPC 退役（旧权重冷存 E:\LLM Model；
+    #   A/B 热副本与软链、B 站 conf 已删；见下方 RPC_MODELS 注释与迁移方案 §17）。
     # 2026-12-14: `qwen3.8-flash-next-a` / `-b` **已删** —— A/B 站均无 GGUF 权重（生产全走 halogen 容器，
     #   配方 = CONTAINER_MODELS[qwen3.8-flash-next]）⇒ 这两条按站路由名只会解析到**必然失败的本地加载**
     #   （ADR-0014 §V6.6 已记为"逐字假红"）。
@@ -86,13 +87,25 @@ STATION_ROUTES = {
     "m27-q4ks-a": ("A", "m27-q4ks"),
     "m27-q4ks-b": ("B", "m27-q4ks"),
     "m27-q4ks-c": ("C", "m27-q4ks"),
+    # 2026-12-24: Qwen3-Embedding-8B（llama-single embedding，仅 A 站；裸名经 ROUTE 落 A）
+    "qwen3-embedding-8b-a": ("A", "qwen3-embedding-8b"),
+    # 2026-12-23: Mistral 5 Nano（Crucible 按需引擎）—— 三站权重同在 /data/models/nemo/…；
+    #   裸名默认 A 站（见 CRUCIBLE_MODELS.default_station；A 当前空闲、C/B 由 StrixFold pair 占用）。
+    "mistral-5-nano-a": ("A", "mistral-5-nano"),
+    "mistral-5-nano-b": ("B", "mistral-5-nano"),
+    "mistral-5-nano-c": ("C", "mistral-5-nano"),
+    # 2026-12-23: GLM-5.3-Flash（Crucible 按需引擎，exl3 sc_2.60bpw 包）—— 与 Nano 共用 :8790
+    #   （同站互斥；加载前 reclaim_and_unload 会先停既有 Crucible）。裸名默认 A。
+    "glm-5.3-flash-a": ("A", "glm-5.3-flash"),
+    "glm-5.3-flash-b": ("B", "glm-5.3-flash"),
+    "glm-5.3-flash-c": ("C", "glm-5.3-flash"),
 }
 # 与路由表解耦: 后端是站内概念, 换后端不改 alias->station 映射。C 专属键应置于本字典尾部以保前缀匹配序
 # infer-load --backend 白名单; ds4 = DwarfStar (2026-09-28 并入, 见 spec/ds4-backend/DESIGN.md)
 # halogen = 容器化引擎 (2026-10-21 并入): **不经站上 infer-load**, 由 cluster.py 的容器分支
 #   (`_load_container_model`) 用 `containers_plan("up")` 起容器 —— 见 CONTAINER_MODELS。
 #   列入本表只为让 `load --backend halogen` 通过白名单; 站内 infer-load 并不认它。
-BACKENDS = {"unsloth", "llama-rpc", "llama-single", "vllm", "ds4", "halogen", "strixfold"}
+BACKENDS = {"unsloth", "llama-rpc", "llama-single", "vllm", "ds4", "halogen", "strixfold", "crucible"}
 DEFAULT_STATION = "B"
 # C 站 (2026-09-09): 常驻引擎为手动 /opt/llama.cpp llama-server (Vulkan, 如 nemotron Q4_K_M :8080),
 # 非 systemd llama-server@*.service 单元。infer-* 工具链已补装 (load 用 infer-load, 含 pkill 兜底),
@@ -102,7 +115,12 @@ DEFAULT_STATION = "B"
 # ★ 2026-12-14: 其**生产路径 = halogen 容器**（`CONTAINER_MODELS[qwen3.8-flash-next]`）——
 #   A/B 的本地加载路由名已删除；C 站路由名保留，但 2026-12-10/11 起**也没有 GGUF 可回退**
 #   （见 STATION_ROUTES 里 2026-12-15 注）⇒ `-c` 现在等价于"在 C 站起 halogen"。
-RPC_MODELS = {"glm-5.3-flash"}
+RPC_MODELS = set()
+# ★ 2026-12-22: `glm-5.3-flash` RPC 已退役（阶段 E）—— 旧权重（mainline 5 分片）已冷存
+#   `E:\LLM Model\GLM-5.3-Flash-GGUF\UD-IQ4_XS`（sha256 5/5 OK，清单 cold-archive-20261222.sha256）；
+#   A/B 热副本与软链、B 站 `/etc/llama-instances/glm-5.3-flash.env` 已删；RPC 通道现为空集合。
+#   GLM-5.3-Flash 改由 Crucible 在 A/B/C 按需 serve（包 `/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw`，
+#   见 docs/2026-12-21_C站Crucible迁移方案.md §17）。以下为 RPC 历史注释。
 # ★ 2026-12-15: `deepseek-v4-flash-0731` 已退役 —— 三站权重/缓存与 B 站 conf 均已删除（无热副本、
 #   冷存主档亦因 CRC 读失败删除）⇒ 从本集合与 STATION_ROUTES 一并摘除；再 load 该别名只会失败。
 # ── RPC worker 站字母 -> ring 地址（**CLI 便利映射**；节点真值 = B 站 nodes.env）──────────
@@ -387,8 +405,9 @@ CONTAINER_MODELS = {
 }
 # ── StrixFold 双机 pair 模型（2026-12-16 纳入统一管理，ADR-0018 / 调研 2026-12-16）──
 # 别名 -> 整份 pair 配方。与 CONTAINER_MODELS / DS4_PP_MODELS 同构：别名 -> 特殊编排。
-# 控制站 B 执行 first_light.sh（它 ssh 到 A 起 rank0），A=rank0（API 127.0.0.1:18080），
+# 控制站 B 执行 first_light.sh（它 ssh 到 C 起 rank0），C=rank0（API 127.0.0.1:18080），
 # B=rank1；路径/身份 pin 为单一真值（迁移后全部离开家目录）。
+# 2026-12-22: C 替换 A 作 rank0（A 因反复掉电/热问题退出 pair；B-C 双 USB4 直连）。
 # ⚠ 本表是嵌套字典，不在 inventory 门禁 CONST_DICT_RE 的扫描范围（键名不含 PORT/ROUTE 且
 #   嵌套）⇒ 由 rpc_check 的 `strixfold` 断言（check_strixfold）独立核对 conf/deploy/bundle pin。
 # 运行时目录：conf /etc/strixfold、部署 /opt/strixfold、权重 /data/models/tf-port、
@@ -396,15 +415,19 @@ CONTAINER_MODELS = {
 STRIXFOLD_MODELS = {
     "deepseek-v4-flash-1214": {
         "backend": "strixfold",
-        "rank0": "A",                 # rank 0（API/协调，127.0.0.1:18080）
+        "rank0": "C",                 # rank 0（API/协调，127.0.0.1:18080；2026-12-22 由 A 迁至 C）
         "rank1": "B",
         "control": "B",               # first_light.sh 运行站（node1，ssh 到 node0）
         "conf": "/etc/strixfold/pair-1214.conf",
-        # 2026-12-16 (ADR-0019 D6/B-3): PEAK_GIB 101→108（实测空载 MemAvailable A 120.78 / B 120.97 GiB，
-        #   现役 1M/4 流 GTT≈106.45/105.52 GiB；108+8=116 ≤ 空载 120，且高于现役峰值）
-        "conf_sha256": "a176184cc04ce90e775cb15fd8a4d937834fe66eb8aacf6392601ff8ba03575e",
+        # 2026-12-16 (ADR-0019 D6/B-3): PEAK_GIB 101→108；2026-12-22 C 作 rank0：conf 改
+        #   RANK0_HOST=192.168.10.37（C）+ 新 sha256 66806622…（B/C 同字节）。
+        # 2026-12-23 phase 2：PROMPT_CACHE_GIB=0.4 + PROMPT_DISK_GIB=32 + PROMPT_DISK_QUEUE_MIB=256（B/C 同字节；
+        # 备份 pair-1214.conf.bak-phase1-20261223；更早备份 .bak-20261223）。
+        "conf_sha256": "5353fe295b081610e34f0662fa53386a83571082fb7efd80c2485d9f3c687101",
         "deploy_dir": "/opt/strixfold/deploy/current",
-        "deploy_commit": "a58d64d9627465ac2c7d8c4c4690bbaaeab96739",
+        # 2026-12-22 影子升级：上游 main e7495f52161d（含 #129/#130/#131/#132）导入为本地 commit 23fe13fadb4a；
+        #   保持既有 307f7d7c bundle；旧快照 a58d64d96274 保留供回滚；C 已同步 23fe13fadb4a。
+        "deploy_commit": "23fe13fadb4a524a6ae65eae2e5cdf74839aa8b0",
         "tools": "/opt/strixfold/deploy/current/tools/dsv41-hip",
         "bundle": "/data/models/tf-port/inputs-tp2-nixlab1214-307f7d7c",
         "bundle_sha256": "c544315ca64f6d82c8a93fbe97d62e30af2280b4da9b7db9c113e1d46e7a20df",
@@ -414,9 +437,84 @@ STRIXFOLD_MODELS = {
         "port": 18080,
         "health_url": "http://127.0.0.1:18080/health",
         "model_id": "dsv41",
-        "size_gb": {"A": 488, "B": 585},
+        "size_gb": {"C": 488, "B": 585},
         "ready_timeout_s": 180,
         "stop_timeout_s": 120,
+    },
+}
+# ── Crucible 按需引擎模型（2026-12-23 纳入统一管理，Mistral 5 Nano）──────────────
+# 别名 -> 整份按需 serve 配方。与 CONTAINER_MODELS / STRIXFOLD_MODELS 同构：别名 -> 特殊编排，
+# 但**不经 infer-load、不装 systemd unit、不常驻**：由 cluster.py 直接以站上 `~/crucible/crucible serve`
+# 起停（无 systemd unit 天然满足「用完即停」；`~/.crucible-state` 仅 C 站历史遗留，不影响配方）。
+# 权重三站同路径 `/data/models/nemo/NemoChonk-Nano-95B-A7B-Preview-9cd610c3`（63.3 GB，revision 钉死 9cd610c3）。
+# 默认站 A（当前空闲；C/B 被 StrixFold pair 占用）；按站路由名 `mistral-5-nano-{a,b,c}`。
+# 端口 8790 仅绑 127.0.0.1（`inventory/ports.yaml` 已登记 managed/on_demand）；API 无鉴权同 halogen/StrixFold。
+# 实测（2026-12-22，迁移方案 §10/§17）：`--streams 4 --ctx 1048576 --lookup 7`，足迹 ≈52 GiB，
+# 1M ctx（4×262144）可放；`/v1/models` id `nemochonk-nano-95b-a7b-preview`；decode ~70–79 t/s。
+# ★ 2026-12-26：A 站 v0.58.2 影子实测（16K prefill + native_prefill 默认）GTT 60.00→67.96 GB、
+#   MemAvail 66.0→58.4 GiB ⇒ `mem_gib` 52→60（预检/预估 `mem_gib+8=68 GiB`）；现役 v0.55.0 实际
+#   足迹仍 ≈52 GiB，预算提前覆盖 v0.58.2（full-k54 trunk 安装/验收方式见迁移方案 §22.2）。
+# ★ 2026-12-26：三站切 Crucible v0.58.2；Nano 配方加 `--trunk $HOME/.local/share/crucible/trunk/nemochonk-full-k54-5ee92c6`
+#   （full-k54 pinned 三文件 1.88 GB，sha256 已入迁移方案 §22.2；回退 = 去掉 `--trunk` 或上游 `--nemo-trunk stock`）。
+#   v0.58.2 插件 sha256 23fdc575… / spill key nemochonk-kv-v3（已内置 Q8_G64，无独立开关）。
+# ★ 2027-01-02：A 站 v0.63.0 影子验收 PASS（Nano prefill +13.8%/+6.7%、GTT 67.78→62.42 GB、MemAvail +4.98 GiB；
+#   GLM prefill +2.3%/+2.1%、decode 持平）→ 三站切 Crucible v0.63.0（commit 986eb9d1…，9 插件含 hy4flash；
+#   旧 v0.58.2 tar 冷存 E:\LLM Model，站上 ~/crucible-v0.58.2 回滚；B/C 仅安装切换未实跑，迁移方案 §24）。
+# ⚠ `--state-dir` 与 `--conversation-cache-mib 0` 在 Nano 上会报 "needs session replay" ⇒ 配方不带。
+CRUCIBLE_MODELS = {
+    "mistral-5-nano": {
+        "backend": "crucible",
+        "default_station": "A",
+        "stations": ["A", "B", "C"],
+        "binary": "$HOME/crucible/crucible",
+        "checkpoint": "/data/models/nemo/NemoChonk-Nano-95B-A7B-Preview-9cd610c3",
+        "port": 8790,
+        "model_id": "nemochonk-nano-95b-a7b-preview",
+        "health_url": "http://127.0.0.1:8790/health",
+        "args": ["--host", "127.0.0.1", "--port", "8790", "--streams", "4",
+                 "--ctx", "1048576", "--lookup", "7", "--no-update-check",
+                 "--trunk", "$HOME/.local/share/crucible/trunk/nemochonk-full-k54-5ee92c6"],
+        "log": "$HOME/crucible-nano.log",
+        "pidfile": "$HOME/.crucible-nano.pid",
+        "size_gb": 63.3,
+        "mem_gib": 60.0,
+        "ctx_native": 1048576,
+        "quant": "4.41bpw",
+        "ready_timeout_s": 300,
+        "stop_timeout_s": 60,
+        "version": "v0.63.0",
+        "commit": "986eb9d1169e7678dc3c3526ae8622f01deb7b13",
+    },
+    # 2026-12-23: GLM-5.3-Flash 纳入统一管理入口（原 RPC 退役后改 Crucible 按需，迁移方案 §17/§19）。
+    # 包：turboderp/GLM-5.3-Flash-exl3 sc_2.60bpw（109,001,745,062 B / 15 shards；三站同路径）。
+    # 实测配方（迁移方案 §17 line 684）：`--streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0`
+    #   → glm5next load 108.75 GB、Sessions 4 of 262,144、`/v1/models` id `glm-5.3-flash` max_model_len 262144；
+    #   驻留 GTT ≈114.3 GB（A 站加载后 MemAvailable ≈14 GiB）⇒ 内存门取 108+8=116 GiB（A 空闲 122 / C 空闲 119 可放）。
+    #   裸名默认 A（不触碰 C/B 的 StrixFold pair）；显式 `-b/-c` 会按既有 StrixFold 互斥先停 pair 再预检。
+    # ⚠ 与 mistral-5-nano 共用 :8790（同站互斥）；`_crucible_stop(station, None)` 会先停站内全部 Crucible。
+    # ⚠ GLM 配方必须带 `--conversation-cache-mib 0`（Nano 带此参数会报 needs session replay ⇒ 仅 GLM 配方带）。
+    "glm-5.3-flash": {
+        "backend": "crucible",
+        "default_station": "A",
+        "stations": ["A", "B", "C"],
+        "binary": "$HOME/crucible/crucible",
+        "checkpoint": "/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw",
+        "port": 8790,
+        "model_id": "glm-5.3-flash",
+        "health_url": "http://127.0.0.1:8790/health",
+        "args": ["--host", "127.0.0.1", "--port", "8790", "--streams", "4",
+                 "--ctx", "262144", "--lookup", "7", "--conversation-cache-mib", "0",
+                 "--no-update-check"],
+        "log": "$HOME/crucible-glm.log",
+        "pidfile": "$HOME/.crucible-glm.pid",
+        "size_gb": 109.0,
+        "mem_gib": 108.0,
+        "ctx_native": 262144,
+        "quant": "exl3-sc_2.60bpw",
+        "ready_timeout_s": 300,
+        "stop_timeout_s": 60,
+        "version": "v0.63.0",
+        "commit": "986eb9d1169e7678dc3c3526ae8622f01deb7b13",
     },
 }
 # LiteLLM 网关服务 :4000 已退役 (2026-09-13): ADR-0002 决策 C 后链路一律直连各站引擎端口。

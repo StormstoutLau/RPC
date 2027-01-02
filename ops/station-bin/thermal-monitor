@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# thermal-monitor — 站上 L1 温度/功耗采样 + 阈值告警（2026-12-22, A 站热管理）
+# 由 thermal-monitor.timer 每 5s 以 root 触发（oneshot）：读 sysfs → 追加 JSONL →
+# 超阈值写 /dev/kmsg（<3>/<2>，经 netconsole 送到对端取证）。
+# 只读采集，不改任何电源/风扇/GPU 状态；--test-alert 验证告警通道。
+set -euo pipefail
+
+LOG=${THERMAL_LOG:-/var/log/thermal-monitor.jsonl}
+STATE_DIR=${THERMAL_STATE_DIR:-/run/thermal-monitor}
+KMSG=${THERMAL_KMSG:-/dev/kmsg}
+RAPL=/sys/class/powercap/intel-rapl:0
+HWMON=/sys/class/hwmon
+
+TCTL_WARN=${TCTL_WARN:-90}
+TCTL_CRIT=${TCTL_CRIT:-95}
+EDGE_WARN=${EDGE_WARN:-90}
+EDGE_CRIT=${EDGE_CRIT:-95}
+PPT_WARN=${PPT_WARN:-110}
+RISE_WARN=${RISE_WARN:-8}
+NVME_WARN=${NVME_WARN:-70}
+ALERT_GAP_S=${ALERT_GAP_S:-60}
+
+if [ "${1:-}" = "--test-alert" ]; then
+  if [ "$KMSG" != /dev/kmsg ] || [ -w "$KMSG" ]; then
+    printf '<3>thermal-monitor[TEST]: alert path test %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$KMSG"
+  else
+    echo "thermal-monitor: $KMSG not writable (run as root)" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+mkdir -p "$STATE_DIR" "$(dirname "$LOG")"
+
+read_file() { [ -r "$1" ] && cat "$1" 2>/dev/null || true; }
+find_hwmon() {
+  local want=$1 h
+  for h in "$HWMON"/hwmon*; do
+    [ -r "$h/name" ] || continue
+    if [ "$(cat "$h/name" 2>/dev/null || true)" = "$want" ]; then
+      printf '%s' "$h"
+      return 0
+    fi
+  done
+  return 0
+}
+milli_c() { [ -n "${1:-}" ] && awk -v v="$1" 'BEGIN{printf "%.1f", v/1000}' || true; }
+micro_w() { [ -n "${1:-}" ] && awk -v v="$1" 'BEGIN{printf "%.1f", v/1000000}' || true; }
+hz_mhz()  { [ -n "${1:-}" ] && awk -v v="$1" 'BEGIN{printf "%.0f", v/1000000}' || true; }
+bytes_gib() { [ -n "${1:-}" ] && awk -v v="$1" 'BEGIN{printf "%.1f", v/1073741824}' || true; }
+jnum() { if [ -n "${1:-}" ]; then printf '%s' "$1"; else printf 'null'; fi; }
+
+K10=$(find_hwmon k10temp)
+AMD=$(find_hwmon amdgpu)
+NVME=$(find_hwmon nvme)
+
+TCTL_M=$( [ -n "$K10" ] && read_file "$K10/temp1_input" || true )
+EDGE_M=$( [ -n "$AMD" ] && read_file "$AMD/temp1_input" || true )
+PPT_UW=$( [ -n "$AMD" ] && read_file "$AMD/power1_average" || true )
+SCLK_HZ=$( [ -n "$AMD" ] && read_file "$AMD/freq1_input" || true )
+NVME_M=$( [ -n "$NVME" ] && read_file "$NVME/temp1_input" || true )
+
+TCTL=$(milli_c "${TCTL_M:-}")
+EDGE=$(milli_c "${EDGE_M:-}")
+PPT=$(micro_w "${PPT_UW:-}")
+SCLK=$(hz_mhz "${SCLK_HZ:-}")
+NVME_C=$(milli_c "${NVME_M:-}")
+
+# AMDGPU card: gpu_busy_percent / gtt used / gtt total
+GPU_BUSY="" GTT_USED="" GTT_TOTAL=""
+for d in /sys/class/drm/card*/device; do
+  [ -r "$d/vendor" ] || continue
+  if [ "$(cat "$d/vendor" 2>/dev/null || true)" = "0x1002" ]; then
+    GPU_BUSY=$(read_file "$d/gpu_busy_percent")
+    GTT_USED=$(bytes_gib "$(read_file "$d/mem_info_gtt_used")")
+    GTT_TOTAL=$(bytes_gib "$(read_file "$d/mem_info_gtt_total")")
+    break
+  fi
+done
+
+# CPU / 内存 / PSI
+CPU_KHZ=$(read_file /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)
+CPU_MHZ=$( [ -n "$CPU_KHZ" ] && awk -v v="$CPU_KHZ" 'BEGIN{printf "%.0f", v/1000}' || true )
+GOV=$(read_file /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)
+EPP=$(read_file /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference)
+LOAD1=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true)
+PSI10=$(awk '/^some/{sub(/avg10=/,"",$2); print $2}' /proc/pressure/cpu 2>/dev/null || true)
+MEM_AVAIL_KB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || true)
+MEM_AVAIL=$( [ -n "$MEM_AVAIL_KB" ] && awk -v v="$MEM_AVAIL_KB" 'BEGIN{printf "%.1f", v/1048576}' || true )
+
+# RAPL package 功耗（root 可读 energy_uj；用两次采样的能量差/时间差）
+PKG_W=""
+NOW_UP=$(awk '{print $1}' /proc/uptime 2>/dev/null || true)
+if [ -r "$RAPL/energy_uj" ] && [ -n "$NOW_UP" ]; then
+  E=$(cat "$RAPL/energy_uj" 2>/dev/null || true)
+  MAXR=$(cat "$RAPL/max_energy_range_uj" 2>/dev/null || true)
+  PREV=$(cat "$STATE_DIR/rapl" 2>/dev/null || true)
+  if [ -n "$E" ] && [ -n "$PREV" ]; then
+    PE=$(printf '%s' "$PREV" | awk '{print $1}')
+    PU=$(printf '%s' "$PREV" | awk '{print $2}')
+    PKG_W=$(awk -v a="$PE" -v b="$E" -v u0="$PU" -v u1="$NOW_UP" -v maxr="${MAXR:-0}" 'BEGIN{
+      dt=u1-u0; if (dt <= 0) { print ""; exit }
+      d=b-a; if (d < 0 && maxr > 0) d+=maxr
+      if (d < 0) { print ""; exit }
+      printf "%.1f", d/1000000.0/dt
+    }')
+  fi
+  printf '%s %s\n' "$E" "$NOW_UP" > "$STATE_DIR/rapl" 2>/dev/null || true
+fi
+
+# 快速升温检测（与上次采样的 Tctl/edge 最大值比较；间隔 ≤30s 才算）
+RISE=""
+PREV_T=$(cat "$STATE_DIR/prevtemp" 2>/dev/null || true)
+if [ -n "$PREV_T" ] && [ -n "$NOW_UP" ]; then
+  PT=$(printf '%s' "$PREV_T" | awk '{print $1}')
+  PU=$(printf '%s' "$PREV_T" | awk '{print $2}')
+  RISE=$(awk -v p="$PT" -v u0="$PU" -v u1="$NOW_UP" -v t="${TCTL:-0}" -v e="${EDGE:-0}" 'BEGIN{
+    dt=u1-u0; if (dt > 30 || dt <= 0) { print ""; exit }
+    m=t; if (e>m) m=e
+    printf "%.1f", m-p
+  }')
+fi
+CUR_MAX=$(awk -v t="${TCTL:-0}" -v e="${EDGE:-0}" 'BEGIN{m=t; if(e>m)m=e; printf "%.1f", m}')
+[ -n "$NOW_UP" ] && printf '%s %s\n' "$CUR_MAX" "$NOW_UP" > "$STATE_DIR/prevtemp" 2>/dev/null || true
+
+# 阈值判定
+ALERT=""
+if awk -v v="${TCTL:-0}" -v e="${EDGE:-0}" -v c="$TCTL_CRIT" -v ec="$EDGE_CRIT" 'BEGIN{exit !(v>=c || e>=ec)}'; then
+  ALERT=crit
+elif awk -v v="${TCTL:-0}" -v e="${EDGE:-0}" -v w="$TCTL_WARN" -v ew="$EDGE_WARN" -v p="${PPT:-0}" -v pw="$PPT_WARN" -v r="${RISE:-0}" -v rw="$RISE_WARN" -v n="${NVME_C:-0}" -v nw="$NVME_WARN" \
+  'BEGIN{exit !(v>=w || e>=ew || p>=pw || r>=rw || n>=nw)}'; then
+  ALERT=warn
+fi
+
+# 追加 JSONL（超 32 MiB 轮转一份 .1）
+if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 33554432 ]; then
+  mv -f "$LOG" "$LOG.1" 2>/dev/null || true
+fi
+TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+printf '{"ts":"%s","tctl_c":%s,"edge_c":%s,"ppt_w":%s,"pkg_w":%s,"gpu_busy":%s,"sclk_mhz":%s,"gtt_used_gib":%s,"gtt_total_gib":%s,"nvme_c":%s,"cpu_mhz":%s,"load1":%s,"psi_cpu10":%s,"mem_avail_gib":%s,"gov":"%s","epp":"%s","alert":"%s"}\n' \
+  "$TS" "$(jnum "$TCTL")" "$(jnum "$EDGE")" "$(jnum "$PPT")" "$(jnum "$PKG_W")" "$(jnum "$GPU_BUSY")" "$(jnum "$SCLK")" \
+  "$(jnum "$GTT_USED")" "$(jnum "$GTT_TOTAL")" "$(jnum "$NVME_C")" "$(jnum "$CPU_MHZ")" "$(jnum "$LOAD1")" \
+  "$(jnum "$PSI10")" "$(jnum "$MEM_AVAIL")" "$GOV" "$EPP" "$ALERT" >> "$LOG"
+
+# 告警写 kmsg（rate-limit；升级到 crit 立即发）
+if [ -n "$ALERT" ]; then
+  NOW=$(date +%s)
+  LAST=$(cat "$STATE_DIR/alert" 2>/dev/null || true)
+  LAST_T=$(printf '%s' "$LAST" | awk '{print $1}')
+  LAST_L=$(printf '%s' "$LAST" | awk '{print $2}')
+  SEND=0
+  if [ -z "$LAST" ]; then SEND=1
+  elif [ "$ALERT" = "crit" ] && [ "$LAST_L" != "crit" ]; then SEND=1
+  elif [ $((NOW - ${LAST_T:-0})) -ge "$ALERT_GAP_S" ]; then SEND=1
+  fi
+  if [ "$SEND" = 1 ] && { [ "$KMSG" != /dev/kmsg ] || [ -w "$KMSG" ]; }; then
+    KLEVEL=3; [ "$ALERT" = "crit" ] && KLEVEL=2
+    printf '<%s>thermal-monitor[%s]: tctl=%s edge=%s ppt=%s pkg=%s nvme=%s gpu_busy=%s gov=%s epp=%s rise=%s\n' \
+      "$KLEVEL" "$ALERT" "${TCTL:-na}" "${EDGE:-na}" "${PPT:-na}" "${PKG_W:-na}" "${NVME_C:-na}" "${GPU_BUSY:-na}" "$GOV" "$EPP" "${RISE:-na}" > "$KMSG" || true
+    printf '%s %s\n' "$NOW" "$ALERT" > "$STATE_DIR/alert" 2>/dev/null || true
+  fi
+fi
+exit 0

@@ -57,7 +57,7 @@ cluster.py — 三机推理集群聚合操作 CLI (主控站)
               `infer-load --rpc-target <ip:port>` **仅本次加载**覆盖 conf, 不改 conf。
               未给 --worker ⇒ 沿用 conf 的 RPC_TARGET (GLM/DS 已固化单 worker)。
               worker 必须同时在 `rpc-nodes --all` 声明与存活清单中, 否则响亮中止。
-              例: load glm-5.3-flash --worker C
+              例: load <rpc模型> --worker C（RPC_MODELS 当前为空：GLM RPC 2026-12-22 退役）
             --force 越过"反向冲突"预检 (O-178, 2026-10-28): 目标站若有活跃
               `rpc-server@<别的模型>` (= 正在给某个 head 当 worker), 默认**拒绝**
               (exit 3) —— 因为 load 的第一步 `infer-unload` 会停掉它, 对面 head 会
@@ -74,9 +74,10 @@ cluster.py — 三机推理集群聚合操作 CLI (主控站)
              verify 校验, meta=单站元数据。
              ★ fetch=**下发站上 `lm-download@<任务>` 下载任务**（把"下载"纳入唯一入口；ADR-0004 D3 路径①）:
                `models fetch <repo> <文件> [<文件>...] --station A|B|C [--name 任务名] [--dir DL_DIR]
-                [--mirror hf-mirror|hf] [--go]`。单元 `ExecStart` 只吃**一个** `${DL_URL}`
+                [--mirror hf-mirror|hf] [--revision REV] [--go]`。单元 `ExecStart` 只吃**一个** `${DL_URL}`
                ⇒ 多文件（GGUF 分片 + mmproj）自动拆成 N 个任务；必须走本通道（`hf-mirror` 无 Xet
                ⇒ `hf download` 撞 HF >50 GB 常规上限，ADR-0010 实测踩过）。
+               ★ `--revision`：EXL3 量化包在**分支**上（如 `4.05bpw_h6_ng6`），缺省 `main` 会 404。
              改站上状态的子命令**默认只出计划, --go 才动手**。
     versions 引擎版本矩阵 (P1-3): RPC 引擎 / 单机引擎 / LM Studio / opencode / 内核 三站并列,
              暴露版本漂移与受控路径完整性缺口 (MANIFEST md5 计数)。
@@ -156,7 +157,8 @@ import paramiko
 from cluster_const import (  # noqa: E402
     STATIONS, STATION_PORT, ROUTE, STATION_ROUTES, BACKENDS,
     DEFAULT_STATION, RPC_MODELS, RPC_WORKER_IPS, DS4_PP_MODELS, CONTAINER_MODELS,
-    STRIXFOLD_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT, STATION_RESERVED_GIB,
+    STRIXFOLD_MODELS, CRUCIBLE_MODELS, HTML_OUT, SSH_TIMEOUT, PANELS, SERVICE_USER, REPO_ROOT,
+    STATION_RESERVED_GIB,
 )
 
 
@@ -184,7 +186,7 @@ from cluster_flow import (  # noqa: E402
 
 # ── runtime 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
 from cluster_runtime import (  # noqa: E402
-    AliasError, FRAME_CMD, RPC_WORKER_STATIONS, _ENGINE_CHARS, _KV_BPE, _METRICS_CMD, _active_rpc_workers, _build_infer_load_cmd, _capacity_ok, _cmd_load_c, _conf_rpc_target, _container_cleanup_cmd, _engine_ok, _engine_port, _fallback_conf, _frame_status, _guard_capacity, _guard_port, _guard_strixfold_conflict, _guard_worker_conflict, _host_path_for, _load_container_model, _load_ds4_pp, _load_rpc, _load_strixfold, _model_port, _parse_conf, _planes_compact, _port_clash, _pp_listen_ip, _probe_map, _reclaim_containers, _station_gtt, _station_mem, _station_model_ports, _strixfold_first_light_cmd, _strixfold_health, _strixfold_key, _strixfold_node_stations, _strixfold_preflight, _strixfold_proc_state, _strixfold_running_any, _strixfold_stop_if_running, _uma_fit, _worker_conflict, classify_container_assets, classify_worker_probe, cmd_estimate, cmd_frames, cmd_load, cmd_load_on, cmd_status, cmd_unload, cmd_unload_on, collect_frames, collect_status, containers_plan, estimate_load, parse_worker_busy, preflight_container, probe_frames, probe_metrics, probe_worker_state, reclaim_and_unload, render_html, resolve_alias, resolve_rpc_worker, sh_single_quote, strixfold_pair_status,
+    AliasError, FRAME_CMD, RPC_WORKER_STATIONS, _ENGINE_CHARS, _KV_BPE, _METRICS_CMD, _active_rpc_workers, _build_infer_load_cmd, _capacity_ok, _cmd_estimate_crucible, _cmd_load_c, _conf_rpc_target, _container_cleanup_cmd, _crucible_health, _crucible_key, _crucible_preflight, _crucible_proc_state, _crucible_start_cmd, _crucible_stop, _engine_ok, _engine_port, _fallback_conf, _frame_status, _guard_capacity, _guard_port, _guard_strixfold_conflict, _guard_worker_conflict, _host_path_for, _load_container_model, _load_crucible_model, _load_ds4_pp, _load_rpc, _load_strixfold, _model_port, _parse_conf, _planes_compact, _port_clash, _pp_listen_ip, _probe_map, _reclaim_containers, _station_gtt, _station_mem, _station_model_ports, _strixfold_first_light_cmd, _strixfold_health, _strixfold_key, _strixfold_node_stations, _strixfold_preflight, _strixfold_proc_state, _strixfold_running_any, _strixfold_stop_if_running, _uma_fit, _worker_conflict, classify_container_assets, classify_worker_probe, cmd_estimate, cmd_frames, cmd_load, cmd_load_on, cmd_status, cmd_unload, cmd_unload_on, collect_frames, collect_status, containers_plan, estimate_crucible, estimate_load, parse_worker_busy, preflight_container, probe_frames, probe_metrics, probe_worker_state, reclaim_and_unload, render_html, resolve_alias, resolve_rpc_worker, sh_single_quote, strixfold_pair_status,
 )
 
 # ── catalog 域（2026-10-28 拆分；重导出 ⇒ 外部 `cluster.*` 调用点不变）──────
@@ -221,7 +223,18 @@ from cluster_secrets import (  # noqa: E402
     _secrets_verdict, cmd_providers, cmd_secrets, probe_providers, probe_secrets,
     AGENT_MODEL_DEFAULT, claude_profiles, probe_agent_models, update_opencode_sha_baseline,
     switch_opencode_model, update_claude_sha_baseline, switch_claude_profile,
+    # 2026-12-26: 工作站模型 ↔ 编程 agent 配置对齐（load/unload 自动钩子 + `agent align` + 巡检）
+    agent_model_catalog, expected_agent_target, align_station_agents, align_all_stations,
+    agent_alignment_patrol, auto_align_agents_after_change,
 )
+
+
+def _align_agents_after_change():
+    """load/unload 成功后自动对齐三站编程 agent 配置（失败只警告，不改变调用方退出码）。"""
+    try:
+        auto_align_agents_after_change()
+    except Exception as e:
+        print(f"[cluster] ⚠ agent 自动对齐跳过: {type(e).__name__}: {e}")
 
 
 # ── 出站域 (出站平面 + OR 免费档计数 + 额度借用) 已抽至 cluster_egress.py (阶段 2b) ──
@@ -296,8 +309,12 @@ def main() -> int:
             with cluster_lock(purpose="load " + " ".join(rest)):
                 if station:
                     # 按站加载：不做别名路由；--keep 时只回收同名别名（O-179 G1）
-                    return cmd_load_on(station, " ".join(rest), backend, port, keep, engine)
-                return cmd_load(" ".join(rest), backend, engine, worker, force, keep, port)
+                    rc = cmd_load_on(station, " ".join(rest), backend, port, keep, engine)
+                else:
+                    rc = cmd_load(" ".join(rest), backend, engine, worker, force, keep, port)
+                if rc == 0:
+                    _align_agents_after_change()
+                return rc
         except ClusterLocked as exc:
             print(f"[cluster] 拒绝: {exc} (exit 6)")
             print(f"[cluster] 锁文件: {cluster_lock_path()}；确认无进程后可删除，或 RPC_NO_LOCK=1 跳过")
@@ -322,8 +339,12 @@ def main() -> int:
         try:
             with cluster_lock(purpose="unload " + (alias or "")):
                 if only:
-                    return cmd_unload_on(only, alias)
-                return cmd_unload(alias)
+                    rc = cmd_unload_on(only, alias)
+                else:
+                    rc = cmd_unload(alias)
+                if rc == 0:
+                    _align_agents_after_change()
+                return rc
         except ClusterLocked as exc:
             print(f"[cluster] 拒绝: {exc} (exit 6)")
             print(f"[cluster] 锁文件: {cluster_lock_path()}；确认无进程后可删除，或 RPC_NO_LOCK=1 跳过")

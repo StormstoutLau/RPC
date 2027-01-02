@@ -176,7 +176,7 @@ for a in $(printf '%s\n' "${!LOC[@]}" | sort); do
   if [ "$SELF" != "?" ] && [ -f "/etc/llama-instances/${a}.env" ]; then CF="✓"; else CF="-"; fi
   case "$a" in
     m27-awq)     BE="vllm" ;;
-    all-minilm*) BE="llama-emb" ;;
+    all-minilm*|qwen3-embedding*) BE="llama-emb" ;;
     *)           BE="unsloth" ;;
   esac
   # 位置串按固定站序重排, 便于肉眼比对 (AB / B / AC / C …)

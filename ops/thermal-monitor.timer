@@ -1,0 +1,11 @@
+[Unit]
+Description=run thermal-monitor every 5s (L1 thermal/power telemetry; A enabled 2026-12-22)
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=thermal-monitor.service
+
+[Install]
+WantedBy=timers.target

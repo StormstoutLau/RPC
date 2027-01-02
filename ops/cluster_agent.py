@@ -1943,10 +1943,10 @@ def cmd_agent(argv) -> int:
     `spec/d6-agent-standard/evidence-chain/audits/`(第二层: 只有里程碑结论入仓)。
     """
     act = (argv[0] if argv else "runs").lower()
-    if act not in ("runs", "live", "tail", "chain", "verify", "audit", "audit-judge", "dashboard"):
-        print("用法: cluster.py agent {runs|live|tail|chain|verify|audit|audit-judge|dashboard} [--limit N] "
+    if act not in ("runs", "live", "tail", "chain", "verify", "audit", "audit-judge", "dashboard", "align"):
+        print("用法: cluster.py agent {runs|live|tail|chain|verify|audit|audit-judge|dashboard|align} [--limit N] "
               "[--station A|B|C] [--json] [--save] [chain 可加 --reanchor/--pin-notes/--mirror <站>; "
-              "audit 可加 --accept; dashboard 可加 --out <文件>]")
+              "audit 可加 --accept; dashboard 可加 --out <文件>; align 可加 --check]")
         return 1
     limit, only, as_json, mirror_st, out_path = 20, None, ("--json" in argv), None, "ops/agent-dashboard.html"
     i = 1
@@ -1982,6 +1982,37 @@ def cmd_agent(argv) -> int:
 
     if act == "dashboard":
         return cmd_agent_dashboard(limit, out_path)
+
+    if act == "align":
+        # 2026-12-26: 工作站本地模型 ↔ 编程 agent 配置对齐（opencode 模型清单/默认模型 + Claude 入口）。
+        # 默认写入并同步 inventory/agent-runtime.yaml 逐站 sha；--check 只读巡检（漂移 ⇒ rc=1）。
+        from cluster_secrets import align_all_stations, align_station_agents
+        check_only = ("--check" in argv)
+        if only:
+            res = {only: align_station_agents(only, check_only=check_only)}
+        else:
+            res = align_all_stations(check_only=check_only)
+        ok_all = all(bool((r or {}).get("ok")) for r in res.values())
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if ok_all else 1
+        for st in ("A", "B", "C"):
+            r = res.get(st) or {}
+            if r.get("ok") and r.get("aligned"):
+                if check_only:
+                    print(f"[{st}] agent 模型配置已对齐（opencode={r.get('model')} / "
+                          f"Claude={r.get('profile') or '—'}）")
+                else:
+                    print(r.get("log") or f"[{st}] agent 对齐完成")
+            elif r.get("drift"):
+                print(f"[{st}] agent 模型配置漂移（{'只读巡检' if check_only else '写入失败'}）:")
+                for d in r.get("drift") or []:
+                    print(f"    - {d}")
+            else:
+                print(f"[{st}] agent 对齐失败: {r.get('error') or r}")
+        if check_only and not ok_all:
+            print("  处置: 运行 `py ops/cluster.py agent align` 修复（会同步 inventory/agent-runtime.yaml sha 基线）。")
+        return 0 if ok_all else 1
 
     if act == "chain":
         r = agent_chain_append(reanchor=("--reanchor" in argv))

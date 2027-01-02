@@ -540,9 +540,13 @@ chk("O-179 容量门: 容器模型不走 estimate（放行，P2 再补）",
 _rpc_calls = []
 _r1 = _swap("_active_rpc_workers", lambda st: (True, []))
 _r2 = _swap("_load_rpc", lambda *a, **k: (_rpc_calls.append(a), 99)[1])
+# ★ 2026-12-22: glm-5.3-flash RPC 已退役（RPC_MODELS 为空集合）⇒ 用临时测试别名覆盖 keep+RPC 分支
+_orig_rpc = set(C.RPC_MODELS)
+C.RPC_MODELS = set(_orig_rpc) | {"test-rpc-model"}
 try:
-    _rc_kr = C.cmd_load("glm-5.3-flash", None, None, None, keep=True)
+    _rc_kr = C.cmd_load("test-rpc-model", None, None, None, keep=True)
 finally:
+    C.RPC_MODELS = _orig_rpc
     _r2()
     _r1()
 chk("O-179 --keep 对 RPC 双机: 拒绝且**不落到真加载**",
@@ -941,22 +945,25 @@ def _rau_e7():
         return 0
 
     r2 = _swap("ssh_stream", _fake_stream)
+    r3 = _swap("_crucible_stop", lambda st, al=None: (True, ""))
     try:
         return C.reclaim_and_unload("B"), ran["stream"]
     finally:
-        r1(); r2()
+        r1(); r2(); r3()
 
 
 _r_e7, _streamed_e7 = _rau_e7()
-chk("E7: 容器步失败 ⇒ steps[1].detail 含 skipped，且未发 infer-unload",
+chk("E7: 容器步失败 ⇒ crucible/infer-unload 步均 skipped，且未发 infer-unload",
     _r_e7["ok"] is False
     and str(_r_e7["steps"][1]["detail"]).startswith("skipped")
+    and str(_r_e7["steps"][2]["detail"]).startswith("skipped")
     and not _streamed_e7, str(_r_e7))
 
 
 def _rau_e6():
     """infer-unload 连接异常 ⇒ 就地捕获，不抛出。"""
     r1 = _swap("_reclaim_containers", lambda st, al=None: (True, ""))
+    r3 = _swap("_crucible_stop", lambda st, al=None: (True, "not-running"))
 
     def _boom(st, cmd):
         raise RuntimeError("connection reset")
@@ -965,13 +972,14 @@ def _rau_e6():
     try:
         return C.reclaim_and_unload("B")
     finally:
-        r1(); r2()
+        r1(); r2(); r3()
 
 
 _r_e6 = _rau_e6()
+_e6_u = next((s for s in _r_e6["steps"] if s.get("name") == "infer-unload"), {})
 chk("E6: infer-unload 连接异常 ⇒ 就地捕获，detail 含异常类型名，不抛出",
     _r_e6["ok"] is False
-    and "RuntimeError" in str(_r_e6["steps"][1]["detail"]), str(_r_e6["steps"][1]))
+    and "RuntimeError" in str(_e6_u.get("detail")), str(_e6_u))
 
 # ── T10-T13：容器预检（纯函数，见 DESIGN §4.4）───────────────────────────
 _SPEC_T = {
@@ -1099,8 +1107,8 @@ chk("StrixFold: 别名精确命中/忽略大小写，未知别名 None",
     C._strixfold_key("deepseek-v4-flash-1214") == "deepseek-v4-flash-1214"
     and C._strixfold_key("DeepSeek-V4-Flash-1214") == "deepseek-v4-flash-1214"
     and C._strixfold_key("other-model") is None)
-chk("StrixFold: pair 节点 = A/B（_strixfold_node_stations）",
-    set(C._strixfold_node_stations()) == {"A", "B"})
+chk("StrixFold: pair 节点 = C/B（_strixfold_node_stations）",
+    set(C._strixfold_node_stations()) == {"C", "B"})
 
 # 参数拒绝（不触网、先于预检）
 chk("StrixFold: --keep 拒绝、非 strixfold 后端拒绝、--engine/--port 拒绝",
@@ -1109,18 +1117,18 @@ chk("StrixFold: --keep 拒绝、非 strixfold 后端拒绝、--engine/--port 拒
     and C._load_strixfold("deepseek-v4-flash-1214", engine="x") == 1
     and C._load_strixfold("deepseek-v4-flash-1214", port=18081) == 1)
 
-# 互斥 guard：C 站直接放行（不在 pair 节点，不探测）
-chk("StrixFold 互斥: 非 pair 站 C 不探测直接放行",
-    C._guard_strixfold_conflict("C", "qwen4-35b-a3b") == 0)
+# 互斥 guard：A 站直接放行（不在 pair 节点，不探测）
+chk("StrixFold 互斥: 非 pair 站 A 不探测直接放行",
+    C._guard_strixfold_conflict("A", "qwen4-35b-a3b") == 0)
 
 _gs = []
 _restores = [
-    _swap("_strixfold_running_any", lambda spec: (True, True, {"A": {"tensorfold-nati"}})),
+    _swap("_strixfold_running_any", lambda spec: (True, True, {"C": {"tensorfold-nati"}})),
     _swap("_strixfold_stop_if_running", lambda spec: (_gs.append(spec.get("conf")) or (True, "stopped"))),
 ]
 try:
-    _g_keep = C._guard_strixfold_conflict("A", "qwen4-35b-a3b", keep=True)
-    _g_def = C._guard_strixfold_conflict("A", "qwen4-35b-a3b", keep=False)
+    _g_keep = C._guard_strixfold_conflict("C", "qwen4-35b-a3b", keep=True)
+    _g_def = C._guard_strixfold_conflict("C", "qwen4-35b-a3b", keep=False)
 finally:
     for _r in reversed(_restores):
         _r()
@@ -1153,8 +1161,8 @@ finally:
     for _r in reversed(_rf):
         _r()
 _cmd = _calls["stream"][0][1] if _calls["stream"] else ""
-chk("StrixFold 加载编排: 预检→停旧→回收 A/B→B 站 first_light up→health→READY",
-    _rc_sf == 0 and _calls["reclaim"] == [("A", None), ("B", None)]
+chk("StrixFold 加载编排: 预检→停旧→回收 C/B→B 站 first_light up→health→READY",
+    _rc_sf == 0 and _calls["reclaim"] == [("C", None), ("B", None)]
     and _calls["stream"] and _calls["stream"][0][0] == "B"
     and "TF_SERVE_CONF='/etc/strixfold/pair-1214.conf'" in _cmd
     and "/opt/strixfold/deploy/current/tools/dsv41-hip/first_light.sh' up" in _cmd,
@@ -1190,11 +1198,149 @@ try:
 finally:
     for _r in reversed(_rd):
         _r()
-chk("StrixFold 分派: load 走 pair 编排；按站仅 A/B；unload --alias 停 pair",
-    _rc_d1 == 0 and _rc_d2 == 1 and _rc_d3 == 0 and _rc_d4 == 0
+chk("StrixFold 分派: load 走 pair 编排；按站仅 pair 节点（C/B）；unload --alias 停 pair",
+    _rc_d1 == 0 and _rc_d2 == 0 and _rc_d3 == 1 and _rc_d4 == 0
     and ("load", "deepseek-v4-flash-1214") in _disp
     and ("stop", "/etc/strixfold/pair-1214.conf") in _disp,
     f"rcs={(_rc_d1, _rc_d2, _rc_d3, _rc_d4)} disp={_disp}")
+
+# ── 2026-12-23: Crucible 按需引擎（Mistral 5 Nano）编排单测（全桩，不碰网络）────
+chk("Crucible: 别名精确命中/忽略大小写，未知别名 None",
+    C._crucible_key("mistral-5-nano") == "mistral-5-nano"
+    and C._crucible_key("Mistral-5-Nano") == "mistral-5-nano"
+    and C._crucible_key("other-model") is None)
+chk("Crucible: 裸名路由默认 A；按站路由名指向 A/B/C",
+    C.resolve_alias("mistral-5-nano")[:2] == ("A", "mistral-5-nano")
+    and C.resolve_alias("mistral-5-nano-b")[:3] == ("B", "mistral-5-nano", False)
+    and C.resolve_alias("mistral-5-nano-c")[:2] == ("C", "mistral-5-nano"))
+chk("Crucible: --keep/--engine/--port/错误后端 先于预检拒绝",
+    C._load_crucible_model("mistral-5-nano", "A", keep=True) == 1
+    and C._load_crucible_model("mistral-5-nano", "A", engine="x") == 1
+    and C._load_crucible_model("mistral-5-nano", "A", port=8791) == 1
+    and C._load_crucible_model("mistral-5-nano", "A", backend="unsloth") == 1)
+
+_ccalls = {"reclaim": [], "stream": [], "ssh": []}
+_crf = [
+    _swap("_crucible_preflight", lambda al, st: []),
+    _swap("_crucible_proc_state", lambda st, sp: (True, None, "")),
+    _swap("_station_mem", lambda st: {"total": 120.0, "used": 2.0, "avail": 118.0, "existing_rss": 0}),
+    _swap("reclaim_and_unload", lambda st, al=None: (
+        _ccalls["reclaim"].append((st, al)), {"station": st, "ok": True, "steps": []})[1]),
+    _swap("ssh_run", lambda st, cmd, timeout=30, strict=False: (
+        _ccalls["ssh"].append((st, cmd)), (True, ""))[1]),
+    _swap("_crucible_health", lambda st, sp: (
+        True, {"status": "ok", "model": "nemochonk-nano-95b-a7b-preview"}, "")),
+]
+try:
+    _rc_cr = C._load_crucible_model("mistral-5-nano", "A")
+finally:
+    for _r in reversed(_crf):
+        _r()
+_start_cmd = next((cmd for st, cmd in _ccalls["ssh"] if "crucible serve" in cmd), "")
+chk("Crucible 加载编排: 预检→回收 A→nohup serve→health→READY",
+    _rc_cr == 0 and _ccalls["reclaim"] == [("A", None)]
+    and "crucible serve" in _start_cmd
+    and "--port 8790" in _start_cmd and "--ctx 1048576" in _start_cmd
+    and "NemoChonk-Nano-95B-A7B-Preview-9cd610c3" in _start_cmd,
+    f"rc={_rc_cr} reclaim={_ccalls['reclaim']} cmd={_start_cmd[:160]}")
+
+_cdisp = []
+_rd2 = [
+    _swap("_guard_worker_conflict", lambda *a, **k: 0),
+    _swap("_guard_strixfold_conflict", lambda *a, **k: 0),
+    _swap("_load_crucible_model", lambda key, st, **k: (_cdisp.append((key, st)), 0)[1]),
+]
+try:
+    _rc_c1 = C.cmd_load("mistral-5-nano")
+    _rc_c2 = C.cmd_load_on("C", "mistral-5-nano")
+    _rc_c3 = C.cmd_load("__no_such__", backend="crucible")
+finally:
+    for _r in reversed(_rd2):
+        _r()
+chk("Crucible 分派: cmd_load 默认落 A、cmd_load_on 按站、--backend crucible 未登记拒绝",
+    _rc_c1 == 0 and _rc_c2 == 0 and _rc_c3 == 1
+    and ("mistral-5-nano", "A") in _cdisp and ("mistral-5-nano", "C") in _cdisp,
+    f"rcs={(_rc_c1, _rc_c2, _rc_c3)} disp={_cdisp}")
+
+# ── 2026-12-23: GLM-5.3-Flash 纳入 Crucible 统一管理 ──────────────────────────
+chk("Crucible GLM: 别名/路由（裸名默认 A，-b/-c 按站）",
+    C._crucible_key("glm-5.3-flash") == "glm-5.3-flash"
+    and C.resolve_alias("glm-5.3-flash")[:2] == ("A", "glm-5.3-flash")
+    and C.resolve_alias("glm-5.3-flash-b")[:2] == ("B", "glm-5.3-flash")
+    and C.resolve_alias("glm-5.3-flash-c")[:2] == ("C", "glm-5.3-flash"))
+_glm_ssh = []
+_glm_rf = [
+    _swap("_crucible_preflight", lambda al, st: []),
+    _swap("_crucible_proc_state", lambda st, sp: (True, None, "")),
+    _swap("_station_mem", lambda st: {"total": 124.0, "used": 2.0, "avail": 122.0, "existing_rss": 0}),
+    _swap("reclaim_and_unload", lambda st, al=None: {"station": st, "ok": True, "steps": []}),
+    _swap("ssh_run", lambda st, cmd, timeout=30, strict=False: (
+        _glm_ssh.append((st, cmd)), (True, ""))[1]),
+    _swap("_crucible_health", lambda st, sp: (
+        True, {"status": "ok", "context": 262144}, "")),
+]
+try:
+    _rc_glm = C._load_crucible_model("glm-5.3-flash", "A")
+finally:
+    for _r in reversed(_glm_rf):
+        _r()
+_glm_cmd = next((cmd for st, cmd in _glm_ssh if "crucible serve" in cmd), "")
+chk("Crucible GLM 加载编排: 配方含 --ctx 262144 / --conversation-cache-mib 0 / exl3 包 / glm pidfile",
+    _rc_glm == 0 and "GLM-5.3-Flash-exl3-sc_2.60bpw" in _glm_cmd
+    and "--ctx 262144" in _glm_cmd and "--conversation-cache-mib 0" in _glm_cmd
+    and ".crucible-glm.pid" in _glm_cmd,
+    f"rc={_rc_glm} cmd={_glm_cmd[:200]}")
+_glm_disp = []
+_glm_df = [
+    _swap("_guard_worker_conflict", lambda *a, **k: 0),
+    _swap("_guard_strixfold_conflict", lambda *a, **k: 0),
+    _swap("_load_crucible_model", lambda key, st, **k: (_glm_disp.append((key, st)), 0)[1]),
+]
+try:
+    _rc_g1 = C.cmd_load("glm-5.3-flash")
+    _rc_g2 = C.cmd_load_on("B", "glm-5.3-flash")
+finally:
+    for _r in reversed(_glm_df):
+        _r()
+chk("Crucible GLM 分派: cmd_load 默认 A / cmd_load_on 按站",
+    _rc_g1 == 0 and _rc_g2 == 0
+    and ("glm-5.3-flash", "A") in _glm_disp and ("glm-5.3-flash", "B") in _glm_disp,
+    f"rcs={(_rc_g1, _rc_g2)} disp={_glm_disp}")
+
+# ── 2026-12-24: Crucible 事前预估结构化（Web /api/estimate 与 CLI 同源）────────
+def _est_cr(alias, mem, proc=(True, None, "")):
+    _rf = [
+        _swap("_crucible_proc_state", lambda st, sp: proc),
+        _swap("_station_mem", lambda st: mem),
+    ]
+    try:
+        return C.estimate_crucible(alias, C.CRUCIBLE_MODELS[alias], station_opt="A")
+    finally:
+        for _r in reversed(_rf):
+            _r()
+
+_e_nano = _est_cr("mistral-5-nano", {"total": 124.0, "used": 2.0, "avail": 122.0, "existing_rss": 0})
+chk("Crucible 预估 Nano: FITS / 固定预算 60+8 / 结构化字段齐备",
+    _e_nano.get("ok") is True and _e_nano.get("verdict") == "FITS"
+    and _e_nano.get("engine") == "crucible" and _e_nano.get("need_gib") == 60.0
+    and _e_nano.get("pad_gib") == 8.0 and _e_nano.get("threshold_gib") == 68.0
+    and _e_nano.get("avail_effective") == 122.0 and _e_nano.get("model", {}).get("version") == "v0.63.0",
+    str({k: _e_nano.get(k) for k in ("ok", "verdict", "need_gib", "threshold_gib", "avail_effective")}))
+_e_glm_t = _est_cr("glm-5.3-flash", {"total": 124.0, "used": 14.0, "avail": 110.0, "existing_rss": 0})
+_e_glm_n = _est_cr("glm-5.3-flash", {"total": 124.0, "used": 24.0, "avail": 100.0, "existing_rss": 0})
+chk("Crucible 预估 GLM: 108 GiB 需求，avail 110→TIGHT / avail 100→NO_FIT",
+    _e_glm_t.get("verdict") == "TIGHT" and _e_glm_t.get("need_gib") == 108.0
+    and _e_glm_t.get("threshold_gib") == 116.0
+    and _e_glm_n.get("verdict") == "NO_FIT" and bool(_e_glm_n.get("reasons")),
+    f"tight={_e_glm_t.get('verdict')} nofit={_e_glm_n.get('verdict')}")
+_e_run = _est_cr("mistral-5-nano", {"total": 124.0, "used": 60.0, "avail": 64.0, "existing_rss": 0},
+                 proc=(True, 12345, ""))
+_e_unk = _est_cr("mistral-5-nano", None, proc=(False, None, "ssh down"))
+chk("Crucible 预估: 运行中→FITS；运行态读不到→UNKNOWN(ok=True, proc_unknown)",
+    _e_run.get("verdict") == "FITS" and _e_run.get("running") is True and _e_run.get("pid") == 12345
+    and _e_unk.get("verdict") == "UNKNOWN" and _e_unk.get("ok") is True
+    and _e_unk.get("proc_unknown") is True,
+    f"run={_e_run.get('verdict')} unk={_e_unk.get('verdict')}")
 
 print()
 print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILED -> {fails}")

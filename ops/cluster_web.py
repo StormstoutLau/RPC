@@ -203,7 +203,7 @@ def _station_models(st: str) -> dict:
             "params": {"ctx": _env.get("HALOGEN_CTX"), "backend": _spec.get("backend"),
                        "port": "8080"},
         })
-    # ── 2026-12-16 (ADR-0018): StrixFold 双机 pair 条目（A/B 两站可见同一别名）────────
+    # ── 2026-12-16 (ADR-0018): StrixFold 双机 pair 条目（pair 两站可见同一别名）────────
     # 与容器模型同样是「不在 GGUF 扫描/聚合视图里」的配方模型：配方单一真值 =
     # cluster.STRIXFOLD_MODELS；loaded 由 probe_station 的 strixfold 探测（A health / 两站进程）。
     for _al in sorted(getattr(cluster, "STRIXFOLD_MODELS", {}) or {}):
@@ -228,6 +228,31 @@ def _station_models(st: str) -> dict:
             "quant": "EXL3-2.9bpw",
             "quant_src": None,
             "params": {"ctx": 1048527, "backend": _spec.get("backend"),
+                       "port": _spec.get("port")},
+        })
+    # ── 2026-12-23: Crucible 按需引擎模型（Mistral 5 Nano 等）──────────────────
+    for _al in sorted(getattr(cluster, "CRUCIBLE_MODELS", {}) or {}):
+        _spec = cluster.CRUCIBLE_MODELS[_al]
+        if st not in (_spec.get("stations") or ["A", "B", "C"]):
+            continue
+        _cr = ps.get("crucible") or {}
+        _loaded = bool(_cr.get("ready") and _cr.get("model") == _spec.get("model_id"))
+        d["models"].append({
+            "alias": _al,
+            "display": _al,
+            "repo": "crucible: " + str(_spec.get("checkpoint", "")).rstrip("/").rsplit("/", 1)[-1],
+            "size_gb": _spec.get("size_gb") or 0,
+            "size_note": "≈" if _spec.get("size_gb") else "",
+            "has_conf": True,
+            "container": False,
+            "backend": _spec.get("backend") or "crucible",
+            "loaded": _loaded,
+            "ctx_native": _spec.get("ctx_native") or 262144,
+            "arch": "safetensors",
+            "quant": _spec.get("quant") or "—",
+            "quant_src": None,
+            "params": {"ctx": _spec.get("ctx_native") or 262144,
+                       "backend": _spec.get("backend") or "crucible",
                        "port": _spec.get("port")},
         })
     return d
@@ -475,6 +500,18 @@ def _load_action(alias, backend):
     return rc
 
 
+def _append_agent_align(res):
+    """load/unload 成功后把三站 agent 模型配置自动对齐日志并入响应（失败不影响操作结果）。"""
+    if (res or {}).get("rc") == 0:
+        try:
+            a = _run_capture(lambda: (cluster._align_agents_after_change(), 0)[1])
+            if a.get("log"):
+                res["log"] = (res.get("log") or "") + a["log"]
+        except Exception as e:
+            res["log"] = (res.get("log") or "") + f"[cluster-web] ⚠ agent 自动对齐跳过: {e}\n"
+    return res
+
+
 def _token_eq(a, b) -> bool:
     """常量时间比较（P1 #10）。空值/非字符串 ⇒ False；统一转 bytes 以兼容非 ASCII。"""
     if not a or not b:
@@ -657,6 +694,7 @@ class Handler(BaseHTTPRequestHandler):
                 res = _run_capture(lambda: cluster.cmd_load_on(station, alias, body.get("backend")))
             else:
                 res = _run_capture(lambda: _load_action(alias, body.get("backend")))
+            _append_agent_align(res)
             return self._json(200 if res["rc"] == 0 else 400, res)
         if path == "/api/backend":
             alias = (body.get("alias") or "").strip()
@@ -670,6 +708,7 @@ class Handler(BaseHTTPRequestHandler):
                 res = _run_capture(lambda: cluster.cmd_load_on(station, alias, backend))
             else:
                 res = _run_capture(lambda: cluster.cmd_load(alias, backend))
+            _append_agent_align(res)
             return self._json(200 if res["rc"] == 0 else 400, res)
         if path == "/api/unload":
             station = (body.get("station") or "").strip().upper()
@@ -679,6 +718,7 @@ class Handler(BaseHTTPRequestHandler):
                 res = _run_capture(lambda: cluster.cmd_unload_on(station))
             else:
                 res = _run_capture(cluster.cmd_unload)
+            _append_agent_align(res)
             return self._json(200 if res["rc"] == 0 else 400, res)
         if path == "/api/estimate":
             # 事前预估 (2026-09-15, P1-1): 提交加载前先算"能不能装下 / 该改哪个参数"。
@@ -699,6 +739,21 @@ class Handler(BaseHTTPRequestHandler):
                     return int(v) if v not in (None, "") else None
                 except (TypeError, ValueError):
                     return None
+            cr_key = cluster._crucible_key(alias)
+            if not cr_key:
+                try:
+                    _st_cr, _matched_cr, _is_rpc_cr, _how_cr = cluster.resolve_alias(alias)
+                    if _matched_cr and cluster._crucible_key(_matched_cr):
+                        cr_key = cluster._crucible_key(_matched_cr)
+                        if not station:
+                            station = _st_cr
+                except Exception:
+                    pass
+            if cr_key:
+                res = cluster.estimate_crucible(
+                    cr_key, cluster.CRUCIBLE_MODELS[cr_key], station_opt=station,
+                    ctx=_int(body.get("ctx")), npar=_int(body.get("parallel")))
+                return self._json(200 if res.get("ok") else 400, res)
             res = cluster.estimate_load(
                 station, alias, _int(body.get("ctx")), _int(body.get("parallel")),
                 (body.get("ctk") or "q8_0"), (body.get("ctv") or "q8_0"))
@@ -1156,7 +1211,7 @@ dialog::backdrop{background:rgba(1,4,9,.72)}
   <label for="tokInput">输入管理 Token</label>
   <input id="tokInput" type="password" placeholder="管理 token（仅保存在本机浏览器）" autocomplete="off">
   <button class="btn primary" type="button" data-action="login">登录</button>
-  <span class="mut">?token= 链接会自动完成本机登录并清除地址栏 token（沿用现状）</span>
+  <span class="mut">?token= 链接会自动完成本机登录并清除地址栏 token（沿用现状）；完整 token 见 ~/.local/share/rpc/web-token（服务重启复用；日志里只有掩码）</span>
 </div>
 <nav class="tabbar" role="tablist" aria-label="主导航" id="tabbar">
   <button class="tab" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" tabindex="0" data-view="overview">总览 Overview</button>
@@ -1323,11 +1378,18 @@ function openAppearance(){
 /* ── 鉴权（沿用现状：手动 token 存 localStorage + X-Auth-Token；?token= 由服务端 302 + Cookie 引导） ── */
 function showLogin(){ S.authErr = true; const b = $('#loginBanner'); if(b) b.classList.add('show'); renderConn(); }
 function hideLogin(){ S.authErr = false; const b = $('#loginBanner'); if(b) b.classList.remove('show'); }
-function saveToken(){
+async function saveToken(){
   const box = $('#tokInput'); token = box ? box.value.trim() : '';
   try{ localStorage.setItem('cluster_token', token); }catch(_){}
+  if(!token){ showLogin(); showToast('Token 为空，请重新输入', 'warn'); return; }
+  let ok = true;
+  try{
+    const r = await fetch('/api/ttl', {headers:{'X-Auth-Token':token}});
+    ok = (r.status !== 401);
+  }catch(_){ ok = true; }
+  if(!ok){ showLogin(); showToast('Token 无效或已过期，请重新输入', 'err'); return; }
   hideLogin();
-  showToast(token ? '已保存 Token，正在刷新当前视图' : 'Token 为空，请重新输入', token ? 'ok' : 'warn');
+  showToast('已保存 Token，正在刷新当前视图', 'ok');
   const keys = activeKeys().slice();
   if(S.view === 'observe' && (S.pane === 'versions' || S.pane === 'reqlog')) keys.push(S.pane);
   Array.from(new Set(keys)).forEach(function(k){ refresh(k, true); });
@@ -1675,7 +1737,7 @@ function stationMetricsHTML(stName, mt, mm, ms){
   const models = (mm && mm.models) || [];
   const halogenLoaded = models.some(function(m){ return m.loaded && m.container; });
   if(engine === 'strixfold-rank1'){
-    return '<div class="metrics"><span class="mut">指标：StrixFold rank1（无本地 API，指标见 A 站 :18080）</span></div>';
+    return '<div class="metrics"><span class="mut">指标：StrixFold rank1（无本地 API，指标见 rank0 站 :18080）</span></div>';
   }
   if(!mt || !mt.port){
     let msg = '引擎未运行';
@@ -1698,6 +1760,10 @@ function stationMetricsHTML(stName, mt, mm, ms){
     if(pc !== null && pc > 0) chips.push(metric('预填充均值 prefill avg', ((nv('request_prefill_seconds_sum') || 0) / pc).toFixed(2) + ' s/req'));
     const drafted = nv('mtp_drafted_total');
     if(drafted !== null && drafted > 0) chips.push(metric('MTP 接受率', (100 * (nv('mtp_accepted_total') || 0) / drafted).toFixed(0) + '%'));
+    if(!has) chips.push('<span class="badge warn">/metrics 未启用</span>');
+  } else if(engine === 'crucible'){
+    chips.push(metric('按需引擎', 'Crucible', '', 'Mistral 5 Nano 等'));
+    chips.push(metric('上下文 ctx', String(mt.ctx || 0)));
     if(!has) chips.push('<span class="badge warn">/metrics 未启用</span>');
   } else {
     chips.push(metric('预填充 prefill', fmtNum(nv('prompt_tokens_seconds')) + ' t/s', '', 'tokens/s'));
@@ -2000,7 +2066,7 @@ function agentsDesktop(am){
       + '<div class="mmeta">sha ' + esc(String(s.sha256 || '').slice(0,12)) + '…</div></td>'
       + '<td><label class="sr-only" for="agentSel' + st + '">' + st + ' 站 opencode 默认模型选择</label>'
       + '<select id="agentSel' + st + '" data-orig="' + esc(s.model || '') + '" aria-label="' + st + ' 站 opencode 默认模型选择">' + agentSelOpts(opts, s.model) + '</select></td>'
-      + '<td><div class="chips">' + healthBadge((s.health || {}).local, '推理 :8080') + healthBadge((s.health || {}).strixfold, 'StrixFold :18084') + '</div></td>'
+      + '<td><div class="chips">' + healthBadge((s.health || {}).local, '推理 :8080') + healthBadge((s.health || {}).strixfold, 'StrixFold :18084') + healthBadge((s.health || {}).crucible, 'Crucible :8790') + healthBadge((s.health || {}).halogen, 'halogen :8731') + '</div></td>'
       + '<td class="acts"><button class="btn mini primary" type="button" data-action="switch-agent" data-station="' + st + '">切换</button></td></tr>';
   });
   h += '</tbody></table></div></div></div>';
@@ -2192,7 +2258,7 @@ function renderPaneVersions(){
     });
     body += '<div class="table-wrap"><table aria-label="引擎版本矩阵"><thead><tr><th>维度</th><th>A</th><th>B</th><th>C</th><th>判定</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     const sfS = function(s){ return (s && s.strixfold && s.strixfold.deployed) ? s.strixfold : null; };
-    if(sfS(SS.A) || sfS(SS.B)){
+    if(sfS(SS.C) || sfS(SS.B)){
       const sfDims = [
         ['StrixFold deploy', function(s){ return (sfS(s) || {}).deploy_commit || '—'; }, function(s){ return (sfS(s) || {}).deploy_created || ''; }],
         ['StrixFold conf sha', function(s){ return (sfS(s) || {}).conf_sha256 || '—'; }, null],
@@ -2201,14 +2267,14 @@ function renderPaneVersions(){
       let rows2 = '';
       sfDims.forEach(function(dim){
         const name = dim[0], keyf = dim[1], extf = dim[2];
-        const va = keyf(SS.A || {}), vb = keyf(SS.B || {});
+        const va = keyf(SS.C || {}), vb = keyf(SS.B || {});
         const same = (va === vb);
         rows2 += '<tr><td><b>' + esc(name) + '</b></td><td class="mono">' + esc(String(va).slice(0,12))
-          + (extf && extf(SS.A || {}) ? '<div class="mut">' + esc(String(extf(SS.A || {}))) + '</div>' : '') + '</td>'
+          + (extf && extf(SS.C || {}) ? '<div class="mut">' + esc(String(extf(SS.C || {}))) + '</div>' : '') + '</td>'
           + '<td class="mono">' + esc(String(vb).slice(0,12)) + '</td><td>'
           + (same ? '<span class="badge ok">一致</span>' : '<span class="badge warn">漂移</span>') + '</td></tr>';
       });
-      body += '<div class="table-wrap"><table aria-label="StrixFold 版本矩阵"><thead><tr><th>StrixFold 1214 (A+B pair)</th><th>A</th><th>B</th><th>判定</th></tr></thead><tbody>' + rows2 + '</tbody></table></div>';
+      body += '<div class="table-wrap"><table aria-label="StrixFold 版本矩阵"><thead><tr><th>StrixFold 1214 (C+B pair)</th><th>C</th><th>B</th><th>判定</th></tr></thead><tbody>' + rows2 + '</tbody></table></div>';
     }
   }
   applyArea('pane-versions', head + body + '</div></div>');
@@ -2537,6 +2603,19 @@ function setOpBusy(v){
 }
 function fmtEstimate(r){
   const m = r.model || {}, mem = r.mem || {};
+  if(r && (r.engine === 'crucible' || r.kind === 'crucible')){
+    let t = '=== 事前预估: ' + (r.alias || '') + ' @ Crucible ' + r.station + ' 站 ===\n';
+    t += '  引擎      : Crucible ' + (m.version || '?') + ' · ' + (m.quant || '—')
+       + ' · ctx ' + (r.ctx != null ? r.ctx : '?') + ' / ' + (r.n_parallel || '?') + ' streams\n';
+    t += '  固定预算  : 驻留 ≈' + r.need_gib + ' GiB + ' + r.pad_gib + ' GiB 垫 = '
+       + (r.threshold_gib != null ? r.threshold_gib : '?') + ' GiB\n';
+    if(mem.total) t += '  站上内存  : total ' + mem.total + ' / used ' + mem.used + ' / avail ' + mem.avail + ' GiB\n';
+    t += '  结论      : 【' + r.verdict + '】\n';
+    (r.notes || []).forEach(function(x){ t += '    · ' + x + '\n'; });
+    (r.reasons || []).forEach(function(x){ t += '    ✗ ' + x + '\n'; });
+    (r.advice || []).forEach(function(x){ t += '    → ' + x + '\n'; });
+    return t;
+  }
   let t = '=== 事前预估: ' + (r.alias || '') + ' @ ' + r.station + ' 站 ===\n';
   let kvh = m.head_count_kv;
   if(Array.isArray(kvh)) kvh = '逐层(全注意力 ' + r.n_attn_layer + '/' + m.block_count + ' 层)';
@@ -3076,15 +3155,25 @@ def serve(argv=None):
             token = argv[i + 1]; i += 2; continue
         i += 1
     explicit = token is not None
-    token = token or secrets.token_urlsafe(9)
+    token_path = None
+    if not explicit:
+        # 2026-12-23: 自动 token 改为**重启复用**（原实现每次启动都重新生成并覆盖文件，
+        # 浏览器 localStorage 里的旧 token 立刻 401，表现为"经常登录错误"）。
+        # 首次生成写 0600 文件；删除该文件或显式 --token 可轮换。
+        token_path = Path.home() / ".local" / "share" / "rpc" / "web-token"
+        try:
+            old = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
+        except OSError:
+            old = ""
+        token = old or secrets.token_urlsafe(9)
     Handler._token = token
     Handler._host = host
     Handler._page = _build_page()
 
-    # token 落点 (P1 #10): 显式 --token 不落盘；自动生成写 0600 文件，日志只打路径+掩码。
+    # token 落点 (P1 #10): 显式 --token 不落盘；自动生成/复用写 0600 文件，日志只打路径+掩码。
     token_file = None
     if not explicit:
-        p = Path.home() / ".local" / "share" / "rpc" / "web-token"
+        p = token_path
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(token + "\n", encoding="utf-8")

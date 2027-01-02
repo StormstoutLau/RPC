@@ -60,11 +60,24 @@ chk("agent-runtime opencode.sha256 为 A/B/C 逐站映射",
     isinstance(oc_sha, dict) and set(oc_sha) == {"A", "B", "C"},
     type(oc_sha).__name__)
 cl_profs = ((ar or {}).get("claude") or {}).get("profiles") or {}
-chk("agent-runtime claude.profiles 含 halogen/strixfold",
-    set(cl_profs) == {"halogen", "strixfold"}
+chk("agent-runtime claude.profiles 含 halogen/strixfold/crucible-nano/crucible-glm",
+    set(cl_profs) == {"halogen", "strixfold", "crucible-nano", "crucible-glm"}
     and cl_profs["halogen"]["base_url"] == "http://127.0.0.1:8731"
-    and cl_profs["strixfold"]["base_url"] == "http://127.0.0.1:18084",
+    and cl_profs["strixfold"]["base_url"] == "http://127.0.0.1:18084"
+    and cl_profs["crucible-nano"]["base_url"] == "http://127.0.0.1:8790"
+    and str(cl_profs["crucible-nano"]["context_tokens"]) == "1048576"
+    and cl_profs["crucible-glm"]["base_url"] == "http://127.0.0.1:8790"
+    and str(cl_profs["crucible-glm"]["context_tokens"]) == "262144",
     list(cl_profs))
+am_cat = ((ar or {}).get("agent_models") or {}).get("opencode_providers") or {}
+chk("agent-runtime agent_models 清单对齐工作站模型（local/strixfold/crucible）",
+    set(am_cat) == {"local", "strixfold", "crucible"}
+    and set((am_cat.get("local") or {}).get("models") or {}) == {
+        "main", "qwen3.8-flash-next", "qwen4-35b-a3b", "m27-q4ks"}
+    and set((am_cat.get("strixfold") or {}).get("models") or {}) == {"dsv41"}
+    and set((am_cat.get("crucible") or {}).get("models") or {}) == {
+        "nemochonk-nano-95b-a7b-preview", "glm-5.3-flash"},
+    sorted(am_cat))
 
 # ── 3. update_opencode_sha_baseline 行替换（临时目录, 不碰仓库文件）──
 tmp_yaml = """\
@@ -151,6 +164,21 @@ try:
 finally:
     S.ssh_run = orig_ssh
 
+# ── 4b. 2026-12-26: 工作站模型 → agent 对齐目标（在线优先级）────────────────────
+chk("expected_agent_target 优先级: crucible > halogen > local > strixfold",
+    S.expected_agent_target({"health": {"crucible": "200"}, "crucible_model": "nemochonk-nano-95b-a7b-preview"})
+        == ("crucible/nemochonk-nano-95b-a7b-preview", "crucible-nano")
+    and S.expected_agent_target({"health": {"crucible": "200"}, "crucible_model": "glm-5.3-flash"})
+        == ("crucible/glm-5.3-flash", "crucible-glm")
+    and S.expected_agent_target({"health": {"halogen": "200"}}) == ("local/main", "halogen")
+    and S.expected_agent_target({"health": {"local": "200"}}) == ("local/main", None)
+    and S.expected_agent_target({"health": {"strixfold": "200"}}) == ("strixfold/dsv41", "strixfold")
+    and S.expected_agent_target({"health": {}}) == (None, None))
+_opts_cr = S._agent_model_options({"model": "crucible/glm-5.3-flash",
+                                   "providers": {"crucible": {"models": {"glm-5.3-flash": {}}}}})
+chk("options 含 crucible 模型选项",
+    any(o["id"] == "crucible/glm-5.3-flash" for o in _opts_cr), _opts_cr)
+
 # ── 5. switch_opencode_model 校验与基线同步（monkeypatch）─────────
 orig_probe, orig_ssh, orig_upd = S.probe_agent_models, S.ssh_run, S.update_opencode_sha_baseline
 calls = []
@@ -165,6 +193,8 @@ def fake_probe(st):
             "claude_profiles": [
                 {"id": "halogen", "label": "本地 halogen (:8731)", "hint": "", "active": True},
                 {"id": "strixfold", "label": "StrixFold 1214 (:18084)", "hint": "", "active": False},
+                {"id": "crucible-nano", "label": "Crucible Mistral 5 Nano (:8790)", "hint": "", "active": False},
+                {"id": "crucible-glm", "label": "Crucible GLM-5.3-Flash (:8790)", "hint": "", "active": False},
             ],
             "claude_profile": "halogen",
             "error": ""}
@@ -298,7 +328,7 @@ try:
     st, j = req("GET", "/api/agent-models")
     sa = ((j.get("stations") or {}).get("A") or {})
     chk("GET 含 Claude profile 字段",
-        sa.get("claude_profile") == "halogen" and len(sa.get("claude_profiles") or []) == 2,
+        sa.get("claude_profile") == "halogen" and len(sa.get("claude_profiles") or []) == 4,
         (sa.get("claude_profile"), sa.get("claude_profiles")))
     st, j = req("POST", "/api/claude-profile", {"station": "A", "profile": "strixfold"})
     chk("POST claude 合法切换 200", st == 200 and j.get("ok") is True, (st, j))

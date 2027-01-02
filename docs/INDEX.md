@@ -4,7 +4,7 @@
 > 权威源 = 各文档的 YAML front-matter（`id` / `type` / `version` / `status` / `date`）。
 > 改文档头 → 重跑 `--write`；校验用 `--check`（不一致 exit 1）。
 
-共 **332** 篇（不含 README / INDEX / 卡片目录 / archive）。
+共 **345** 篇（不含 README / INDEX / 卡片目录 / archive）。
 
 ## adr/
 
@@ -29,6 +29,7 @@
 | [ADR-0017: D7 规则级拦截「转硬拒」的可触发终点（唯一开关点 + 零误报毕业）](../adr/ADR-0017-D7灰度信封转硬拒的可触发终点.md) | `ADR-0017` | adr | proposed | 2026-12-13 |
 | [ADR-0018: StrixFold 引擎引入与 DeepSeek-V4.1-Flash-1214 纳入统一管理（分阶段 A/B）](../adr/ADR-0018-StrixFold引擎引入与1214统一纳管.md) | `ADR-0018` | adr | accepted | 2026-12-16 |
 | [ADR-0019: StrixFold 阶段 B — Agent 接入面、观测适配与互斥加固](../adr/ADR-0019-StrixFold阶段B-Agent接入面观测适配与互斥加固.md) | `ADR-0019` | adr | accepted | 2026-12-16 |
+| [ADR-0020: Crucible 引擎引入（gfx1151 第四推理后端）与 C 站 Qwen3.8-Flash-Next 替换](../adr/ADR-0020-Crucible引擎引入与C站Qwen3.8替换.md) | `ADR-0020` | adr | accepted | 2026-12-21 |
 
 ## docs/
 
@@ -81,6 +82,11 @@
 | [2026-12-11 GLM-5.3-Flash mainline 引擎回归主线](2026-12-11_GLM-5.3-Flash-mainline引擎回归主线.md) | `—` | docs | — | — |
 | [2026-12-14 三站内核与系统版本升级评估](2026-12-14_三站内核与系统版本升级评估.md) | `ops-kernel-os-upgrade-assess-2026-12-14` | assessment | done | 2026-12-14 |
 | [StrixFold 1214 运维卫生 / 升级回滚 / 故障演练 Runbook](2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md) | `—` | docs | — | — |
+| [2026-12-20_A站离线事故复盘与宕机自愈调研](2026-12-20_A站离线事故复盘与宕机自愈调研.md) | `ops-a-station-offline-postmortem-2026-12-20` | assessment | done | 2026-12-20 |
+| [2026-12-21_B站artex端口占用分析与处置](2026-12-21_B站artex端口占用分析与处置.md) | `ops-b-artex-ports-analysis-2026-12-21` | assessment | done | 2026-12-21 |
+| [C 站 Crucible 部署与现役模型替换迁移方案](2026-12-21_C站Crucible迁移方案.md) | `plan-c-crucible-migration-2026-12-21` | plan | in-progress | 2026-12-21 |
+| [2026-12-23_ClaudeCode-CLI历史会话查看与恢复](2026-12-23_ClaudeCode-CLI历史会话查看与恢复.md) | `ops-claude-code-session-resume-2026-12-23` | assessment | done | 2026-12-23 |
+| [2026-12-28_三站opencode升级2.6.7与插件配置迁移方案](2026-12-28_三站opencode升级2.6.7与插件配置迁移方案.md) | `plan-opencode-267-upgrade-2026-12-28` | plan | completed | 2026-12-28 |
 | [Agent CLI 技术选型调研（opencode / Claude Code / Pi / Hermes / 其他）](Agent-CLI技术选型调研_20260909.md) | `—` | docs | — | — |
 | [Agent生态升级与多智能体协作架构调研](Agent生态升级与多智能体协作架构调研.md) | `docs-agent-ecosystem-research` | research | research | 2026-09-02 |
 | [Agent跨项目调用标准与迁移复用调研](Agent跨项目调用标准与迁移复用调研.md) | `docs-agent-cross-project-research` | research | historical | 2026-09-05 |
@@ -169,7 +175,14 @@
 | [2026-12-16_StrixFold-1214阶段B深入调研](research/2026-12-16_StrixFold-1214阶段B深入调研.md) | `research-strixfold-1214-stage-b-2026-12-16` | research | done | 2026-12-16 |
 | [2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析](research/2026-12-16_主控会话跨站异构调用与D6-D7扇出机制分析.md) | `research-master-session-cross-station-hetero-review-2026-12-16` | research | done | 2026-12-16 |
 | [2026-12-17_D6-D7任务重评估_机群现状](research/2026-12-17_D6-D7任务重评估_机群现状.md) | `research-d6-d7-cluster-reeval-2026-12-17` | research | done | 2026-12-17 |
+| [2026-12-17_MiniMax-M2.7量化格式与EAGLE3投机解码调研](research/2026-12-17_MiniMax-M2.7量化格式与EAGLE3投机解码调研.md) | `research-minimax-m27-quant-eagle3-2026-12-17` | research | done | 2026-12-17 |
 | [2026-12-17_统一管理页面UI重设计_立项调研](research/2026-12-17_统一管理页面UI重设计_立项调研.md) | `research-cluster-web-ui-redesign-2026-12-17` | research | done | 2026-12-17 |
+| [「Mistral 95B」与 Qwen3.8-Flash-Next 对比调研](research/2026-12-20_Mistral-95B与Qwen3.8-Flash-Next对比调研.md) | `research-mistral95b-vs-qwen38-flashnext-2026-12-20` | research | done | 2026-12-20 |
+| [2026-12-20_StrixFold三机环网TP3可行性调研](research/2026-12-20_StrixFold三机环网TP3可行性调研.md) | `research-strixfold-tp3-ring-2026-12-20` | research | done | 2026-12-20 |
+| [2026-12-23_StrixFold-prompt-cache评估与上游社区调研](research/2026-12-23_StrixFold-prompt-cache评估与上游社区调研.md) | `research-strixfold-prompt-cache-2026-12-23` | research | done | 2026-12-23 |
+| [2026-12-24_C站功耗上限55W分析与提升调研](research/2026-12-24_C站功耗上限55W分析与提升调研.md) | `research-c-station-power-limit-2026-12-24` | research | done | 2026-12-24 |
+| [2026-12-28_Ling-3.3-flash集群部署可行性调研](research/2026-12-28_Ling-3.3-flash集群部署可行性调研.md) | `research-ling-3-3-flash-feasibility-2026-12-28` | research | done | 2026-12-28 |
+| [2026-12-28_StrixFold加载无审查1214可行性调研](research/2026-12-28_StrixFold加载无审查1214可行性调研.md) | `research-strixfold-uncensored-1214-2026-12-28` | research | done | 2026-12-28 |
 | [station-bin 脚本密钥脱敏影响并列清单（2026-09-13）](security/2026-09-13_station-bin_密钥脱敏影响清单.md) | `—` | docs | — | — |
 | [安全处置：密钥轮换清单（2026-09-13）](security/2026-09-13_密钥轮换清单.md) | `—` | docs | — | — |
 | [OpenRouter 多账户配额分配与调配 —— 方案设计（2026-09-21）](security/2026-09-21_OpenRouter多账户配额分配与调配设计.md) | `—` | docs | — | — |

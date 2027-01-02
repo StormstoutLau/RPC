@@ -1,20 +1,15 @@
 # ============================================================================
 # USB4 链路单点真值 (inventory)
 #
-# ★ 当前拓扑（2026-12-15 双缆改造，2026-12-16 门禁同步）：
-#   **A-B 双缆**（两根 USB4 直连，均为 Gen3 40G / 20Gbps per lane）：
-#     · link1 = 10.10.10.0/24：A thunderbolt1(0000:c7:00.6)=10.10.10.1 ↔ B thunderbolt1(0000:c8:00.6)=10.10.10.2
-#     · link2 = 10.10.13.0/24：A thunderbolt0(0000:c7:00.5)=10.10.13.1 ↔ B thunderbolt0(0000:c8:00.5)=10.10.13.2
-#     两段 MTU 均 1500（2026-12-11/15 实测口径，双缆 StrixFold TP_STRIPE=10.10.13.1）。
-#   **C 已摘出 USB4 环**（2026-12-15；仅保留 LAN 192.168.10.37 管理面 + 单机 halogen）。
-#   ★★ **拓扑并非不可逆**：大文件同步（需 A-C/B-C 链路）或三站 TP / 张量并行加载更大模型试验时，
-#      可手动切回三角环 —— 重接三根 USB4 线、恢复 A/B/C 的旧地址/路由（A 10.10.12.1、B 10.10.11.1、
-#      C 10.10.11.3 + 10.10.12.3；旧 netplan/NM 备份在 /etc/netplan/*.bak*），把本表切回三段真值
-#      （A-B 10.10.10/24 · B-C 10.10.11/24 · A-C 10.10.12/24，MTU 9000/1500 按实测）+ routes + cross_checks，
-#      若 C 重新作 RPC worker 同步恢复 B 站 nodes.env 的 C 节点；跑 `rpc_check --only usb4,inventory`。
-#      ⚠ 切回前后需停/复验 A/B 双缆编排（GLM RPC、StrixFold 1214 pair）与 `infer-unload` 可达性，避免 2min 超时。
-#      旧三角环（A-B 10.10.10/24 · B-C 10.10.11/24 · A-C 10.10.12/24，MTU 9000）为历史；
-#      回退到三角环＝重新接线并恢复本表三段 + routes + cross_checks（`NET_ENDS` 旧端点仍保留）。
+# ★ 当前拓扑（2026-12-22 C 替换 A 作 StrixFold rank0；B-C 双缆直连）：
+#   **C-B 双缆**（两根 USB4 直连，均为 Gen3 40G / 20Gbps per lane）：
+#     · link1 = 10.10.10.0/24：C thunderbolt0(0000:c8:00.6)=10.10.10.1 ↔ B thunderbolt0(0000:c8:00.6)=10.10.10.2
+#     · link2 = 10.10.13.0/24：C thunderbolt1(0000:c8:00.5)=10.10.13.1 ↔ B thunderbolt1(0000:c8:00.5)=10.10.13.2
+#     两段 MTU 均 1500（2026-12-22 实测口径，双缆 StrixFold TP_STRIPE=10.10.13.1）。
+#   **A 已摘出 USB4 环**（2026-12-22；仅保留 LAN 192.168.10.33 管理面；原 A-B 双缆改接 C-B）。
+#   ★★ 历史拓扑：2026-12-15~12-22 为 A-B 双缆（10.10.10/24 + 10.10.13/24；C 摘出）；
+#      2026-09-15~12-15 为三角环（A-B 10.10.10/24 · B-C 10.10.11/24 · A-C 10.10.12/24，MTU 9000）。
+#      回退需重接物理线并恢复对应 netplan/NM 备份与本表 + routes/cross_checks，跑 `rpc_check --only usb4,inventory`。
 #
 # 为什么需要 (P2-2 健康引擎):
 #   这套 IP 规划散落在 netplan/NM yaml 与操作者记忆里；2026-09-15 一天内踩坑三次
@@ -36,9 +31,9 @@
 #     反查 PCI 物理端口, 实测 `ip -br addr` / MTU / 路由后改本表（判据用 tb_pci，不用易漂移的 iface 名）
 # ============================================================================
 version: 3
-updated: 2026-12-16
-topology: "A-B 双缆（10.10.10/24 + 10.10.13/24；C 摘出 USB4 仅 LAN）"
-measured_by: "三站实测 2026-09-15 三角环；2026-12-11/15 双缆 A-B 改造（C 摘出 USB4，10.10.13.0/24 新建、MTU 1500）；2026-12-16 复核 ip -br addr / ip route / ping 与 netplan/NM 配置"
+updated: 2026-12-22
+topology: "C-B 双缆（10.10.10/24 + 10.10.13/24；A 摘出 USB4 仅 LAN）"
+measured_by: "三站实测 2026-09-15 三角环；2026-12-11/15 双缆 A-B 改造；2026-12-22 C 替换 A 作 StrixFold rank0，B-C 双缆实测（ip -br addr / MTU 1500 / 双向 ping -M do 1472 通过；C/B thunderbolt0=c8:00.6、thunderbolt1=c8:00.5）"
 # ★★ 2026-10-10 · **判据的键改了**（`ends[]` 新增 `tb_pci`）—— 为什么：
 #   Thunderbolt/USB4 的 **netdev 名字由内核枚举顺序决定** ⇒ **跨重启会翻**。实测（B 站 2026-10-10 11:13 重启）：
 #   `thunderbolt0`/`thunderbolt1` **互换**，而 **domain↔对端映射不变**（0↔`scott-lau-NEX`(A) · 1↔`seaviv`(C)，
@@ -54,28 +49,28 @@ measured_by: "三站实测 2026-09-15 三角环；2026-12-11/15 双缆 A-B 改�
 # 2026-12-15 双缆改造：把 A-C / B-C 两根线从 C 端拔下，其中一根改接 A-B 第二口
 #   （新段 10.10.13.0/24）；C 摘出 USB4 环，仅保留 LAN 管理面。
 segments:
-  - name: A-B-link1
+  - name: C-B-link1
     cidr: 10.10.10.0/24
     mtu: 1500
-    note: "主链（原 A-B 段，Gen3 40G）；StrixFold 控制/逐 token 数据；历史 RPC/nodes.env 沿用 10.10.10.x"
+    note: "主链（2026-12-22 C 替换 A 后 B-C 双缆；Gen3 40G）；StrixFold 控制/逐 token 数据；历史 RPC/nodes.env 沿用 10.10.10.x"
     ends:
-      - {station: A, tb_pci: "0000:c7:00.6", iface: thunderbolt1, ip: 10.10.10.1, peer: B}
-      - {station: B, tb_pci: "0000:c8:00.6", iface: thunderbolt1, ip: 10.10.10.2, peer: A}
+      - {station: C, tb_pci: "0000:c8:00.6", iface: thunderbolt0, ip: 10.10.10.1, peer: B}
+      - {station: B, tb_pci: "0000:c8:00.6", iface: thunderbolt0, ip: 10.10.10.2, peer: C}
 
-  - name: A-B-link2
+  - name: C-B-link2
     cidr: 10.10.13.0/24
     mtu: 1500
-    note: "第二缆（2026-12-15 新建；StrixFold TP_STRIPE=10.10.13.1；Gen3 40G）"
+    note: "第二缆（2026-12-22 B-C 双缆；StrixFold TP_STRIPE=10.10.13.1；Gen3 40G）"
     ends:
-      - {station: A, tb_pci: "0000:c7:00.5", iface: thunderbolt0, ip: 10.10.13.1, peer: B}
-      - {station: B, tb_pci: "0000:c8:00.5", iface: thunderbolt0, ip: 10.10.13.2, peer: A}
+      - {station: C, tb_pci: "0000:c8:00.5", iface: thunderbolt1, ip: 10.10.13.1, peer: B}
+      - {station: B, tb_pci: "0000:c8:00.5", iface: thunderbolt1, ip: 10.10.13.2, peer: C}
 
-# 历史（三角环，2026-09-15 ~ 2026-12-15；回退时恢复为三段）:
-#   B-C 10.10.11.0/24: B c8:00.5(原 c8:00.6) 10.10.11.1 ↔ C c8:00.6 10.10.11.3  (mtu 9000)
-#   A-C 10.10.12.0/24: A c7:00.5 10.10.12.1 ↔ C c8:00.5 10.10.12.3             (mtu 9000)
-#   旧 A-B 10.10.10/24: B 端曾在 c8:00.5；2026-12-14 换线后落 c8:00.6。
-#   2026-12-16 复核：C 站已无 thunderbolt 接口（仅 eno1 LAN）；A/B 两段均 UP、MTU 1500、
-#   双向 ping 通；A 仍有历史遗留静态路由 10.10.11.0/24 via 10.10.10.2（无对端，不登记为判据）。
+# 历史（A-B 双缆 2026-12-15 ~ 2026-12-22；三角环 2026-09-15 ~ 2026-12-15；回退时恢复对应表）:
+#   A-B 双缆：A tb1(c7:00.6)=10.10.10.1 ↔ B tb1(c8:00.6)=10.10.10.2；A tb0(c7:00.5)=10.10.13.1 ↔ B tb0(c8:00.5)=10.10.13.2。
+#   三角环：B-C 10.10.11.0/24: B c8:00.5 10.10.11.1 ↔ C c8:00.6 10.10.11.3 (mtu 9000)；
+#           A-C 10.10.12.0/24: A c7:00.5 10.10.12.1 ↔ C c8:00.5 10.10.12.3 (mtu 9000)。
+#   2026-12-22 实测：C/B 两站 thunderbolt0=c8:00.6、thunderbolt1=c8:00.5，C tb0↔B tb0、
+#   C tb1↔B tb1；MTU 1500，双向 ping -M do -s 1472 通过；A 已无 USB4 线缆（仅 LAN）。
 
 # ── 跨段主备回程路由 (D-5) ────────────────────────────────────────
 # 当前 A-B 双缆无第三段 ⇒ 无跨段路由要求（三角环回退时恢复 A/C 主备路由登记）。

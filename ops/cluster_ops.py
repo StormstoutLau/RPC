@@ -928,7 +928,7 @@ def cmd_containers(argv) -> int:
 
 
 
-# ── B-5: StrixFold run 目录保留策略（仅 pair 节点 A/B；不动 C）────────
+# ── B-5: StrixFold run 目录保留策略（仅 pair 节点 rank0/rank1；不动其它站）────────
 STRIXFOLD_RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 
 

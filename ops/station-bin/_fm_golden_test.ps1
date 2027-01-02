@@ -337,7 +337,7 @@ Assert-True "evm-state: 反例 path 为空 → 拒" ((Test-EvmStatePull -state '
 #   有 accept+golden = 14。**判据**：有代码注释为证 ⇒ 改期望值, 不改代码。
 $b0 = @(Get-FrameworkSubjects @() $false)
 $n0 = @($b0 | ForEach-Object { $_.name })
-Assert-True "baseline: 无 accept 无 golden => 10 件" ($b0.Count -eq 11)   # ★ 2026-10-12: 10→11（+`d7-phases`·O-136 ① 相流水·ephemeral）
+Assert-True "baseline: 无 accept 无 golden => 12 件" ($b0.Count -eq 12)   # ★ 2026-10-12: 10→11（+`d7-phases`·O-136 ① 相流水·ephemeral）；★ 2027-01-02: 11→12（+`d7-guards`·ephemeral）
 Assert-True "baseline: 含 judgment-record/prompt/workspace-diff/executor-trace/card" (
     ($n0 -contains 'judgment-record') -and ($n0 -contains 'prompt') -and
     ($n0 -contains 'workspace-diff') -and ($n0 -contains 'executor-trace') -and ($n0 -contains 'card'))
@@ -355,10 +355,15 @@ Assert-True "baseline: 含 review 件(path=review.json)" (
     $rb.Count -eq 1 -and $rb[0].path -eq 'review.json')
 Assert-True "baseline: review 件带 ephemeral=true(否则未 review 的 run 假报 missing-artifact)" (
     $rb.Count -eq 1 -and $rb[0]['ephemeral'] -eq $true)
+# ★ 2027-01-02（覆盖缺口修复）：`d7-guards` 件 —— 同 review 的两条逻辑（必须在基线 + 必须 ephemeral）；
+#   不加 ⇒ 每个产出 d7-guards.json 的 run 被 audit 报「已归档但未被任何 subject 覆盖」（实测 25 条新增缺口）。
+$gb = @($b0 | Where-Object { $_.name -eq 'd7-guards' })
+Assert-True "baseline: 含 d7-guards 件(path=d7-guards.json) 且 ephemeral=true" (
+    $gb.Count -eq 1 -and $gb[0].path -eq 'd7-guards.json' -and $gb[0]['ephemeral'] -eq $true)
 
 $b1 = @(Get-FrameworkSubjects @('echo ok') $true)
 $n1 = @($b1 | ForEach-Object { $_.name })
-Assert-True "baseline: 有 accept+golden => 14 件" ($b1.Count -eq 15)   # ★ 2026-10-12: 14→15（同 +`d7-phases`）
+Assert-True "baseline: 有 accept+golden => 16 件" ($b1.Count -eq 16)   # ★ 2026-10-12: 14→15（同 +`d7-phases`）；★ 2027-01-02: 15→16（+`d7-guards`）
 Assert-True "baseline: 有 accept+golden => 含 accept-output/accept-golden-output" (
     ($n1 -contains 'accept-output') -and ($n1 -contains 'accept-golden-output'))
 
@@ -372,7 +377,7 @@ $mg = @(Merge-EvidenceSubjects $cardSubs @() $false)
 # O-56 (2026-09-25): 10 -> 9 —— `accept-cmds` 已改**条件列**（无 accept 的卡站上**永不产出**该件）。
 #   与 §218 那条同性质: **合法演进**（判据缺陷修复），故改期望值而非改代码。
 # ★ A2 (2026-09-29): 9 -> 10(基线) ⇒ 合并结果 11 —— 基线新增一件（`executor-trace`）。
-Assert-True "merge: 基线11 + 卡声明2 - 重复1 = 12" ($mg.Count -eq 12)   # ★ 2026-10-12: 基线 10→11（同 +`d7-phases`）
+Assert-True "merge: 基线12 + 卡声明2 - 重复1 = 13" ($mg.Count -eq 13)   # ★ 2026-10-12: 基线 10→11（同 +`d7-phases`）；★ 2027-01-02: 11→12（+`d7-guards`）
 Assert-True "merge: 卡声明与基线同 path 只出现一次" ((@($mg | Where-Object { $_.path -eq 'prompt.txt' })).Count -eq 1)
 $tmp = @($mg | Where-Object { $_.name -eq 'station-tmp-log' })
 Assert-True "merge: 卡特有 subject 保留(collect/ephemeral 未丢)" (
@@ -397,13 +402,13 @@ Assert-True "merge: 未声明 state 的件缺省空串(保六键纯净, 不插 n
 
 # 路B 的核心目的: **无 manifest 的卡**(= 71 个真实 run 的来源)也能拿到非空声明 ⇒ 不再是 recipe v1
 $m0 = @(Merge-EvidenceSubjects @() @() $false)
-Assert-True "merge: 空卡仍得 11 件(=> 不再退化为 recipe v1)" ($m0.Count -eq 11)   # ★ 2026-10-12: 10→11（同 +`d7-phases`）
+Assert-True "merge: 空卡仍得 12 件(=> 不再退化为 recipe v1)" ($m0.Count -eq 12)   # ★ 2026-10-12: 10→11（同 +`d7-phases`）；★ 2027-01-02: 11→12（+`d7-guards`）
 
 # --- O-15/AUDIT (2026-09-21): claude 备路按路基线(证据面到齐 => recipe v2) ---
 # 该路归档件集 = opencode 子集 + stderr, 无 judgment-record 等远端合成批件
 $cb = @(Get-ClaudeFrameworkSubjects @() $false)
 $cbn = @($cb | ForEach-Object { $_.name })
-Assert-True "claude: 无 accept/golden => 5 件" ($cb.Count -eq 5)
+Assert-True "claude: 无 accept/golden => 6 件" ($cb.Count -eq 6)   # ★ 2027-01-02: 5→6（+`d7-guards`·ephemeral）
 Assert-True "claude: 含 agent-output/prompt/stderr/card" (
     ($cbn -contains 'agent-output') -and ($cbn -contains 'prompt') -and
     ($cbn -contains 'stderr') -and ($cbn -contains 'card'))
@@ -411,6 +416,10 @@ Assert-True "claude: 含 agent-output/prompt/stderr/card" (
 $crb = @($cb | Where-Object { $_.name -eq 'review' })
 Assert-True "claude baseline: 含 review 件且 ephemeral=true(否则重演同一条 undeclared 缺口)" (
     $crb.Count -eq 1 -and $crb[0].path -eq 'review.json' -and $crb[0]['ephemeral'] -eq $true)
+# ★ 2027-01-02：本路落盘点也调 `Write-D7GuardSink`（L5154）⇒ 同主路补 `d7-guards`（ephemeral）。
+$cgb = @($cb | Where-Object { $_.name -eq 'd7-guards' })
+Assert-True "claude baseline: 含 d7-guards 件(path=d7-guards.json) 且 ephemeral=true" (
+    $cgb.Count -eq 1 -and $cgb[0].path -eq 'd7-guards.json' -and $cgb[0]['ephemeral'] -eq $true)
 # 负向自证: claude 基线**不得**混入 opencode 专用件, 否则每 run 假报缺件(噪声判据)
 Assert-True "claude: 无 judgment-record/workdiff/sessmeta/attach/mishap" (-not (
     ($cbn -contains 'judgment-record') -or ($cbn -contains 'workspace-diff') -or
@@ -419,25 +428,25 @@ Assert-True "claude: 无 judgment-record/workdiff/sessmeta/attach/mishap" (-not 
 
 $cb1 = @(Get-ClaudeFrameworkSubjects @('echo ok') $true)
 $cbn1 = @($cb1 | ForEach-Object { $_.name })
-Assert-True "claude: 有 accept+golden => 7 件" ($cb1.Count -eq 7)
+Assert-True "claude: 有 accept+golden => 8 件" ($cb1.Count -eq 8)   # ★ 2027-01-02: 7→8（+`d7-guards`）
 Assert-True "claude: 含 accept-output/accept-golden-output" (
     ($cbn1 -contains 'accept-output') -and ($cbn1 -contains 'accept-golden-output'))
 
-# 合并: claude 走 baselineFn 分支 —— 空卡 => 得 claude 基线(5), 不掺主路 11 件
+# 合并: claude 走 baselineFn 分支 —— 空卡 => 得 claude 基线(6), 不掺主路 12 件
 $cmg = @(Merge-EvidenceSubjects @() @() $false { param($ac,$ga) Get-ClaudeFrameworkSubjects $ac $ga })
-Assert-True "claude merge: 空卡 => 5 件(claude 基线, 而非主路 11)" ($cmg.Count -eq 5)
+Assert-True "claude merge: 空卡 => 6 件(claude 基线, 而非主路 12)" ($cmg.Count -eq 6)   # ★ 2027-01-02: 5→6（+`d7-guards`）
 # 去重: 卡声明与 claude 基线同 path(prompt.txt)只出现一次
 $csubs = @(
     @{ name = 'prompt'; path = 'prompt.txt'; digest = 'sha256'; collect = ''; ephemeral = $false }
     @{ name = 'station-tmp-log'; path = ''; collect = 'tail -5 /tmp/x.log'; digest = 'sha256'; ephemeral = $true }
 )
 $cmg2 = @(Merge-EvidenceSubjects $csubs @() $false { param($ac,$ga) Get-ClaudeFrameworkSubjects $ac $ga })
-Assert-True "claude merge: 基线5 + 卡声明2 - 重复1 = 6" ($cmg2.Count -eq 6)
+Assert-True "claude merge: 基线6 + 卡声明2 - 重复1 = 7" ($cmg2.Count -eq 7)   # ★ 2027-01-02: 6→7（+`d7-guards`）
 Assert-True "claude merge: prompt.txt 只出现一次" ((@($cmg2 | Where-Object { $_.path -eq 'prompt.txt' })).Count -eq 1)
 Assert-True "claude merge: 卡特有件保留" ((@($cmg2 | Where-Object { $_.name -eq 'station-tmp-log' })).Count -eq 1)
 # baselineFn 缺省(主路调用点)不传时行为不变 => 既有的合并仍成立(防退化; O-56: 10 -> 9; A2: 9 -> 10)
 $defmg = @(Merge-EvidenceSubjects @() @() $false)
-Assert-True "claude merge: 缺省 baselineFn 仍得主路 11 件(未破坏主路调用)" ($defmg.Count -eq 11)   # ★ 2026-10-12: 10→11（同 +`d7-phases`）
+Assert-True "claude merge: 缺省 baselineFn 仍得主路 12 件(未破坏主路调用)" ($defmg.Count -eq 12)   # ★ 2026-10-12: 10→11（同 +`d7-phases`）；★ 2027-01-02: 11→12（+`d7-guards`）
 
 # --- O-15/AUDIT (2026-09-21): auto-fallback 触发判定(纯函数, rc 表) ---
 # 正向: 只认 rc=6(引擎死锁/超时)才切 claude 备路

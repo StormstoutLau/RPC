@@ -23,12 +23,46 @@
 #   要防的是「同名不同入口」（实测 paper-search 三站分别是网关 / ~/.local/bin / 专用 venv）。
 version: 1
 
+# ── 工作站模型 → 编程 agent 配置对齐真值（2026-12-26）──────────────────────────
+# 三个编程 agent 入口（站上 opencode.jsonc / Claude Code settings.json / 统一管理页 Agent 选项卡）
+# 共用这一份「工作站本地模型」目录：provider 模型清单由 `cluster.py agent align`（及 load/unload 后
+# 自动对齐）写入站上 opencode.jsonc；在线模型切换时默认模型/Claude 入口随之对齐。
+# 采集/判定 = `ops/cluster_secrets.py`（probe_agent_models / align_station_agents）+ 门禁
+# `rpc_check.py --only stations` 的「agent 模型对齐」段。
+agent_models:
+  # 站上 opencode.jsonc 的 provider 块（local/strixfold/crucible；openrouter 等云端块不动）。
+  opencode_providers:
+    local:
+      name: "本站本地引擎 :8080 (模型由 cluster.py load 决定)"
+      baseURL: "http://127.0.0.1:8080/v1"
+      models:
+        main: {name: "当前加载的本地模型 (flavor=main)", context: 131072, output: 16384}
+        qwen3.8-flash-next: {name: "Qwen3.8-Flash-Next (本站引擎)", context: 262144, output: 16384}
+        qwen4-35b-a3b: {name: "Qwen4-35B-A3B (本站引擎)", context: 262144, output: 16384}
+        m27-q4ks: {name: "MiniMax-M2.7 (本站引擎)", context: 131072, output: 16384}
+    strixfold:
+      name: "StrixFold 1214 (C+B pair via 127.0.0.1:18084)"
+      baseURL: "http://127.0.0.1:18084/v1"
+      models:
+        dsv41: {name: "DeepSeek-V4.1-Flash-1214 (StrixFold)", context: 1000000, output: 16384}
+    crucible:
+      name: "Crucible 按需引擎 :8790 (Nano / GLM)"
+      baseURL: "http://127.0.0.1:8790/v1"
+      models:
+        nemochonk-nano-95b-a7b-preview: {name: "Mistral 5 Nano (Crucible)", context: 1048576, output: 16384}
+        glm-5.3-flash: {name: "GLM-5.3-Flash (Crucible)", context: 262144, output: 16384}
+  # 默认入口对齐优先级（在线探测 127.0.0.1 端口 health=200）：
+  #   本站 Crucible :8790 > 本站 halogen :8731 > 本站 :8080 通用 > StrixFold pair :18084 > 保持当前。
+  #   ⇒ opencode model / Claude 入口始终指向当前真正在线的工作站本地模型。
+  align_priority: [crucible, halogen, local, strixfold]
+
 # ── opencode.jsonc 逐站 sha256 基线（2026-12-16, ADR-0019 D3/B-1；2026-12-16 改逐站）──
 # 原 (a) 只要求"三站一致"；2026-12-16 起按 **逐站 sha256** 对账。
 # 原因：统一管理页可逐站切换 opencode 默认模型（写 opencode.jsonc 的 model 字段）⇒ 三站
 # 文件可有意不同；Web 切换后自动同步本表对应站的完整 sha256。
-# 当前内容：新增 `strixfold` provider（baseURL http://127.0.0.1:18084/v1，模型 dsv41，
-# limit.context=1000000 / output=16384）；默认 model 仍 opencode/nemotron-3-ultra-free。
+# 当前内容（2026-12-26）：local 模型清单清理为在役（main/qwen3.8-flash-next/qwen4-35b-a3b/m27-q4ks，
+# 删除已退役 gpt-oss/gpt-oss-20b/nemotron/qwen）；strixfold(dsv41)；新增 crucible(nano/glm)；
+# 默认 model 对齐在线本地模型（StrixFold pair 在线时 = strixfold/dsv41）。
 # ── O-204（2027-01-01）：opencode 通道权限面真值（`opencode.jsonc` 顶层 `permissions` + `agents.readonly`）──
 # 规则形态 = opencode 2.6.7 V2 `{action, resource, effect}`；有序、last matching rule wins；
 #   加载顺序 = 内置 base → 全局 permissions →（OPENCODE_CONFIG）→ agents.<id>.permissions → 内置追加。
@@ -105,7 +139,20 @@ claude:
       base_url: http://127.0.0.1:18084
       context_tokens: 1000000
       output_tokens: 16384
-      hint: 需 A+B pair 运行（三站经 :18084）
+      hint: 需 C+B pair 运行（三站经 :18084）
+    # 2026-12-26: Crucible 按需引擎（:8790，同一端口 Nano/GLM 互斥；靠 ctx/out 区分 profile）
+    crucible-nano:
+      label: Crucible Mistral 5 Nano (:8790)
+      base_url: http://127.0.0.1:8790
+      context_tokens: 1048576
+      output_tokens: 16384
+      hint: 需本站已 load mistral-5-nano（:8790）
+    crucible-glm:
+      label: Crucible GLM-5.3-Flash (:8790)
+      base_url: http://127.0.0.1:8790
+      context_tokens: 262144
+      output_tokens: 16384
+      hint: 需本站已 load glm-5.3-flash（:8790）
   # 2026-12-16 (ADR-0019 D3/B-1): 显式 opt-in 1214 的包装命令（不改 settings.json）
   # 部署件仓库副本 = ops/station-bin/claude-1214；一致性由 gates 的 STATION_BINS 逐站 md5 判
   wrapper:
@@ -139,18 +186,18 @@ stations:
       type: stdio
       command: /home/scott-lau/tools/mcp-paper/venv/bin/paper-search-mcp
 
-# ── StrixFold 1214 访问面基线（2026-12-16, ADR-0019 D1/D2/B-1）────────────
-# 三站统一 loopback:18084 → A:18080；常驻例外已由 ADR-0019 显式枚举（见 ADR 与 ports.yaml 18084）
-#   A: strixfold-relay.socket + strixfold-relay.service（systemd-socket-proxyd 按连接激活）
-#   B/C: strixfold-tunnel.service（ssh -N -L 127.0.0.1:18084:127.0.0.1:18080 → A）
+# ── StrixFold 1214 访问面基线（2026-12-16, ADR-0019 D1/D2/B-1；2026-12-22 C 作 rank0）────────────
+# 三站统一 loopback:18084 → C:18080；常驻例外已由 ADR-0019 显式枚举（见 ADR 与 ports.yaml 18084）
+#   C: strixfold-relay.socket + strixfold-relay.service（systemd-socket-proxyd 按连接激活）
+#   A/B: strixfold-tunnel.service（ssh -N -L 127.0.0.1:18084:127.0.0.1:18080 → C）
 strixfold_access:
   url: http://127.0.0.1:18084
   provider: strixfold
   model: dsv41
   tunnel:
-    A: [strixfold-relay.socket, strixfold-relay.service]
+    C: [strixfold-relay.socket, strixfold-relay.service]
+    A: [strixfold-tunnel.service]
     B: [strixfold-tunnel.service]
-    C: [strixfold-tunnel.service]
 
 # ── 飞书桥接权限面（ADR-0015 常驻例外首例；ADR-0019 另增 StrixFold 隧道/转发例外）──
 # 现状读数（2026-11-04）：unit = /etc/systemd/system/rpc-bridge.service；

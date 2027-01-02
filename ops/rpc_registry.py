@@ -9,8 +9,8 @@
 """
 from rpc_common import CHECKS
 from rpc_protocol import (
-    U1_PREFIX, U1_TRUNC, check_dialect, check_edges, check_id_census, check_id_storage,
-    check_input_provenance, check_projects, check_promotion, check_u1_identity,
+    U1_PREFIX, U1_TRUNC, check_dialect, check_edges, check_g1_decision, check_id_census,
+    check_id_storage, check_input_provenance, check_projects, check_promotion, check_u1_identity,
 )
 from rpc_docs import (
     check_adr, check_derived_view, check_determinism, check_doc_frontmatter, check_doc_index,
@@ -135,6 +135,15 @@ if not CHECKS:
             "确无本仓输入 ⇒ **显式写 `input-provenance: none`**（不要留空；留空 = 缺字段 ⇒ FAIL）。"
             "⚠ 报『none 可证伪性存疑』= **WARN 不阻断**：声明 none 却在正文提到 tier 严于本卡的已登记路径 —— "
             "『提到』不等于『读到』，机械判不出 ⇒ 请人工核一次：若确实读了，把它列进 `input-provenance` 或降档。"},
+    # O-186 (2027-01-02): G1 四路决策（continue/fork/spawn/human）从文档表落成**可机判判据** ——
+    #   纯函数 `resolve_g1_decision` + 卡面 `decision`/三输入 声明-求值一致（只判一致，不判决策对错）。
+    {"id": "g1-decision", "title": "G1 四路决策声明-求值一致", "fn": check_g1_decision, "quick": True,
+     "fix": "O-186: G1 四路决策表（`spec/d6-agent-standard/G1-continue-spawn-decision.md`）已机械化为"
+            "「卡面声明 ↔ 纯函数求值一致」。卡面若声明 `decision:`（continue|fork|spawn|human）⇒ 必须同时给三输入："
+            "`g1-context-remaining-pct`（0..100 余量）/ `g1-evidence-conflict`（true|false）/ `g1-tool-fail-count`（≥0 整数）。"
+            "规则（有序）：证据冲突 ⇒ human；工具失败 ≥3 ⇒ human；余量 <20 ⇒ spawn；余量 <50 ⇒ fork；"
+            "工具失败 ≥1 ⇒ fork；否则 continue。报『不一致』⇒ 改声明或改三输入（门禁只判一致，**不判**决策本身对错）；"
+            "报『命中集为 0』⇒ 至少 1 张卡要声明 `decision:` + 三输入（防退化空判）。"},
     # D7-P1-1 (2026-09-26): U-2 证据强度字典 + 方言映射表 —— 映射表自己的两种病
     #   （**漏项** / **源词表改了而映射表没重抽**）。
     {"id": "dialect", "title": "U-2 方言字典与映射表", "fn": check_dialect, "quick": True,

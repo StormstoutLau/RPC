@@ -122,7 +122,7 @@ ops\rpc.ps1 check -List                 # list all assertions + their remediatio
 # Cluster: load / inspect / unload an engine across the stations
 python ops\cluster.py load qwen3.8-flash-next-c   # single-node main: Qwen halogen (A/B/C)
 python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair (occupies A+B)
-python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC: GLM-5.3-Flash only
+# python ops\cluster.py load glm-5.3-flash --worker A  # 已退役 2026-12-22（GLM 改走 Crucible，见迁移方案 §17）
 python ops\cluster.py versions
 python ops\cluster.py unload --alias deepseek-v4-flash-1214
 python ops\cluster.py web                 # local management UI: http://127.0.0.1:8095
@@ -267,7 +267,7 @@ ops\rpc.ps1 check -List                 # 列全部断言 + 各自的处置建�
 # 集群：跨站加载 / 查态 / 卸载
 python ops\cluster.py load qwen3.8-flash-next-c   # 单站主力 Qwen halogen（A/B/C 可加载）
 python ops\cluster.py load deepseek-v4-flash-1214 # StrixFold A+B pair（占满 A+B）
-python ops\cluster.py load glm-5.3-flash --worker A  # llama.cpp RPC 仅 GLM-5.3-Flash
+# python ops\cluster.py load glm-5.3-flash --worker A  # 已退役 2026-12-22（GLM 改走 Crucible）
 python ops\cluster.py versions
 python ops\cluster.py unload --alias deepseek-v4-flash-1214
 python ops\cluster.py web                 # 本机统一管理页：http://127.0.0.1:8095
@@ -290,8 +290,8 @@ ops\station-bin\agent-cli.ps1 review <proj> -Card <task.md> -Model <judge-alias>
   见 [OPEN-ISSUES.md](spec/d6-agent-standard/OPEN-ISSUES.md)；**计数不在散文里重复**
   （要读就读台账本身，别读它的摘要）。
 - **不是**产品、也不是库：它是一位运维者的工具链，针对这一套特定三机集群调优。
-- 边界如实写在文档里：跨当前 A-B 双缆的张量并行是 **No-Go**；但**并非不可逆** —— 大文件同步或三站 TP/张量并行更大模型试验时可手动切回三角环（见 [inventory/net.yaml](inventory/net.yaml) 与手册 §1.1）。已退役模型（Nemotron / GPT-OSS / Qwen3.8-27B-MTP / DeepSeek-V4-Flash-0731）无热副本，见 [inventory/models.yaml](inventory/models.yaml)。
-- **当前边界**：llama.cpp RPC 仅跑 `glm-5.3-flash`（A/B）；GLM 1M 已回归 mainline 分片/引擎（历史 512k Vulkan 单次分配说明留档于冷档/TRACKER）。StrixFold 1214 无前缀缓存、无自动重启，详见 [StrixFold 1214 运行手册](docs/2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md)。
+- 边界如实写在文档里：跨当前 A-B 双缆的张量并行是 **No-Go**；但**并非不可逆** —— 大文件同步或三站 TP/张量并行更大模型试验时可手动切回三角环（见 [inventory/net.yaml](inventory/net.yaml) 与手册 §1.1）。已退役模型（Nemotron / GPT-OSS / Qwen3.8-27B-MTP / DeepSeek-V4-Flash-0731 / glm-5.3-flash RPC）无热副本，见 [inventory/models.yaml](inventory/models.yaml)。
+- **当前边界**：llama.cpp RPC 已于 2026-12-22 退役（原仅 `glm-5.3-flash`；旧权重冷存 `E:\LLM Model`；`RPC_MODELS` 现为空集合）；GLM-5.3-Flash 改由 Crucible 在 A/B/C 按需 serve（包 `/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw`，见 [迁移方案 §17](docs/2026-12-21_C站Crucible迁移方案.md)）。StrixFold 1214 无前缀缓存、无自动重启，详见 [StrixFold 1214 运行手册](docs/2026-12-16_StrixFold-1214运维升级与故障演练Runbook.md)。
 
 ### 从这里开始
 

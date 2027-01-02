@@ -2322,4 +2322,122 @@ def check_input_provenance(ctx):
     return "PASS", note, []
 
 
+# ── O-186（2027-01-02）：G1 四路决策（continue / fork / spawn / human）的**可机判判据** ──────
+#   G1-continue-spawn-decision.md 的四路决策表此前**只是文档**（图调研 §1.1 明确标 ⚠「决策表是文档，
+#   非判据」）。落地 = 纯函数 + 卡面声明-求值一致（**只判一致，不判决策本身对错**；也不做运行时自动路由）：
+#     · 卡面可选字段 `decision:`（四值闭集）+ 三输入：
+#         `g1-context-remaining-pct`（0..100）/ `g1-evidence-conflict`（true|false）/ `g1-tool-fail-count`（≥0 整数）
+#     · `resolve_g1_decision` 按有序规则求值（**唯一实现**，fail-closed：非法输入抛 `BAD_G1_INPUT`）：
+#         G1-H1 证据冲突 ⇒ human；G1-H2 工具失败 ≥3 ⇒ human；
+#         G1-S1 上下文余量 <20 ⇒ spawn；G1-F1 余量 <50 ⇒ fork；G1-F2 工具失败 ≥1 ⇒ fork；G1-C1 否则 continue
+#     · `check_g1_decision` 只判「卡面 `decision` ↔ 三输入求值一致」；**声明 0 张 ⇒ FAIL**（防退化空判）。
+G1_DECISIONS = ("continue", "fork", "spawn", "human")
+G1_CARD_FIELDS = ("g1-context-remaining-pct", "g1-evidence-conflict", "g1-tool-fail-count")
+
+
+def resolve_g1_decision(context_remaining_pct, evidence_conflict, tool_fail_count):
+    """O-186：G1 四路决策的**纯函数**求值 ⇒ `(decision, rule)`；非法输入抛 `ValueError('BAD_G1_INPUT: …')`。
+
+    阈值口径与 G1 文档一致：上下文**占用** 50%（余量 50）进 rot 区 ⇒ fork；占用 80%（余量 20）⇒ spawn；
+    证据冲突 / 工具失败 ≥3 条 ⇒ 转人工（human）；有 1..2 次工具失败 ⇒ fork（净化重开，不再无脑 continue）。
+    ⚠ 本函数**只做求值**，不判输入声明是否属实（三输入是卡面/调用方的事实声明）。
+    """
+    if isinstance(context_remaining_pct, bool) or not isinstance(context_remaining_pct, (int, float)) \
+            or not (0 <= context_remaining_pct <= 100):
+        raise ValueError(f"BAD_G1_INPUT: context_remaining_pct 必须是 0..100 的数值（got={context_remaining_pct!r}）")
+    if isinstance(tool_fail_count, bool) or not isinstance(tool_fail_count, int) or tool_fail_count < 0:
+        raise ValueError(f"BAD_G1_INPUT: tool_fail_count 必须是 ≥0 的整数（got={tool_fail_count!r}）")
+    if not isinstance(evidence_conflict, bool):
+        raise ValueError(f"BAD_G1_INPUT: evidence_conflict 必须是 bool（got={evidence_conflict!r}）")
+    if evidence_conflict:
+        return "human", "G1-H1"
+    if tool_fail_count >= 3:
+        return "human", "G1-H2"
+    if context_remaining_pct < 20:
+        return "spawn", "G1-S1"
+    if context_remaining_pct < 50:
+        return "fork", "G1-F1"
+    if tool_fail_count >= 1:
+        return "fork", "G1-F2"
+    return "continue", "G1-C1"
+
+
+def validate_g1_decisions(cards):
+    """O-186：卡面 `decision` 声明 ↔ `resolve_g1_decision` 求值的**一致性**判定（纯函数 ⇒ 离线可正反夹测）。
+
+    `cards` = `[(label, frontmatter_dict, full_text)]`。返回 `(fail, stats)`。
+    · 卡未声明 `decision` ⇒ 不触发（字段可选）；声明了 ⇒ 四值闭集 + 三输入必填 + 三输入可解析。
+    · 只判「声明与求值一致」，**不判**决策本身对错（也不判三输入是否属实）。
+    """
+    fail = []
+    n_decl = n_ok = 0
+    for label, fm, _body in cards:
+        if not isinstance(fm, dict):
+            continue
+        raw = fm.get("decision")
+        if raw in (None, "") or str(raw).strip() == "":
+            continue
+        n_decl += 1
+        dec = str(raw).strip().lower()
+        if dec not in G1_DECISIONS:
+            fail.append(f"{label}: 卡面 `decision`={raw!r} 不在四值闭集 {list(G1_DECISIONS)}")
+            continue
+        missing = [k for k in G1_CARD_FIELDS if str(fm.get(k) or "").strip() == ""]
+        if missing:
+            fail.append(f"{label}: 声明了 `decision` 但缺 G1 三输入字段 {missing}"
+                        f"（`g1-context-remaining-pct` / `g1-evidence-conflict` / `g1-tool-fail-count`）")
+            continue
+        try:
+            ctx_pct = float(str(fm.get("g1-context-remaining-pct")).strip())
+            conf_raw = str(fm.get("g1-evidence-conflict")).strip().lower()
+            if conf_raw in ("true", "false"):
+                conf = (conf_raw == "true")
+            else:
+                raise ValueError(f"BAD_G1_INPUT: evidence_conflict 必须是 true|false（got={conf_raw!r}）")
+            fail_raw = str(fm.get("g1-tool-fail-count")).strip()
+            if not re.match(r"^-?\d+$", fail_raw):
+                raise ValueError(f"BAD_G1_INPUT: tool_fail_count 必须是整数（got={fail_raw!r}）")
+            got, rule = resolve_g1_decision(ctx_pct, conf, int(fail_raw))
+        except ValueError as e:
+            fail.append(f"{label}: G1 三输入非法 ⇒ {e}")
+            continue
+        if got != dec:
+            fail.append(f"{label}: 声明 `decision: {dec}` 与按三输入求值 `{got}`（rule {rule}）**不一致**"
+                        f"（门禁只判一致，不判决策对错 ⇒ 改声明或改三输入）")
+            continue
+        n_ok += 1
+    return fail, {"cards": len(cards), "declared": n_decl, "ok": n_ok}
+
+
+def check_g1_decision(ctx):
+    """O-186：G1 四路决策（continue/fork/spawn/human）可机判判据 —— 卡面声明 ↔ 纯函数求值一致。
+
+    为什么这条非有不可：G1 四路决策表此前只在文档里（`G1-continue-spawn-decision.md`）⇒
+    「声明与求值是否一致」无人机械检查。本判据只判一致性，**不判决策本身对错**；
+    命中集为 0（无卡声明 `decision`）⇒ FAIL（防退化空判 = 假绿）。
+    """
+    cards = []
+    for p in sorted(ROOT.glob(CARD_GLOB)):
+        if p.name.lower() == "readme.md":
+            continue
+        fm = _card_frontmatter(p)
+        if fm is None:
+            continue
+        try:
+            body = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            body = ""
+        cards.append((p.relative_to(ROOT).as_posix(), fm, body))
+    fail, st = validate_g1_decisions(cards)
+    note = f"卡 {st['cards']} 张 · 声明 decision {st['declared']} 张 · 一致 {st['ok']}"
+    if st["declared"] == 0:
+        return "FAIL", note, [
+            "命中集为 0：没有任何卡面声明 `decision` ⇒ 判据退化为空判（假绿）"
+            " ⇒ 至少在 1 张卡声明 `decision:`（continue|fork|spawn|human）+ 三输入字段"
+            "（`g1-context-remaining-pct` / `g1-evidence-conflict` / `g1-tool-fail-count`）"]
+    if fail:
+        return "FAIL", note, fail
+    return "PASS", note, []
+
+
 

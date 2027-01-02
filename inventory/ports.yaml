@@ -44,8 +44,8 @@
 #   - 新增服务 => 改本表
 # ============================================================================
 version: 1
-updated: 2026-12-16
-measured_by: "sudo ss -ltnup + 服务配置核对 + 进程归属反查, 三站实测 2026-09-15; 2026-09-30 补登 A 站 8888 (searxng, `O-122`); 2026-10-10 rpc.statd 条改段位形态 (`O-158` 甲) + 三站 `sudo -n ss -lXnp` 取占用者名实测 + 补登 A 站 8730/8731 (halogen 容器, `ADR-0014`); 2026-11-25 补登主控隧道 18081/18082/18083 并实测 `/health` 200; 2026-12-16 随 Hermes 三站完整卸载将 8642 移入 deprecated、8080 consumers 去掉 hermes; 2026-12-16 补登 18084 (ADR-0019 StrixFold 三站 agent 访问面, 仅 loopback); 2026-12-16 补登 B 站 third_party 端口 8732/8787/8788/8797/8798 (artex 本地项目容器, `sudo -n ss -ltnp`+`docker ps` 实测)"
+updated: 2026-12-24
+measured_by: "sudo ss -ltnup + 服务配置核对 + 进程归属反查, 三站实测 2026-09-15; 2026-09-30 补登 A 站 8888 (searxng, `O-122`); 2026-10-10 rpc.statd 条改段位形态 (`O-158` 甲) + 三站 `sudo -n ss -lXnp` 取占用者名实测 + 补登 A 站 8730/8731 (halogen 容器, `ADR-0014`); 2026-11-25 补登主控隧道 18081/18082/18083 并实测 `/health` 200; 2026-12-16 随 Hermes 三站完整卸载将 8642 移入 deprecated、8080 consumers 去掉 hermes; 2026-12-16 补登 18084 (ADR-0019 StrixFold 三站 agent 访问面, 仅 loopback); 2026-12-16 补登 B 站 third_party 端口 8732/8787/8788/8797/8798 (artex 本地项目容器, `sudo -n ss -ltnp`+`docker ps` 实测); 2026-12-24 主控旧隧道 18081/18082/18083 退役（旧 GLM/Halogen/Abliterated 预设清理，仅保留 18084→C:18080）"
 
 # ── 本项目自管的服务端口 ────────────────────────────────────────────
 managed:
@@ -86,7 +86,7 @@ managed:
     scope: [A, B, C]
     bind: 127.0.0.1
     expect_bind: 127.0.0.1
-    owner: "llama-server (按 alias conf 的 PORT) | tensorfold-native (StrixFold rank0, A 站)"
+    owner: "llama-server (按 alias conf 的 PORT) | tensorfold-native (StrixFold rank0, C 站)"
     mode: on_demand
     consumers: [ops/cluster.py]
     note: |
@@ -97,8 +97,9 @@ managed:
       加载前由 `cluster.py load --keep` 的端口门（`_guard_port`）比对同站已运行别名各自的
       conf PORT：撞口 ⇒ exit 5，不再等 15min 健康检查超时才暴露。
       现状：B / C 的 `qwen3.8-27b-mtp.env` 均为 `PORT=18080`（未加载时不监听 ⇒ on_demand）。
-      ★ 2026-12-16（ADR-0018 阶段 A）：A 站 18080 归属 StrixFold 1214 rank0（`/etc/strixfold/pair-1214.conf`
-      的 `SERVE_PORT=18080`，仅绑 127.0.0.1）；B/C 仍可为 qwen3.8-27b-mtp。故 scope 由 [B, C] 扩为 [A, B, C]。
+      ★ 2026-12-16（ADR-0018 阶段 A）：A 站 18080 归属 StrixFold 1214 rank0；2026-12-22 C 替换 A 作 rank0，
+      C 站 18080 归属 StrixFold 1214 rank0（`/etc/strixfold/pair-1214.conf` 的 `SERVE_PORT=18080`，仅绑 127.0.0.1）；
+      A/B 仍可为 qwen3.8-27b-mtp。scope 保持 [A, B, C]。
       ★ 注：pair 的 TP 链路端口 29620/29636（10.10.10.1 本地端口，稳态为 ESTAB 连接而非 LISTEN）未在本表登记；
         若握手窗口出现瞬态 LISTEN，再由阶段 A 验收决定是否另登记（见调研文档 §9.2-4）。
 
@@ -121,49 +122,47 @@ managed:
 
   # ── 主控本地 SSH 隧道（cc-switch 接入面）────────────────────────────
   # 开机自启 = %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\cc-switch-tunnels.cmd
-  # 目标均为对应站的 8080（见本表 8080 条）。⚠ 远端无监听时 `ssh -L` **仍会 LISTEN**
-  # ⇒ "在听"≠"后端可用"，健康判定必须查隧道后的 `/health`。
-  - port: 18081
-    proto: http
-    purpose: 主控 → B 站 halogen 的 SSH 本地隧道
-    scope: [master]
-    bind: 127.0.0.1
-    owner: "ssh -L (cc-switch-tunnels.cmd)"
-    note: "127.0.0.1:18081 -> 192.168.10.32:8080；2026-11-25 实测 /health 200"
-
-  - port: 18082
-    proto: http
-    purpose: 主控 → C 站 halogen 的 SSH 本地隧道
-    scope: [master]
-    bind: 127.0.0.1
-    owner: "ssh -L (cc-switch-tunnels.cmd)"
-    note: "127.0.0.1:18082 -> 192.168.10.37:8080；2026-11-25 实测 /health 200"
-
-  - port: 18083
-    proto: http
-    purpose: 主控 → A 站 halogen 的 SSH 本地隧道
-    scope: [master]
-    bind: 127.0.0.1
-    owner: "ssh -L (cc-switch-tunnels.cmd)"
-    note: "127.0.0.1:18083 -> 192.168.10.33:8080；2026-11-25 实测 /health 200"
+  # 2026-12-24：旧 18081/18082/18083（B/C/A :8080）随旧 GLM/Halogen/Abliterated 预设清理退役，
+  #   脚本仅保留 18084 → C:18080（见下 18084 条）；退役端口登记见 deprecated。
+  # ⚠ 远端无监听时 `ssh -L` **仍会 LISTEN** ⇒ "在听"≠"后端可用"，健康判定必须查隧道后的 `/health`。
 
   # 2026-12-16 (ADR-0019 D1/B-1): StrixFold 1214 三站 agent 访问面（仅 loopback）
-  #   A: systemd-socket-proxyd 18084 -> 127.0.0.1:18080；B/C: ssh -N -L 到 A:18080
+  #   2026-12-22 C 替换 A 作 rank0：C: systemd-socket-proxyd 18084 -> 127.0.0.1:18080；A/B: ssh -N -L 到 C:18080
   #   不改变 18080 的引擎暴露面（见本表 18080 条）；pair 未加载时隧道在听但请求失败（零自加载）
   - port: 18084
     proto: http
-    purpose: StrixFold 1214 agent 访问面（A 本地转发 / B/C SSH 隧道 / 主控 SSH 隧道）
+    purpose: StrixFold 1214 agent 访问面（C 本地转发 / A/B SSH 隧道 / 主控 SSH 隧道）
     scope: [A, B, C, master]
     bind: 127.0.0.1
     expect_bind: 127.0.0.1
-    owner: "systemd-socket-proxyd (A) | ssh -L (B/C) | ssh -L (master cc-switch-tunnels.cmd)"
+    owner: "systemd-socket-proxyd (C) | ssh -L (A/B) | ssh -L (master cc-switch-tunnels.cmd)"
     note: |
       承 ADR-0019 D1：三站统一 http://127.0.0.1:18084（opencode strixfold provider / claude-1214）。
       仅本机回环暴露；`stations` (d) 按 expect_bind 校验不得绑 LAN/0.0.0.0。
-      A 站 `strixfold-relay.socket`（按连接激活 systemd-socket-proxyd→18080），
-      B/C `strixfold-tunnel.service`（ssh -N -L 18084→A 127.0.0.1:18080）；
+      C 站 `strixfold-relay.socket`（按连接激活 systemd-socket-proxyd→18080），
+      A/B `strixfold-tunnel.service`（ssh -N -L 18084→C 127.0.0.1:18080）；
       `strixfold` 断言核对三站监听与单元 active/enabled。
-      主控本机 127.0.0.1:18084 → A 127.0.0.1:18080（cc-switch-tunnels.cmd；主控 cc-switch provider 使用）。
+      主控本机 127.0.0.1:18084 → C 127.0.0.1:18080（主控隧道直连 C；cc-switch provider `StrixFold 1214 1M (C+B)` 使用）。
+
+  # 2026-12-23: Crucible 按需推理引擎 API（Mistral 5 Nano 等；配方真值 CRUCIBLE_MODELS）
+  - port: 8790
+    proto: http
+    purpose: "Crucible 按需推理引擎 API（Mistral 5 Nano 等；仅 loopback；非常驻）"
+    scope: [A, B, C]
+    bind: 127.0.0.1
+    expect_bind: 127.0.0.1
+    owner: "crucible (serve)"
+    mode: on_demand
+    consumers: [ops/cluster.py, ops/rpc_stations.py]
+    note: |
+      2026-12-23 纳入统一管理入口（`ops/cluster_const.py` CRUCIBLE_MODELS）：
+      · `mistral-5-nano`：`/data/models/nemo/NemoChonk-Nano-95B-A7B-Preview-9cd610c3`，
+        `--host 127.0.0.1 --port 8790 --streams 4 --ctx 1048576 --lookup 7 --no-update-check`
+        （预算 `mem_gib=60` → 预检 68 GiB；v0.63.0 影子实测 GTT 62.42 GB / MemAvail 62.94 GiB）；
+      · `glm-5.3-flash`：`/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw`，
+        `--host 127.0.0.1 --port 8790 --streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0 --no-update-check`（≈108 GiB）；
+      两者同站共用 :8790（互斥；`reclaim_and_unload` 先停站内既有 Crucible）；无 systemd unit、不常驻、
+      用完 `cluster.py unload --alias <别名>` 即停；三站权重同路径；API 无鉴权（同 halogen/StrixFold 仅 loopback）。
 
   - port: 50052
     proto: tcp
@@ -176,6 +175,7 @@ managed:
       对应 cluster.py 的 llama-rpc backend (BACKENDS 里的 "llama-rpc")。
       手册端点表登记为 "A 站 10.10.10.1:50052"; 10.10.10.1 是 USB4 直连网, 非管理网。
       仅 RPC 分布式加载时由 rpc-server@.service 拉起, 平时不监听。
+      ★ 2026-12-22: GLM RPC 退役（RPC_MODELS 现为空集合），本端口无活跃消费方；保留登记为 on_demand 历史/回滚位。
 
   - port: 9911
     proto: tcp
@@ -288,6 +288,11 @@ third_party:
       2026-09-15 修正: 此前登记为 "Beszel agent, scope [A, B]" —— **错**。
       实测 A 站只有 beszel-agent.service (active, 但它是**出站**连 hub 的客户端, 不监听);
       :8090 的监听方是 B 站的 beszel-hub.service。故 scope 收敛为 [B], owner 改为 hub。
+      2026-12-23 更新（管理面改走局域网；不再依赖已拆除的 A-B / 旧 B-C USB4 环网）:
+      B hub `--http 0.0.0.0:8090`（LAN 入口 http://192.168.10.32:8090，APP_URL 已由 mDNS 改 LAN IP）；
+      A/C agent HUB_URL 由旧 USB4 `10.10.10.2` / `10.10.11.1` 改为 `http://192.168.10.32:8090`
+      （B agent 本机 `127.0.0.1:8090`）；hub 三系统 host 字段同步为 192.168.10.32/33/37，
+      并补齐 C 站 Temperature/Status/Disk/CPU 四条告警（三站各 4 条）。无防火墙拦截，LAN 实测 200。
 
   - port: 9090
     proto: http
@@ -387,6 +392,27 @@ deprecated:
     status: retired
     note: 2026-12-16 随 Hermes 三站完整卸载退役（原配置启用但从未监听；~/.hermes 已删）
 
+  - port: 18081
+    proto: http
+    purpose: 主控 → B 站 halogen 的 SSH 本地隧道（旧）
+    scope: [master]
+    status: retired
+    note: "2026-12-24 退役：GLM-5.3-Flash RPC 已退役、旧预设清理，cc-switch-tunnels.cmd 不再拉起"
+
+  - port: 18082
+    proto: http
+    purpose: 主控 → C 站 halogen 的 SSH 本地隧道（旧）
+    scope: [master]
+    status: retired
+    note: "2026-12-24 退役：C 站 Qwen3.8 halogen 已被 Crucible 取代、旧预设清理，cc-switch-tunnels.cmd 不再拉起"
+
+  - port: 18083
+    proto: http
+    purpose: 主控 → A 站 halogen 的 SSH 本地隧道（旧）
+    scope: [master]
+    status: retired
+    note: "2026-12-24 退役：旧 Abliterated 预设清理，cc-switch-tunnels.cmd 不再拉起"
+
 # ── 系统/硬件服务 (非我方负责, 登记仅为让对账能解释它们) ─────────────
 # 无 scope = 三站通用; 有 scope = 只在该子集参与对账
 unmanaged:
@@ -408,8 +434,8 @@ unmanaged:
   - {port: 5353, proto: udp, purpose: "avahi-daemon (mDNS / DNS-SD)"}
   - {port: 3702, proto: udp, purpose: "wsdd (WS-Discovery)", scope: [A],
    note: "由 gvfsd 会话拉起 (user-1000), 未登录时不存在; 故仅会话期监听"}
-  - {port: 6665, proto: udp, purpose: "netconsole-listen (A 站 printk 镜像接收)", scope: [B],
-   note: "netconsole 默认端口; B 站 netconsole-listen.service → /usr/local/bin/netconsole-listen.py"}
+  - {port: 6665, proto: udp, purpose: "netconsole-listen (A/B 站 printk 镜像接收)", scope: [A, B],
+   note: "netconsole 默认端口; A/B 站 netconsole-listen.service → /usr/local/bin/netconsole-listen.py; 按来源 IP 分文件: 192.168.10.33→/var/log/netconsole-a.log, 192.168.10.32→/var/log/netconsole-b.log; 2026-12-22 起 A↔B 双向对称"}
   # ── 段位形态 (O-158【甲】· 2026-10-10 裁定并落): 端口号不是真值, owner + 段位才是 ──
   # 覆盖口径 (`ops/rpc_check.py` 的 `_reg_covers` ②): **三闸齐**才覆盖 —— 端口落在 range 内 ·
   # 站上实况**绑在 loopback** · 占用者名**命中 owner**。⚠ 占用者名取不到 (sudo -n 失败等) ⇒

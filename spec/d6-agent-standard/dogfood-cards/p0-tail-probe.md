@@ -6,6 +6,10 @@ cli: opencode
 sensitivity: public
 readonly: false
 timeout_s: 300
+decision: fork
+g1-context-remaining-pct: 35
+g1-evidence-conflict: false
+g1-tool-fail-count: 1
 evidence-budget:
   anchors: 1
   tool_calls: 2

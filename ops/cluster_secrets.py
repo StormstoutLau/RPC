@@ -12,6 +12,7 @@
   · `cluster.py` 显式重导出全部符号，外部调用点（cluster_web.py 的 cluster.probe_secrets /
     cluster._secrets_verdict / cluster.probe_providers）与 cluster.py 内部调用点均不变。
 """
+import base64
 import hashlib
 import json
 import os
@@ -22,7 +23,7 @@ from pathlib import Path
 from cluster_const import STATIONS
 from cluster_ssh import _connect, ssh_run
 
-# ── 凭据平面 (secrets / providers) ─────────────────────
+# ── 凭据平面 (secrets / providers) ─────────────────────────────────────────────
 # 收敛约定 (2026-09-14 明文治理): 站内唯一落点 ~/.config/rpc/*.key (700/600),
 # 配置侧用引用而非明文 —— opencode 走 {file:...}, claude code 走 apiKeyHelper。
 RPC_DIR = "~/.config/rpc"
@@ -479,8 +480,9 @@ def cmd_providers() -> int:
 AGENT_MODEL_DEFAULT = "opencode/nemotron-3-ultra-free"
 _AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$")
 _ACTIVE_LOCAL_MODELS = (
-    ("main", "本地当前加载 (local/main)", "跟随 :8080 当前引擎（Qwen halogen / GLM RPC / 单站）"),
+    ("main", "本地当前加载 (local/main)", "跟随 :8080 当前引擎（Qwen halogen / 单站 llama）"),
     ("qwen3.8-flash-next", "本地 Qwen3.8-Flash-Next (local/qwen3.8-flash-next)", ":8080 需已加载 Qwen halogen"),
+    ("qwen4-35b-a3b", "本地 Qwen4-35B-A3B (local/qwen4-35b-a3b)", ":8080 需已加载 Qwen4 halogen"),
     ("m27-q4ks", "本地 MiniMax m27-q4ks (local/m27-q4ks)", ":8080 需已加载 m27（单站 llama）"),
 )
 
@@ -530,8 +532,14 @@ print(json.dumps(res, ensure_ascii=False))
 _AGENT_MODELS_CMD = (
     "printf 'local_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
     "http://127.0.0.1:8080/health 2>/dev/null; echo; "
+    "printf 'halogen_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
+    "http://127.0.0.1:8731/health 2>/dev/null; echo; "
+    "printf 'crucible_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
+    "http://127.0.0.1:8790/health 2>/dev/null; echo; "
     "printf 'strixfold_health='; curl -s -o /dev/null -w '%{http_code}' --max-time 3 "
     "http://127.0.0.1:18084/health 2>/dev/null; echo; "
+    "printf 'crucible_models='; curl -s --max-time 3 http://127.0.0.1:8790/v1/models 2>/dev/null "
+    "| tr '\\n' ' '; echo; "
     "python3 - <<'AGENT_MODELS_PY'\n" + _AGENT_MODELS_PY + "\nAGENT_MODELS_PY"
 )
 
@@ -604,7 +612,6 @@ def _agent_model_options(d):
             seen.add(mid)
             opts.append({"id": mid, "label": label, "group": group, "hint": hint})
 
-    add(AGENT_MODEL_DEFAULT, "OpenCode 免费默认（云端）", "cloud", "免费档；轻任务/非敏感")
     provs = d.get("providers") or {}
     local = (provs.get("local") or {}).get("models") or {}
     for mid, label, hint in _ACTIVE_LOCAL_MODELS:
@@ -613,9 +620,13 @@ def _agent_model_options(d):
     for mid in sorted(((provs.get("strixfold") or {}).get("models") or {})):
         add("strixfold/" + mid, f"StrixFold 1214 (strixfold/{mid})", "pair",
             "需 1214 pair 运行中且 18084 health=200")
+    for mid in sorted(((provs.get("crucible") or {}).get("models") or {})):
+        add("crucible/" + mid, f"Crucible 按需 ({mid})", "local",
+            "需本站 cluster.py load 对应 Crucible 模型（:8790 health=200）")
     for mid, mv in ((provs.get("openrouter") or {}).get("models") or {}).items():
         name = (mv or {}).get("name") or mid
         add("openrouter/" + mid, f"OpenRouter · {name}", "cloud", "云端（出网；按 key/额度）")
+    add(AGENT_MODEL_DEFAULT, "OpenCode 免费默认（云端）", "cloud", "免费档；轻任务/非敏感")
     cur = str(d.get("model") or "")
     if cur and cur not in seen:
         add(cur, f"当前值 ({cur})", "current", "配置内当前值")
@@ -630,13 +641,19 @@ def probe_agent_models(st: str) -> dict:
     if not ok:
         return res
     res["reachable"] = True
-    health, data = {}, None
+    health, data, crucible_models_raw = {}, None, ""
     for line in (out or "").splitlines():
         s = line.strip()
         if s.startswith("local_health="):
             health["local"] = s.split("=", 1)[1].strip()
+        elif s.startswith("halogen_health="):
+            health["halogen"] = s.split("=", 1)[1].strip()
+        elif s.startswith("crucible_health="):
+            health["crucible"] = s.split("=", 1)[1].strip()
         elif s.startswith("strixfold_health="):
             health["strixfold"] = s.split("=", 1)[1].strip()
+        elif s.startswith("crucible_models="):
+            crucible_models_raw = s.split("=", 1)[1].strip()
         elif s.startswith("{"):
             try:
                 data = json.loads(s)
@@ -653,14 +670,36 @@ def probe_agent_models(st: str) -> dict:
     res["providers"] = data.get("providers") or {}
     res["claude"] = data.get("claude") or {}
     res["options"] = _agent_model_options(data)
+    res["crucible_model"] = ""
+    if crucible_models_raw:
+        try:
+            cmj = json.loads(crucible_models_raw)
+            ids = [str(m.get("id") or "") for m in (cmj.get("data") or []) if isinstance(m, dict)]
+            ids = [i for i in ids if i]
+            res["crucible_model"] = next((i for i in ids if not i.endswith("-prime")),
+                                         ids[0] if ids else "")
+        except ValueError:
+            pass
     profs = claude_profiles()
     cur_base = str((res["claude"] or {}).get("base_url") or "")
+    cur_ctx = str((res["claude"] or {}).get("max_ctx") or "")
+    cur_out = str((res["claude"] or {}).get("max_out") or "")
+
+    def _prof_match(p) -> bool:
+        if p["base_url"] != cur_base:
+            return False
+        if p["context_tokens"] is not None and _profile_value(p["context_tokens"], st) != cur_ctx:
+            return False
+        if p["output_tokens"] is not None and _profile_value(p["output_tokens"], st) != cur_out:
+            return False
+        return True
+
+    matched = next((pid for pid, p in profs.items() if _prof_match(p)), "")
     res["claude_profiles"] = [
-        {"id": pid, "label": p["label"], "hint": p["hint"], "active": p["base_url"] == cur_base}
+        {"id": pid, "label": p["label"], "hint": p["hint"], "active": pid == matched}
         for pid, p in profs.items()
     ]
-    res["claude_profile"] = next(
-        (pid for pid, p in profs.items() if p["base_url"] == cur_base), "")
+    res["claude_profile"] = matched
     return res
 
 
@@ -838,3 +877,300 @@ def switch_claude_profile(station: str, profile: str) -> dict:
     return {"ok": base_ok, "station": st, "profile": pid, "base_url": base_url,
             "sha256": sha, "changed": bool(data.get("changed")),
             "baseline_updated": base_ok, "log": msg}
+
+
+# ── Agent 模型对齐（2026-12-26）：工作站本地模型 ↔ opencode / Claude Code ─────────
+# 为什么存在：站上 opencode.jsonc / Claude settings.json 此前是**人工维护的快照** —— 本地模型
+# 上下线/退役后配置仍停在旧值（gpt-oss/nemotron/qwen 死 model、Claude 默认 :8731 已停 halogen）。
+# 真值 = inventory/agent-runtime.yaml `agent_models`（模型清单）+ 在线 health 探测（默认入口）。
+def agent_model_catalog() -> dict:
+    """inventory/agent-runtime.yaml 的 agent_models 段（工作站模型 → agent 配置真值）。"""
+    import yaml
+    try:
+        doc = yaml.safe_load(_ar_path().read_text(encoding="utf-8")) or {}
+        cat = doc.get("agent_models") or {}
+    except Exception:
+        cat = {}
+    return cat if isinstance(cat, dict) else {}
+
+
+def _expected_opencode_providers() -> dict:
+    raw = agent_model_catalog().get("opencode_providers") or {}
+    out = {}
+    for name, p in raw.items():
+        if not isinstance(p, dict):
+            continue
+        models = {}
+        for mid, mv in (p.get("models") or {}).items():
+            if isinstance(mv, dict):
+                models[str(mid)] = {
+                    "name": str(mv.get("name") or mid),
+                    "context": int(mv.get("context") or 131072),
+                    "output": int(mv.get("output") or 16384),
+                }
+        out[str(name)] = {"name": str(p.get("name") or name),
+                          "baseURL": str(p.get("baseURL") or ""), "models": models}
+    return out
+
+
+def expected_agent_target(probe: dict):
+    """在线探测 → (opencode 目标模型, Claude 目标 profile)；无在线本地模型 ⇒ (None, None)。
+
+    优先级（inventory/agent-runtime.yaml `agent_models.align_priority`）：
+      本站 Crucible(:8790) > 本站 halogen(:8731) > 本站通用 :8080 > StrixFold pair(:18084) > 保持当前。
+    """
+    h = probe.get("health") or {}
+
+    def _up(k: str) -> bool:
+        return str(h.get(k) or "") == "200"
+
+    if _up("crucible") and probe.get("crucible_model"):
+        mid = str(probe.get("crucible_model"))
+        prof = {"nemochonk-nano-95b-a7b-preview": "crucible-nano",
+                "glm-5.3-flash": "crucible-glm"}.get(mid)
+        return f"crucible/{mid}", prof
+    if _up("halogen"):
+        return "local/main", "halogen"
+    if _up("local"):
+        return "local/main", None
+    if _up("strixfold"):
+        return "strixfold/dsv41", "strixfold"
+    return None, None
+
+
+_AGENT_ALIGN_PY = r"""
+import base64, hashlib, json, os, re, stat, tempfile
+
+payload = json.loads(base64.b64decode(os.environ["AGENT_ALIGN_B64"]).decode("utf-8"))
+prov_patch = payload.get("providers") or {}
+target_model = payload.get("model") or ""
+claude = payload.get("claude") or None
+
+
+def _atomic_write(path, text):
+    st = os.stat(path)
+    fd, tmp = tempfile.mkstemp(prefix=".agent-align.tmp", dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    os.chmod(tmp, stat.S_IMODE(st.st_mode))
+    os.replace(tmp, path)
+
+
+out = {"ok": False}
+p = os.path.expanduser("~/.config/opencode/opencode.jsonc")
+raw = open(p, encoding="utf-8").read()
+clean = "\n".join("" if re.match(r"^\s*//", ln) else ln for ln in raw.splitlines())
+d = json.loads(clean)
+provs = d.setdefault("provider", {})
+for name, tmpl in prov_patch.items():
+    cur = provs.get(name) if isinstance(provs.get(name), dict) else {}
+    opts = dict(cur.get("options") or {})
+    opts["baseURL"] = tmpl.get("baseURL") or opts.get("baseURL") or ""
+    if not opts.get("apiKey"):
+        opts["apiKey"] = "{file:~/.config/rpc/unsloth.key}"
+    opts.setdefault("timeout", 1800000)
+    opts.setdefault("chunkTimeout", 600000)
+    provs[name] = {
+        "name": tmpl.get("name") or cur.get("name") or name,
+        "npm": cur.get("npm") or "@ai-sdk/openai-compatible",
+        "options": opts,
+        "models": {
+            mid: {"name": mv.get("name") or mid,
+                  "limit": {"context": mv.get("context"), "output": mv.get("output")}}
+            for mid, mv in (tmpl.get("models") or {}).items()
+        },
+    }
+if target_model:
+    allowed = {f"{pn}/{mid}" for pn, cfg in provs.items() for mid in (cfg.get("models") or {})}
+    if target_model not in allowed:
+        raise SystemExit("target model not in options: " + target_model)
+    d["model"] = target_model
+new_raw = json.dumps(d, ensure_ascii=False, indent=2)
+if raw.endswith("\n"):
+    new_raw += "\n"
+oc_changed = new_raw != raw
+if oc_changed:
+    _atomic_write(p, new_raw)
+out["opencode_sha256"] = hashlib.sha256(new_raw.encode("utf-8")).hexdigest()
+out["opencode_changed"] = oc_changed
+out["model"] = str(d.get("model") or "")
+out["claude_changed"] = False
+if claude:
+    cp = os.path.expanduser("~/.claude/settings.json")
+    craw = open(cp, encoding="utf-8").read()
+    cd = json.loads(craw)
+    env = cd.setdefault("env", {})
+    newv = {
+        "ANTHROPIC_BASE_URL": str(claude.get("base_url") or ""),
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(claude.get("ctx") or ""),
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(claude.get("out") or ""),
+    }
+    cl_changed = any(str(env.get(k)) != v for k, v in newv.items())
+    if cl_changed:
+        env.update(newv)
+        cnew = json.dumps(cd, ensure_ascii=False, indent=2)
+        if craw.endswith("\n"):
+            cnew += "\n"
+        _atomic_write(cp, cnew)
+    else:
+        cnew = craw
+    out["claude_sha256"] = hashlib.sha256(cnew.encode("utf-8")).hexdigest()
+    out["claude_changed"] = cl_changed
+    out["claude_base_url"] = str(claude.get("base_url") or "")
+out["ok"] = True
+print(json.dumps(out, ensure_ascii=False))
+"""
+
+
+def align_station_agents(station: str, check_only: bool = False, force: bool = False) -> dict:
+    """对齐单站编程 agent 模型配置（opencode 模型清单/默认模型 + Claude Code 入口）。
+
+    check_only=True ⇒ 只报告漂移（不改站、不改基线）；patrol / 门禁使用。
+    """
+    st = str(station or "").upper()
+    if st not in STATIONS:
+        return {"ok": False, "station": st, "error": "station 必须是 A/B/C"}
+    probe = probe_agent_models(st)
+    if not probe.get("reachable"):
+        return {"ok": False, "station": st, "reachable": False,
+                "error": f"{st} 站不可达", "drift": []}
+    if not probe.get("ok"):
+        return {"ok": False, "station": st, "reachable": True, "drift": [],
+                "error": f"{st} 站 opencode 配置解析失败: {probe.get('error')}"}
+    exp = _expected_opencode_providers()
+    provs = probe.get("providers") or {}
+    drift = []
+    for pname in ("local", "strixfold", "crucible"):
+        want_spec = exp.get(pname) or {}
+        if not want_spec:
+            continue
+        want = set((want_spec.get("models") or {}).keys())
+        have = set(((provs.get(pname) or {}).get("models") or {}).keys())
+        if want != have:
+            drift.append(f"opencode provider `{pname}` 模型清单不符: 期望 {sorted(want)} / 实际 {sorted(have)}")
+        base = str((provs.get(pname) or {}).get("baseURL") or "")
+        if base and want_spec.get("baseURL") and base.rstrip("/") != str(want_spec["baseURL"]).rstrip("/"):
+            drift.append(f"opencode provider `{pname}` baseURL 不符: {base} ≠ {want_spec['baseURL']}")
+    tmodel, tprof = expected_agent_target(probe)
+    if tmodel and probe.get("model") != tmodel:
+        drift.append(f"opencode 默认模型未对齐在线本地模型: 当前 {probe.get('model')!r} → 应为 {tmodel!r}")
+    if tprof and probe.get("claude_profile") != tprof:
+        drift.append(f"Claude Code 入口未对齐在线本地模型: 当前 "
+                     f"{probe.get('claude_profile') or (probe.get('claude') or {}).get('base_url')!r} → 应为 {tprof!r}")
+    target = {"model": tmodel or "", "profile": tprof or ""}
+    if check_only:
+        return {"ok": not drift, "station": st, "aligned": not drift, "drift": drift,
+                "target": target, "model": probe.get("model"), "profile": probe.get("claude_profile"),
+                "health": probe.get("health") or {}}
+    if not drift and not force:
+        # 已对齐时也把本文件基线与站上实际 sha 对齐（例如上一次写盘成功但响应解析失败/人工修过基线）
+        try:
+            if probe.get("sha256"):
+                update_opencode_sha_baseline(st, str(probe["sha256"]))
+            csha = str((probe.get("claude") or {}).get("sha256") or "")
+            if csha:
+                update_claude_sha_baseline(st, csha)
+        except Exception as e:
+            return {"ok": False, "station": st, "aligned": True, "changed": False,
+                    "drift": [], "error": f"基线同步失败: {type(e).__name__}: {e}",
+                    "target": target, "model": probe.get("model"),
+                    "profile": probe.get("claude_profile"), "health": probe.get("health") or {}}
+        return {"ok": True, "station": st, "aligned": True, "changed": False,
+                "drift": [], "target": target, "model": probe.get("model"),
+                "profile": probe.get("claude_profile"), "health": probe.get("health") or {}}
+    claude_payload = None
+    if tprof:
+        prof = claude_profiles().get(tprof) or {}
+        if prof:
+            claude_payload = {
+                "base_url": prof.get("base_url") or "",
+                "ctx": _profile_value(prof.get("context_tokens"), st),
+                "out": _profile_value(prof.get("output_tokens"), st),
+            }
+    payload = {"providers": exp, "model": tmodel or "", "claude": claude_payload}
+    b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
+    cmd = ("AGENT_ALIGN_B64='" + b64 + "' python3 - <<'AGENT_ALIGN_PY'\n"
+           + _AGENT_ALIGN_PY + "\nAGENT_ALIGN_PY")
+    ok, out = ssh_run(st, cmd, timeout=30)
+    data = None
+    for line in (out or "").splitlines():
+        s = line.strip()
+        if s.startswith("{"):
+            try:
+                data = json.loads(s)
+            except ValueError:
+                pass
+    if not ok or not data or not data.get("ok"):
+        return {"ok": False, "station": st, "error": f"{st} 站写 agent 配置失败: {(out or '').strip()[:200]}",
+                "drift": drift}
+    base_ok, base_err = True, ""
+    try:
+        if data.get("opencode_sha256"):
+            update_opencode_sha_baseline(st, str(data["opencode_sha256"]))
+        if data.get("claude_sha256"):
+            update_claude_sha_baseline(st, str(data["claude_sha256"]))
+    except Exception as e:
+        base_ok, base_err = False, f"{type(e).__name__}: {e}"
+    msg = (f"[{st}] agent 对齐: opencode model={data.get('model')} ({'已变更' if data.get('opencode_changed') else '无变化'})"
+           f" · Claude={'→ ' + str(data.get('claude_base_url')) if data.get('claude_base_url') else '保持'}"
+           f" ({'已变更' if data.get('claude_changed') else '无变化'})"
+           f" · 基线{'已同步' if base_ok else '同步失败: ' + base_err}")
+    return {"ok": base_ok, "station": st, "aligned": True, "changed": bool(
+                data.get("opencode_changed") or data.get("claude_changed")),
+            "drift": drift, "target": target, "model": data.get("model"),
+            "profile": tprof or probe.get("claude_profile"),
+            "claude_base_url": data.get("claude_base_url", ""),
+            "opencode_sha256": data.get("opencode_sha256", ""),
+            "claude_sha256": data.get("claude_sha256", ""),
+            "log": msg}
+
+
+def align_all_stations(check_only: bool = False, stations=("A", "B", "C")) -> dict:
+    """三站并行对齐（或 --check）；返回 {station: result}。"""
+    res = {}
+    threads = []
+    for st in stations:
+        t = threading.Thread(target=lambda s=st: res.__setitem__(s, align_station_agents(s, check_only=check_only)))
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+    return {st: res.get(st, {"ok": False, "station": st, "error": "线程未回填", "drift": []})
+            for st in stations}
+
+
+def agent_alignment_patrol(reach, info, detail, warn) -> None:
+    """rpc_check stations 的 (a2) 段：三站编程 agent 模型配置对齐巡检（复用 align --check 实现）。"""
+    try:
+        al = align_all_stations(check_only=True)
+    except Exception as e:
+        warn.append(f"agent 模型对齐巡检跳过: {type(e).__name__}: {e}")
+        return
+    for st in reach:
+        r = (al or {}).get(st) or {}
+        if not r:
+            continue
+        if r.get("ok") and r.get("aligned"):
+            info.append(f"{st} 站编程 agent 模型配置已对齐"
+                        f"（opencode={r.get('model')} / Claude={r.get('profile') or '—'}）")
+        elif r.get("drift"):
+            detail.append(f"{st} 站编程 agent 模型配置未对齐: " + "; ".join(r.get("drift") or [])
+                          + " —— 运行 `py ops/cluster.py agent align` 修复")
+        elif not r.get("ok"):
+            detail.append(f"{st} 站 agent 模型对齐巡检失败: {r.get('error') or r}")
+
+
+def auto_align_agents_after_change() -> dict:
+    """load/unload 成功后的自动对齐钩子（失败只打印警告，不改变命令退出码）。"""
+    try:
+        res = align_all_stations(check_only=False)
+    except Exception as e:
+        print(f"[cluster] ⚠ agent 自动对齐异常（不影响 load/unload 结果）: {type(e).__name__}: {e}")
+        return {}
+    for st in ("A", "B", "C"):
+        r = res.get(st) or {}
+        if r.get("changed"):
+            print(f"[cluster] agent 自动对齐 {r.get('log')}")
+        elif not r.get("ok"):
+            print(f"[cluster] ⚠ agent 自动对齐 {st} 未完成: {r.get('error')}")
+    return res

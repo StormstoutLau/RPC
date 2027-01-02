@@ -80,6 +80,7 @@ def judge(port_entries, ubind="", uowner="", bind="", towner=""):
     outs["B"] = _st_out(bind=bind, ubind=ubind, towner=towner, uowner=uowner)
     fake = types.ModuleType("cluster")
     fake.ROUTE, fake.RPC_MODELS = {}, set()
+    fake.agent_alignment_patrol = lambda *a, **k: None   # 2026-12-26: (a2) 编程 agent 对齐巡检（本测试只考端口）
     fake.ssh_run = lambda st, cmd, timeout=90, strict=False: (True, outs.get(st, ""))
     saved = (sys.modules.get("cluster"), S._net_doc, S._plugins_doc,
              S.load_inventory, S._port_entries, S._agent_runtime_doc)

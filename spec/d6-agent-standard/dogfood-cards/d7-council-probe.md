@@ -7,6 +7,10 @@ sensitivity: public
 readonly: false
 timeout_s: 300
 review-blind: true
+decision: continue
+g1-context-remaining-pct: 60
+g1-evidence-conflict: false
+g1-tool-fail-count: 0
 accept:
   - test -f out/council-probe.txt
   - grep -qx 'COUNCIL_PROBE_OK' out/council-probe.txt

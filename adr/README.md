@@ -4,7 +4,7 @@
 > **纪律**：一份 ADR 一个决策；已裁定的**不删不改**，推翻要新开 ADR 并写「取代 ADR-XXXX」。
 > **门禁**：每份必须有 `## 考虑的替代方案` 节且非空（`adr` 断言）。
 
-## 19 份 ADR
+## 20 份 ADR
 
 | 编号 | 标题 | status |
 |---|---|---|
@@ -27,6 +27,7 @@
 | [ADR-0017](./ADR-0017-D7灰度信封转硬拒的可触发终点.md) | D7 灰度信封转硬拒的可触发终点 | proposed |
 | [ADR-0018](./ADR-0018-StrixFold引擎引入与1214统一纳管.md) | StrixFold 引擎引入与 1214 统一纳管（阶段 A/B） | accepted |
 | [ADR-0019](./ADR-0019-StrixFold阶段B-Agent接入面观测适配与互斥加固.md) | StrixFold 阶段 B — Agent 接入面、观测适配与互斥加固 | accepted |
+| [ADR-0020](./ADR-0020-Crucible引擎引入与C站Qwen3.8替换.md) | Crucible 引擎引入（gfx1151 第四推理后端）与 C 站 Qwen3.8-Flash-Next 替换 | proposed |
 
 ## 阅读顺序（新读者）
 

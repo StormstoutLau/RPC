@@ -29,7 +29,8 @@
 #        · known_drift 命中的项降为 WARN（已登记不隐瞒, 但**新出现的差异仍 FAIL**）
 #
 # 采集口径 (为什么用这些源, 而不是别的):
-#   · 版本取自 `opencode --version` / `claude --version` 首个 token
+#   · 版本取自 `opencode --version` / `claude --version`（plugin-probe 正则提取版本号，
+#     兼容 opencode 2.x 的 `opencode v2.6.7` 前缀与 claude 的 `2.1.258 (Claude Code)`）
 #   · opencode 插件集合取 **opencode.jsonc 的 plugin 数组**（声明口径）。
 #     刻意**不用** ~/.cache/opencode/packages/ —— 那里会累积历史包:
 #     2026-09-15 实测 B 站多一个 opencode-qwencode-auth@1.3.0 残留, 拿它当
@@ -67,14 +68,14 @@ measured_by: >-
 # scope: 适用站; 缺省 = 三站通用
 items:
   # ── 维度 1: 版本 ──
-  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "1.18.25"}
+  - {id: cli.opencode, kind: scalar, purpose: "opencode CLI 版本", expect: "2.6.7"}
   - {id: cli.claude, kind: scalar, purpose: "claude code CLI 版本", expect: "2.1.258"}
 
   # ── 维度 2: 插件集合 ──
   - id: opencode.plugins
     kind: set
-    purpose: "opencode.jsonc 的 plugin 数组 (声明启用)"
-    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@0.6.5"]
+    purpose: "opencode.jsonc 的 plugins 数组 (V2 对象条目；plugin-probe 兼容旧 plugin 字段)"
+    expect: ["@tarquinen/opencode-dcp@latest", "opencode-codex-memory@1.0.4"]
 
   - id: claude.plugins
     kind: set
@@ -108,11 +109,14 @@ items:
   # ── ARS 链落点 (opencode 侧学术研究链) ──
   # 源: ~/tools/opencode-academic-research (本地解包, 非 git checkout —— 故
   # PLUGIN-LEDGER 记的 commit 1d3032f 在站上**无法自证**, 本表不登记该 commit)
+  # 2027-01-01（opencode 2.6.7 迁移）：ARS 本地插件 `ars-session-loaded.ts` 是 V1 API，
+  # V2 无法加载 ⇒ 三站软链已移出 `~/.config/opencode/plugins/` 到 `plugins-disabled/`
+  # （保留软链与源文件，可原样移回）；故 plugins 计数 1→0、总数 25→24。
   - {id: ars.links.skills, kind: count, purpose: "ARS 落点 skills 软链数", expect: 4}
   - {id: ars.links.commands, kind: count, purpose: "ARS 落点 commands 软链数", expect: 16}
   - {id: ars.links.agents, kind: count, purpose: "ARS 落点 agents 软链数", expect: 4}
-  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数", expect: 1}
-  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 25}
+  - {id: ars.links.plugins, kind: count, purpose: "ARS 落点 plugins 软链数 (V2 迁移后移出 plugins-disabled)", expect: 0}
+  - {id: ars.links, kind: count, purpose: "ARS 落点软链总数 (上四项之和)", expect: 24}
   - {id: ars.broken, kind: count, purpose: "ARS 落点**死链**数 (必须 0: 个数相同不代表可用)", expect: 0}
   - {id: ars.source, kind: flag, purpose: "ARS 源目录 ~/tools/opencode-academic-research 存在", expect: "yes"}
 

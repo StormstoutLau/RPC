@@ -207,7 +207,7 @@ _VER_SCAN = (
     "/opt/LM-Studio/resources/app/package.json 2>/dev/null; "
     "echo '===OC==='; opencode --version 2>/dev/null | head -1; "
     "echo '===KERN==='; uname -r; "
-    # 2026-12-16 (ADR-0019 B-2): StrixFold 1214 部署/pin 版本（仅 pair 节点 A/B 有 deploy）
+    # 2026-12-16 (ADR-0019 B-2): StrixFold 1214 部署/pin 版本（仅 pair 节点有 deploy；2026-12-22 起 C/B）
     "echo '===STRIX==='; "
     "if [ -f /opt/strixfold/deploy/current/DEPLOY.json ]; then "
     "python3 -c \"import json; d=json.load(open('/opt/strixfold/deploy/current/DEPLOY.json')); "
@@ -333,7 +333,7 @@ def cmd_versions(argv) -> int:
                   f"bundle {str(stx.get('bundle_sha256',''))[:12]}"
                   + (f" · created {stx.get('deploy_created')}" if stx.get("deploy_created") else ""))
         else:
-            print("  StrixFold 1214 (pair)         — (未部署；仅 A/B pair 节点)")
+            print("  StrixFold 1214 (pair)         — (未部署；仅 pair 节点 C/B)")
     # 漂移比对
     print("\n=== 一致性检查 ===")
     for field, getter in (("RPC commit", lambda d: d.get("rpc", {}).get("commit")),
@@ -356,12 +356,14 @@ def cmd_versions(argv) -> int:
         elif "/" in str((rows.get(st) or {}).get("md5", "")):
             print(f"  ⚠ {st} 站 完整性有失败项: {(rows.get(st) or {}).get('md5')}"
                   f" → 引擎文件被改动或升级未同步 (查 cluster.py versions 明细)")
-    # 2026-12-16 (ADR-0019 B-2): StrixFold A/B 一致性 + 对 STRIXFOLD_MODELS pin
+    # 2026-12-16 (ADR-0019 B-2): StrixFold pair 一致性 + 对 STRIXFOLD_MODELS pin
+    # 2026-12-22: pair 节点由 STRIXFOLD_MODELS 的 rank0/rank1 决定（现为 C/B）。
     sf_spec = next(iter((STRIXFOLD_MODELS or {}).values()), {})
+    sf_nodes = [st for st in (sf_spec.get("rank0"), sf_spec.get("rank1")) if st]
     sf_fields = (("deploy_commit", "deploy"), ("conf_sha256", "conf"), ("bundle_sha256", "bundle"))
     for field, label in sf_fields:
         vals = {st: (rows.get(st) or {}).get("strixfold", {}).get(field)
-                for st in ("A", "B")
+                for st in sf_nodes
                 if ((rows.get(st) or {}).get("strixfold") or {}).get("deployed")}
         vals = {k: v for k, v in vals.items() if v}
         if not vals:
@@ -370,11 +372,11 @@ def cmd_versions(argv) -> int:
         if len(set(vals.values())) == 1:
             got = next(iter(vals.values()))
             if pin and got == pin:
-                print(f"  ✓ StrixFold {label:<6} A/B 一致且 == STRIXFOLD_MODELS pin ({got[:12]}…)")
+                print(f"  ✓ StrixFold {label:<6} pair 一致且 == STRIXFOLD_MODELS pin ({got[:12]}…)")
             elif pin:
-                print(f"  ⚠ StrixFold {label:<6} A/B 一致但 ≠ pin: 站上 {got[:16]}… / pin {pin[:16]}…")
+                print(f"  ⚠ StrixFold {label:<6} pair 一致但 ≠ pin: 站上 {got[:16]}… / pin {pin[:16]}…")
             else:
-                print(f"  ✓ StrixFold {label:<6} A/B 一致 ({got[:12]}…)")
+                print(f"  ✓ StrixFold {label:<6} pair 一致 ({got[:12]}…)")
         else:
             print("  ⚠ StrixFold %-6s **漂移** %s" % (
                 label, " / ".join(f"{k}={str(v)[:12]}…" for k, v in sorted(vals.items()))))
@@ -635,9 +637,12 @@ LM_DL_UNIT_FILE = "/etc/systemd/system/lm-download@.service"
 # P2 #9: SERVICE_USER 从 cluster_const.STATIONS 派生（单一真值）；此处不再写字面量。
 
 
-def _fetch_plan(repo, files, base, dl_dir, mirror):
+def _fetch_plan(repo, files, base, dl_dir, mirror, revision="main"):
     """离线可测的**纯函数**：repo/文件 → [任务]。
 
+    ★ `revision`（2026-12-21 新增）：HF 的 `resolve/<revision>/<file>` 里的 revision 默认 `main`，
+      但 **EXL3 量化包是分支不是 main 子目录**（如 `turboderp/Qwen3.8-Flash-Next-exl3` 的
+      `4.05bpw_h6_ng6`）⇒ 硬编码 main 会全量 404。接受分支名 / tag / commit sha。
     ★ 为什么**一个任务一个 URL**：站上 `lm-download@.service` 的 `ExecStart` 只吃**一个** `${DL_URL}`
       （2026-10-17 实测该 unit 文件）⇒ GGUF 分片 + mmproj 这类多文件**必须拆成 N 个任务**，塞进同一 env 无解。
     ★ 为什么**必须走本通道**：`hf-mirror` 无 Xet 端点 ⇒ `hf download` 回落常规 HTTP ⇒ 撞 HF 的
@@ -652,31 +657,34 @@ def _fetch_plan(repo, files, base, dl_dir, mirror):
     rname = rname or owner
     dl = dl_dir or f"/home/{SERVICE_USER}/.lmstudio/models/{owner}/{rname}"
     host = "https://huggingface.co" if mirror == "hf" else "https://hf-mirror.com"
+    rev = revision or "main"
     out = []
     for i, f in enumerate(files, 1):
         task = base if len(files) == 1 else f"{base}-{i}"
         env = [f"# {task} — 由 `cluster.py models fetch` 下发（统一入口; ADR-0004 D3①）",
                f"# repo: {repo}",
+               f"# revision: {rev}",
                f"# file: {f}",
-               f"DL_URL={host}/{repo}/resolve/main/{f}",
+               f"DL_URL={host}/{repo}/resolve/{rev}/{f}",
                f"DL_DIR={dl}",
                f"DL_OUT={f.rsplit('/', 1)[-1]}"]
-        out.append({"task": task, "url": f"{host}/{repo}/resolve/main/{f}", "dir": dl, "env": env})
+        out.append({"task": task, "url": f"{host}/{repo}/resolve/{rev}/{f}", "dir": dl, "env": env})
     return out
 
 
 def _cmd_models_fetch(argv) -> int:
     """cluster.py models fetch <repo> <文件> [<文件>...] --station A|B|C
-    [--name 任务名] [--dir DL_DIR] [--mirror hf-mirror|hf] [--go]
+    [--name 任务名] [--dir DL_DIR] [--mirror hf-mirror|hf] [--revision REV] [--go]
 
     ★ 默认只出计划；`--go` 才下发（与 link / prune / containers 同纪律）。
     ★ 用 `systemctl start --no-block`：单元是 `Type=oneshot` ⇒ 不带 `--no-block` 会在**整个下载过程**阻塞。
+    ★ `--revision`：EXL3 量化包在**分支**上（如 `4.05bpw_h6_ng6`），不给就按 `main` 拼 URL ⇒ 全量 404。
     """
-    pos, station, base, dl_dir, mirror, go = [], None, None, None, "hf-mirror", False
+    pos, station, base, dl_dir, mirror, revision, go = [], None, None, None, "hf-mirror", "main", False
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--station", "--name", "--dir", "--mirror") and i + 1 < len(argv):
+        if a in ("--station", "--name", "--dir", "--mirror", "--revision") and i + 1 < len(argv):
             v = argv[i + 1]
             if a == "--station":
                 station = v.upper()
@@ -684,6 +692,8 @@ def _cmd_models_fetch(argv) -> int:
                 base = v
             elif a == "--dir":
                 dl_dir = v
+            elif a == "--revision":
+                revision = v
             else:
                 mirror = v
             i += 2
@@ -696,7 +706,7 @@ def _cmd_models_fetch(argv) -> int:
         i += 1
     if len(pos) < 2:
         print("用法: cluster.py models fetch <repo> <文件> [<文件>...] --station A|B|C "
-              "[--name 任务名] [--dir DL_DIR] [--mirror hf-mirror|hf] [--go]")
+              "[--name 任务名] [--dir DL_DIR] [--mirror hf-mirror|hf] [--revision REV] [--go]")
         return 1
     repo, files = pos[0], pos[1:]
     if "/" not in repo:
@@ -706,12 +716,12 @@ def _cmd_models_fetch(argv) -> int:
         print("[models fetch] repo/文件名含单引号 ⇒ 会被远端下发命令截断，拒绝执行")
         return 1
     if station not in ("A", "B", "C"):
-        print("[models fetch] 必须显式 --station A|B|C（落盘站）。实测 2026-10-17: B 站已装该单元，C 站无 tasks 目录")
+        print("[models fetch] 必须显式 --station A|B|C（落盘站）。单元需先在落盘站安装：实测 2026-12-21 B/C 已接")
         return 1
     if base is None:
         base = repo.split("/")[-1].replace("-GGUF", "").lower() or "model"
-    plan = _fetch_plan(repo, files, base, dl_dir, mirror)
-    print(f"[models fetch] {repo} → {station} 站 · {len(plan)} 个任务（mirror={mirror}）"
+    plan = _fetch_plan(repo, files, base, dl_dir, mirror, revision)
+    print(f"[models fetch] {repo}@{revision} → {station} 站 · {len(plan)} 个任务（mirror={mirror}）"
           + ("" if go else "   （计划 · --go 才下发）"))
     for t in plan:
         print(f"\n  ── 任务 {t['task']} —— {t['url']}")

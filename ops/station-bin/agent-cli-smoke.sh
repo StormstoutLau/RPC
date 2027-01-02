@@ -7,8 +7,9 @@
 #   opencode:  echo '<prompt>' | timeout N opencode run -m <provider/model>
 #              (1.18.25 位置参数形式挂死, 只能用 stdin 管道形式 —— 位置参数另有一段**观测**(非判据),
 #               2026-09-16 由负向断言降级, 理由见下方 G10 段注释)
-# 模型 id (2026-09-16 起): provider 统一为 `local`, 即 local/<flavor> (旧名 cluster-litellm/* 已不存在)
-# 前置: 各站模型已加载 (B: nemotron / A: gpt-oss-120b / C: gpt-oss-120b); 未加载时报 SKIP 不算 FAIL
+# 模型 id: provider 统一为 `local`, 即 local/<flavor>；现行可用 `local/m27-q4ks` / `local/qwen3.8-flash-next`
+#   / `local/qwen4-35b-a3b` / `local/main`（旧 `local/nemotron`、`local/gpt-oss` 已于 O-200 随模型退役删除）
+# 前置: 各站模型已加载 (三站现役本地 GGUF 示例: m27-q4ks); 未加载时报 SKIP 不算 FAIL
 # 用法: bash agent-cli-smoke.sh          # 全量
 #       bash agent-cli-smoke.sh B        # 仅 B 站
 #       bash agent-cli-smoke.sh A        # 仅 A 站
@@ -39,9 +40,9 @@ HOST_C="${HOST_C:-${RPC_USER}@192.168.10.37}"
 if [ "$SCOPE" = "ALL" ] || [ "$SCOPE" = "B" ]; then
   LOADED=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_B" "pgrep -c -f llama-server" 2>/dev/null || echo 0)
   if [ "${LOADED:-0}" -lt 1 ]; then
-    report B-backend SKIP "llama-server 未运行, 先 infer-load nvidia-nemotron-3-super"
+    report B-backend SKIP "llama-server 未运行, 先 infer-load m27-q4ks"
   else
-    # B-claude: LiteLLM(4000)→nemotron; 冷缓存 33k 预填可能 ~20min, 热缓存 30-120s
+    # B-claude: 站上 claude -p 形态（模型由站上 claude 配置决定；冷缓存预填可能较慢）
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_B" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
 out=/tmp/smoke-claude-$$.out
@@ -58,10 +59,10 @@ REMOTE
     else
       report B-claude FAIL "$OUT"
     fi
-    # B-opencode: local/nemotron (直连本机引擎), stdin 管道形式
+    # B-opencode: local/m27-q4ks (直连本机引擎), stdin 管道形式
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_B" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
-out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/nemotron 2>/dev/null | tail -1)
+out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/m27-q4ks 2>/dev/null | tail -1)
 echo "OUT=$out"
 REMOTE
 )
@@ -78,9 +79,9 @@ if [ "$SCOPE" = "ALL" ] || [ "$SCOPE" = "A" ]; then
   : # HOST_A 见文件头（O-177 #9）
   LOADED=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_A" "pgrep -c -f llama-server" 2>/dev/null || echo 0)
   if [ "${LOADED:-0}" -lt 1 ]; then
-    report A-backend SKIP "llama-server 未运行, 先 infer-load gpt-oss-120b"
+    report A-backend SKIP "llama-server 未运行, 先 infer-load m27-q4ks"
   else
-    # A-claude: 直连 A 本机 llama-server(8080) gpt-oss, 快
+    # A-claude: 直连 A 本机 llama-server(8080), 快
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_A" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
 out=/tmp/smoke-claude-$$.out
@@ -97,10 +98,10 @@ REMOTE
     else
       report A-claude FAIL "$OUT"
     fi
-    # A-opencode: local/gpt-oss (直连 A 本机引擎)
+    # A-opencode: local/m27-q4ks (直连 A 本机引擎)
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_A" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
-out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/gpt-oss 2>/dev/null | tail -1)
+out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/m27-q4ks 2>/dev/null | tail -1)
 echo "OUT=$out"
 REMOTE
 )
@@ -117,7 +118,7 @@ if [ "$SCOPE" = "ALL" ] || [ "$SCOPE" = "C" ]; then
   : # HOST_C 见文件头（O-177 #9）
   LOADED=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_C" "pgrep -c -f llama-server" 2>/dev/null || echo 0)
   if [ "${LOADED:-0}" -lt 1 ]; then
-    report C-backend SKIP "llama-server 未运行, 先 cluster.py load gpt-oss-c"
+    report C-backend SKIP "llama-server 未运行, 先 cluster.py load m27-q4ks-c"
   else
     # C-claude: 直连 C 本机 llama-server(8080), 同 A 形态
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_C" 'bash -s' <<'REMOTE' 2>/dev/null
@@ -136,10 +137,10 @@ REMOTE
     else
       report C-claude FAIL "$OUT"
     fi
-    # C-opencode: local/gpt-oss (直连本机引擎), stdin 管道形式
+    # C-opencode: local/m27-q4ks (直连本机引擎), stdin 管道形式
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_C" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
-out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/gpt-oss 2>/dev/null | tail -1)
+out=$(echo 'reply with exactly: OK' | timeout 180 opencode run -m local/m27-q4ks 2>/dev/null | tail -1)
 echo "OUT=$out"
 REMOTE
 )
@@ -171,7 +172,7 @@ if [ "$SCOPE" = "ALL" ] || [ "$SCOPE" = "B" ]; then
     T0=$(date +%s)
     OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST_B" 'bash -s' <<'REMOTE' 2>/dev/null
 cd /tmp
-out=$(timeout 25 opencode run -m local/nemotron 'reply with exactly: OK' 2>/dev/null | tail -1)
+out=$(timeout 25 opencode run -m local/m27-q4ks 'reply with exactly: OK' 2>/dev/null | tail -1)
 echo "OUT=$out"
 REMOTE
 )
@@ -195,7 +196,7 @@ if [ "$SCOPE" = "ALL" ]; then
     report d6-task SKIP "B backend 未加载, 先 infer-load (agent-cli 端到端依赖模型)"
     report d6-timeout SKIP "B backend 未加载, 跳过超时注入"
   else
-    OUT=$("$PS" -NoProfile -ExecutionPolicy Bypass -File "$ACF" task paper --card "$CARD" --model nemotron 2>&1) || true
+    OUT=$("$PS" -NoProfile -ExecutionPolicy Bypass -File "$ACF" task paper --card "$CARD" --model m27-q4ks-b 2>&1) || true
     if echo "$OUT" | grep -q 'TASK_DONE .* exit=0'; then
       report d6-task PASS "agent-cli task 端到端 exit=0"
     else
@@ -203,7 +204,7 @@ if [ "$SCOPE" = "ALL" ]; then
     fi
     # 超时注入: timeout_s=5 卡死任务 -> wrapper 退出码 6 (A13)
     TMOUT=d:/RPC/spec/d6-agent-standard/test-cards/timeout.md
-    "$PS" -NoProfile -ExecutionPolicy Bypass -File "$ACF" task paper --card "$TMOUT" --model nemotron >/dev/null 2>&1
+    "$PS" -NoProfile -ExecutionPolicy Bypass -File "$ACF" task paper --card "$TMOUT" --model m27-q4ks-b >/dev/null 2>&1
     tc=$?
     if [ "$tc" -eq 6 ]; then
       report d6-timeout PASS "timeout_s=5 -> exit 6 (A13)"

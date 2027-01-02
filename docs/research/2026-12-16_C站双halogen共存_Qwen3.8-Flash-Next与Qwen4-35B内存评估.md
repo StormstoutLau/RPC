@@ -1,15 +1,15 @@
 ---
 id: research-c-halogen-coexist-qwen4-2026-12-16
 type: research
-version: 1.0
-status: done（2026-12-16：C 站现状只读实测 + 两档 1M 互斥与降 ctx 共存内存预算；未改 C 站配置、未实际加载 Qwen4）
+version: 1.1
+status: done（2026-12-16：C 站现状只读实测 + 两档 1M 互斥与降 ctx 共存内存预算；2026-12-17 补充 `free/MemAvailable` 与“常驻工作集余量”双口径说明；未改 C 站配置、未实际加载 Qwen4）
 date: 2026-12-16
 related: [ADR-0014]
 ---
 
 # C 站 halogen Qwen3.8-Flash-Next 与 Qwen4-35B-A3B 同站共存内存评估
 
-> **一句话**：C 站当前运行的 `halogen-qwen3.8-flash-next`（1M/4 slots，halogen 0.20.7）实际占用约 100 GiB 统一内存，剩余约 17–20 GiB；`qwen4-35b-a3b` 的 1M/4 slots 配方需约 47.5 GiB，因此**当前不能同时拉起**。
+> **一句话**：C 站当前运行的 `halogen-qwen3.8-flash-next`（1M/4 slots，halogen 0.20.7）已常驻工作集约 100 GiB；**不驱逐现有工作集前提下的可分配余量约 17–20 GiB**（`free` 显示的 `available 90 GiB` 主要是可回收文件页缓存，口径区别见 §1.1）。`qwen4-35b-a3b` 的 1M/4 slots 配方需约 47.5 GiB，因此**当前不能同时稳定拉起/共存**。
 >
 > **降 ctx 是否可行**：**可以，但仅“把两边 ctx 都设成 262k”不够**（默认 2× KV 池 + bf16 仍约 124 GiB）。需要两边都 `ctx ≤ 262144`、把 `HALOGEN_KV_POOL_POSITIONS` 固定为 1×ctx、Flash-Next 开 `HALOGEN_KV8=1`（int8 KV）并降低 `HALOGEN_MAX_TOK`：这样理论合计约 103–107 GiB，余量约 9–13 GiB，属**偏紧但可行**；都降到 131k 约 98–102 GiB，余量约 14–18 GiB，更稳。
 >
@@ -32,13 +32,22 @@ related: [ADR-0014]
 | DRM / GTT | GTT total `125,829,120,000 B` ≈ **117.2 GiB**；GTT used `26,364,538,880 B` ≈ **24.55 GiB**；VRAM total 4 GiB / used 0.46 GiB |
 | 磁盘 | `/`（含 `/data`）1.8T，已用 792G，可用 **946G** |
 
-**为什么 `MemAvailable 90.6 GiB` 不能当作真实余量**：它主要来自 `Cached 90.5 GiB`，其中容器 `file_mapped 77.2 GiB`（`active_file 62.4 GiB` 是正在使用的 Flash-Next 权重与 ngram 文件页）。真正空闲的 `MemFree` 仅 0.77 GiB；靠回收 active 模型页腾空间会直接造成 Flash-Next 抖动和重读。
+**先分清两种口径（2026-12-17 补充）**：`free -g` 的 `available 90 GiB` 与“还空着多少内存可分配”不是同一个指标，容易误读。
 
-**当前占用量级**：
+| 口径 | 实测值 | 含义 |
+|---|---|---|
+| `free` 的 `free` / `/proc/meminfo MemFree` | 0.75–0.77 GiB | 完全未使用、无需回收即可分配的内存 |
+| `free` 的 `used` | 30 GiB | `MemTotal - free - buff/cache`；含 **GTT 24.55 GiB**（GPU 驱动 KV/计算缓冲，UMA 上同样从系统内存扣，但 `free` 不单列）+ anon 2.4 GiB + kernel/驱动等 |
+| `buff/cache` / `Cached` | 90.4–90.5 GiB | 干净文件页：容器 `file` 77.2 GiB（`file_mapped` 77.16，其中 Flash-Next 权重 62.1 GiB + ngram/其他文件页约 15 GiB；`active_file` 62.4、`inactive_file` 14.3 GiB）+ 宿主其他页缓存约 13 GiB |
+| `available` / `MemAvailable` | 90.6 GiB | 内核估算 = `MemFree` + 可回收页缓存；因 `Mlocked` 仅 16 kB、绝大部分 `Cached` 是干净文件页，所以几乎全部 `Cached` 被计为可回收 |
 
-- 按 cgroup `80.1 GiB` + GTT `24.55 GiB` ≈ **104.6 GiB** → 相对 121.5 GiB 只剩约 **16.9 GiB**；
+因此 `available 90 GiB` 是**“必要时可驱逐文件页腾出”的天花板**，不是“分配给新模型且不影响 Flash-Next 的余量”。其中约 77 GiB 正在承载 Flash-Next 权重/ngram 热页；真正空闲的 `MemFree` 只有 0.77 GiB；靠回收 active 模型页腾空间会直接造成 Flash-Next 抖动和重读。
+
+**为“再叠加一档模型”做容量规划时，用“已常驻工作集 + 不可回收占用”口径**：
+
+- 按 cgroup `80.1 GiB` + GTT `24.55 GiB` ≈ **104.6 GiB** → 相对 121.5 GiB 剩约 **16.9 GiB**；
 - 按 `file_mapped 77.2 GiB` + GTT `24.55 GiB` ≈ 101.7 GiB → 约剩 **19.8 GiB**（不含 anon/kernel）。
-- 两种口径下，**实际余量约 17–20 GiB**，远小于 Qwen4 1M 所需的 47.5 GiB。
+- 即：**不驱逐 Flash-Next 现有工作集的前提下，可分配余量约 17–20 GiB**（此前文中简称“余量”）；该口径用于判断 Qwen4 1M（需 47.5 GiB）能否稳定叠加，结论是远远不够。
 
 ### 1.2 Qwen4 资产与镜像（均已就位，不是存储/镜像问题）
 
@@ -83,6 +92,8 @@ related: [ADR-0014]
 ## 3. 不同 ctx 组合的预算（总量 121.5 GiB）
 
 假设：给宿主/驱动/系统预留约 5 GiB；working 用上表值或区间（Flash 降 `max_tok` 后约 8–12 GiB）；Qwen4 262k/131k 的 KV 为线性外推（标注估算）。余量 = 121.5 − 5 − 合计。
+
+**口径提醒**：本节直接用“常驻工作集（权重 + KV + working）合计”与 121.5 GiB 比较，不把可回收文件页缓存当作免费余量（见 §1.1 双口径）。若只看 `MemAvailable 90.6 GiB`，会误以为 Qwen4 1M（47.5 GiB）能直接装下；但那样必须驱逐约 35 GiB 的 Flash-Next 权重热页，导致其推理反复缺页读盘、性能崩塌，且 ngram 页缓存进一步竞争；因此 1M + 1M 的“超过 121.5 GiB”判定仍然成立。
 
 | 组合 | 合计估算 | 余量估算 | 判断 |
 |---|---:|---:|---|

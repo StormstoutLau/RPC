@@ -119,6 +119,8 @@ station_runtime:
   - ops/station-bin/claude-1214
   - ops/station-bin/backup-memories.sh
   - ops/station-bin/ocrun
+  # 2026-12-22: A 站热管理 L1 采样器（thermal-monitor.timer 每 5s 调起；只读 sysfs → JSONL + kmsg 告警）
+  - ops/station-bin/thermal-monitor
   - ops/lm-download/lm_manifest.py
   - ops/lm-download/lm_recon.py
   - ops/lm-download/lm_jobs_inspect.py
@@ -144,6 +146,7 @@ shell_strict:
     - ops/station-bin/ocrun
     - ops/station-bin/backup-memories.sh
     - ops/station-bin/claude-1214
+    - ops/station-bin/thermal-monitor
     - ops/station-bin/_worker_entry.sh
     - ops/station-bin/_worker_gate.sh
   libs:

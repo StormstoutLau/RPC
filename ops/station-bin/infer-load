@@ -157,9 +157,9 @@ if [ ! -f "$CONF" ]; then
   }
   REPO=$(dirname "$F")
   if echo "$F" | grep -q -- '-of-0000'; then SZ=$(du -smL "$REPO" | cut -f1); else SZ=$(( $(stat -c%s "$F") / 1048576 )); fi
-  # 后端默认判定: 默认 unsloth (除 embedding 小模型用 llama-single)
+  # 后端默认判定: 默认 unsloth (除 embedding 模型用 llama-single)
   if [ -z "$BACKEND" ]; then
-    case "$ALIAS" in all-minilm*) BACKEND="llama-single";; *) BACKEND="unsloth";; esac
+    case "$ALIAS" in all-minilm*|qwen3-embedding*) BACKEND="llama-single";; *) BACKEND="unsloth";; esac
   fi
   RPCV=""
   if [ "$BACKEND" = "llama-rpc" ]; then RPCV="auto"; fi
@@ -169,7 +169,11 @@ if [ ! -f "$CONF" ]; then
   #   对齐目标是**手工成功形态**(完全不给 `--n-cpu-moe`, 等价于 0) ⇒ 缺省改 0。
   #   ⚠ 本行只在**首次生成 conf** 时生效; 已存在的 conf 不会被改写(要改请直接编辑 conf)。
   NCM=0
-  EMB=""; case "$ALIAS" in all-minilm*) EMB="--embedding";; esac
+  EMB=""
+  case "$ALIAS" in
+    all-minilm*) EMB="--embedding" ;;
+    qwen3-embedding*) EMB="--embedding --pooling last -ub 8192" ;;
+  esac
   # P1 #4: MODEL_PATH 走 conf_escape（双引号 + 固定转义集），与 conf_get_kv/conf_parse 互逆。
   MP_ESC=$(conf_escape "$F") || { echo "ERROR: MODEL_PATH 含非法字符 (换行)"; exit 1; }
   sudo tee "$CONF" >/dev/null <<CEOF

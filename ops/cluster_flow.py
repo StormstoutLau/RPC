@@ -61,9 +61,9 @@ def cmd_e2e() -> int:
 
     2026-10-29（O-179 P2-余）：原为写死 `127.0.0.1:8080` —— 单站多模型后，第二个模型绑
     18080，写死 8080 会问候**另一个模型**（或空端口），把「引擎在线」判成引擎离线。
-    ★ 2026-12-16 (ADR-0019 B-2): StrixFold pair 运行中时，A=rank0 探 :18080 /health
-      (model=dsv41)，B=rank1 以 tf-dsv41-lanes 进程判定为在线（pair 由 A 站 API 服务），
-      不再把 A/B 误报成 :8080 离线。
+    ★ 2026-12-16 (ADR-0019 B-2): StrixFold pair 运行中时，rank0 站（2026-12-22 起 C）探 :18080 /health
+      (model=dsv41)，B=rank1 以 tf-dsv41-lanes 进程判定为在线（pair 由 rank0 站 API 服务），
+      不再把 pair 两站误报成 :8080 离线。
     exit 0 全在线；任一离线 exit 1 并提示 load。
     """
     pair = None
@@ -107,6 +107,17 @@ def cmd_e2e() -> int:
                           f"pair 不完整")
                     offline.append((st, 18084))
             continue
+        # 2026-12-23: Crucible 按需引擎（Mistral 5 Nano 等）在线判定（:8790）
+        ok_cr, out_cr = ssh_run(st, "curl -s --max-time 5 http://127.0.0.1:8790/health")
+        if ok_cr and (out_cr or "").strip().startswith("{"):
+            try:
+                _hj = json.loads(out_cr.strip())
+            except ValueError:
+                _hj = None
+            if isinstance(_hj, dict) and (_hj.get("status") == "ok" or _hj.get("model")):
+                print(f"[e2e] {st} 站 :8790 ✓ Crucible 在线  {out_cr.strip()[:40]}")
+                online.append((st, 8790))
+                continue
         ok_m, models = _station_model_ports(st)
         targets = sorted(set(models.values())) if (ok_m and models) else [STATION_PORT.get(st, 8080)]
         for p in targets:
@@ -995,7 +1006,7 @@ def cmd_flow(argv) -> int:
                     break
         if _sf_alias or _sf_live:
             print(f"\n[flow] 拒绝 bench: 目标为 StrixFold 1214 pair（{_sf_alias or _sf_live}）"
-                  f" —— 1214 无 llama timings；且 pair 跨 A+B，禁止 flow 的无参卸载收尾。\n"
+                  f" —— 1214 无 llama timings；且 pair 跨双机，禁止 flow 的无参卸载收尾。\n"
                   f"       请改用 `cluster.py reqlog sample/summary` 或直接 /v1/chat/completions 计时。\n"
                   f"       未执行任何加载/卸载。")
             return 2

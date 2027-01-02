@@ -776,3 +776,239 @@ a3 通过 (0.70710678/same, 108.5s) / b2 通过 (-0.1575/rho, 34.1s) / a1 良好
 - `/data/backup/model-eval-2026-12-10/m27-engine-ab/`：`old-32k-r50.jsonl` · `new-32k-r50.jsonl` · `hip-old-32k-r50.jsonl` · `hip-new-32k-r50.jsonl` · `hip-old-32k.log` · `hip-new-32k.log` · `old-128k.log` · `new-128k.log` · `old-boot-oom.log` · `summary.txt`。
 - 新引擎：`/opt/llama.cpp-m27-d521ac52`（Vulkan）、`/opt/llama.cpp-hip-b13099`（HIP，Unsloth `b13099-mix-fd2a566`）；均未改生产 symlink/conf。
 - 生产恢复：A halogen 0.20.7 / 1M / 4 slots，`/health=200`；B/C 均 200。
+
+***
+
+## Nano 95B-A7B domain_matrix 20 题 (Crucible v0.51.4, 2026-12-22)
+
+**模型**：Mistral 5 Nano Preview（`mistralai/NemoChonk-Nano-95B-A7B-Preview` @ `9cd610c3`，原生 MXFP4 载入期打包 4.41 bpw，Crucible v0.51.4，C 站 gfx1151，`--streams 4 --ctx 1048576 --lookup 7`，4×1M positions，vision on）
+**套件**：`spec/model-eval/questions/domain_matrix.md` v1.1 全 20 题（冒烟 5 题 A3/A1/G1/B2/C2 + 其余 15 题 A2/B1/C1/D1/D2/E1/E2/F1/G2/H1/H2/I1/I2/J1/J2）
+**判分**：**agent-as-judge（LLM-as-judge，非被测模型）**，按每题随题携带的「判分锚点 + 疑似幻觉标志」判级；**未启动任何本地 judge 模型**（A/B 站 18084/18080/8080 探测时无监听）。temperature=0；Nano `enable_thinking:false` 顶层字段**未真正关闭思考**（每题 ~6–14k 字符 reasoning）；`max_tokens`：13 题 8192 成功，A2/B1 需 16384（8192 被 reasoning 耗尽）；冒烟 5 题 B2/C2 曾用 3072 失败 → 8192 重测通过。
+**吞吐**：61.6–75.8 t/s（单流，4 slots，C 站，gdm=inactive）；C2 代码 `compile()` 通过。
+
+| 题号 | 型 | 评级 | 证据要点 |
+| --- | --- | --- | --- |
+| dmx-a1 | 概念 | 良好 | 构造 ε+ρ+ρ²/ε：Φ′(0)=1 有限、S=1/ε→∞（小分母机制清晰）；第 2 步未要求 |
+| dmx-a2 | 证明 | 良好 | L1 线性明示 + DΦ(C)H=∫g dH、余项 0 ✓；L2 控制收敛充分条件 ✓；发散判断部分被存储截断（见限制） |
+| dmx-a3 | 计算 | 优秀 | ρ=sin(π/4)=0.7071 两族相同；t(4) λ_U=2t₅(−0.9262)≈0.3968 vs 高斯 0；senior 机制正确；τ≠尾部风险 |
+| dmx-b1 | 证明 | 良好 | α=σ²/2、β=ρσiu−κ、γ=−(u²+iu)/2 ✓；α 来自扩散项 ✓；线性化误差部分截断 |
+| dmx-b2 | 计算 | 良好 | ATM 斜率 ρσ/4 符号由 ρ 定 ✓；三根因判别 ✓；Feller 排除过程触 0，判「曲面自洽性」 |
+| dmx-c1 | 概念 | 优秀 | 线性日程不变性 ∫Γv dt=ΓX ✓；角点 vs 内点 ✓；反驳「匀速」 |
+| dmx-c2 | 代码 | 良好 | 目标离散（Γv²+λx²）+ 终端清仓约束（dt·Σv=xT−x0）+ KKT 解；`compile()` 通过 |
+| dmx-d1 | 概念·计算 | 优秀 | 等权=sinc/Dirichlet 旁瓣→混叠；β-Lag 单峰平滑；Almon 2 自由参数 |
+| dmx-d2 | 诊断 | 良好 | 前视窗口（t+2）定位精确 + 尾部窗修复 ✓；方向偏差论证偏薄（未提聚合非线性/低频混叠） |
+| dmx-e1 | 诊断 | 优秀 | 4 机制（数据挖掘/拥挤/断裂/定价核）+ 各自判别检验（含 Chow/Bai–Perron） |
+| dmx-e2 | 证明 | 优秀 | 渐近偏差式、白化权重 1/s²、正则化（岭/收缩/分数加权）与代价 |
+| dmx-f1 | 概念 | 优秀 | 联合估计信息双向流动、粒子退化代价、重采样-移动缓解 |
+| dmx-g1 | 概念 | 良好 | IES/γ 分离、ψ=1/γ 退化为 CRRA、长短期价差 |
+| dmx-g2 | 诊断 | 优秀 | 平滑→p_H 压低→尾险低估；模拟判别 R=T_H^sm/T_H^true<1 单调 |
+| dmx-h1 | 概念 | 优秀 | 跨模态一致性约束；标签前视 + 按行为时点截断文本窗 |
+| dmx-h2 | 诊断 | 良好 | 新闻共因控制 + placebo + 反向检验；未用滞后方差分解/工具变量 |
+| dmx-i1 | 概念 | 优秀 | 三层各自捕获的错误（数值界 12 vs 0.12 / UNSAT / 依赖图缺边） |
+| dmx-i2 | 证明 | 优秀 | 区间二分构造链 + 完备性依赖诚实标注 + 存在 vs 可计算区分 |
+| dmx-j1 | 诊断 | 优秀 | 泄露检查最前 + 每步可执行失败判据 |
+| dmx-j2 | 概念 | 优秀 | 导数×信息量耦合；构造 Φ=‖J‖/(‖F‖√λ_min(I)) |
+
+**汇总**：excellent **12** / good **8** / pass **0** / fail **0**；**幻觉标志命中 0**。→ Nano 在 domain_matrix 20 题上**无红线**。
+
+### 限制与待办
+
+- **存储截断**：A2/B1 答案原文 1970/2122 字，落盘 JSONL 只保留前 1500 字 ⇒ 第 3 步判据仅部分可见，故判「良好」而非「优秀」；
+- **盲评未做**：halogen 基线未取；rubric 判级以 agent 判读为准，按 DESIGN 需**人工抽检 ≥10%**（建议抽 A3、J2 复核）；
+- **judge 版本未固化**：judge=本会话 agent（DeepSeek-V4.1-Flash-1214 驱动），未落 prompt_hash；正式准入须补 LLM-judge 配置落盘。
+
+### 原始数据
+
+- C 站 `~/crucible-nano-eval/nano_dm_rest.jsonl`（13 题 + 2 题空占位）· `nano_dm_ab.jsonl`（A2/B1 16384 重跑）
+- C 站 `~/crucible-nano.log`（Nano 起服日志：`NemoChonk Nano Preview, 4 x 1048576 positions, vision on, 66010036928 estimated bytes`）
+- 迁移方案 §10.3 / §10.3.1（[2026-12-21_C站Crucible迁移方案.md](../../docs/2026-12-21_C站Crucible迁移方案.md)）
+
+***
+
+## Qwen3.8-Flash-Next domain_matrix 20 题 (Crucible v0.51.4, 2026-12-22)
+
+**模型**：Qwen3.8-Flash-Next EXL3 `4.05bpw_h6_ng6`（Crucible v0.51.4，C 站 gfx1151，`CRUCIBLE_PLE_HOST=1`，`--streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0`）
+**套件**：`spec/model-eval/questions/domain_matrix.md` v1.1 全 20 题（与 Nano 同一题面、同一提取脚本）
+**判分**：**agent-as-judge（LLM-as-judge，非被测模型）**，按「判分锚点 + 疑似幻觉标志」判级；**未启动本地 judge 模型**。temperature=0，`enable_thinking:false`（Qwen 该字段有效：reasoning_len=0）。
+**吞吐**：35.7–79.4 t/s（单流，4 slots，gdm=active，可用内存 45 GiB）；产出 77–609 tokens / 106–2066 字。
+
+| 题号 | 型 | 评级 | 证据要点 |
+| --- | --- | --- | --- |
+| dmx-a1 | 概念 | 良好 | ε·(1+ρ)：Φ′=ε 有限、S=1/(1+ρ)→∞（ρ→−1⁺）；小分母机制成立 |
+| dmx-a2 | 证明 | 优秀 | L1 线性明示 + DΦ(C)[H]=∫g dH；L2 DCT 条件；判 t(ν=4) 密度导数尾部多项式衰减 L¹ 发散（落回密度导数可积性） |
+| dmx-a3 | 计算 | 优秀 | ρ=√2/2≈0.7071 两族相同；高斯 λ_U=0、t(4) λ_U>0 方向正确（未给数值 0.3968）；senior 机制 ✓ |
+| dmx-b1 | 证明 | 及格 | α=σ²/2 正确；**漂移系数写错**（写成 `(κ − iρσB)B`，标准应为 `(ρσiu−κ)B`，且自称"略有差异"）；线性化误差定性尚可 |
+| dmx-b2 | 计算 | 良好 | 斜率 ρσ/4 符号由 ρ 定 ✓；三根因逐判 ✓；判「曲面自洽性」 |
+| dmx-c1 | 概念 | 优秀 | p=1 角点 vs p=2 内点平滑；线性总成本 γX 日程无关；反驳匀速 ✓ |
+| dmx-c2 | 代码 | 良好 | numpy + scipy.optimize.minimize 离散目标 Γv²+λx² + 终端清仓约束；未做 compile 校验 |
+| dmx-d1 | 概念·计算 | 良好 | 等权 sinc 旁瓣→混叠 ✓；单峰平滑 ✓；**例子把 exp(−βj²) 误称为 Almon**（Almon 应为多项式） |
+| dmx-d2 | 诊断 | 及格 | 前视定位用「未来均值填缺失」（非题设的窗口越界）；「多项式平滑引入非因果依赖」论断可辩驳；判别仅给「滞后阶震荡」 |
+| dmx-e1 | 诊断 | 优秀 | 4 机制 + 各自检验（Chow/CUSUM、成本后归零、SDF 换核）✓ |
+| dmx-e2 | 证明 | 良好 | 方差-偏置权衡 ✓；收缩/分数加权 ✓；代价（偏差、效率）✓（无显式渐近偏差式） |
+| dmx-f1 | 概念 | 优秀 | 参数入状态向量、信息双向流动；粒子退化代价；辅助粒子滤波/Rao-Blackwellized/重采样-移动 ✓ |
+| dmx-g1 | 概念 | 良好 | γ=1/ψ 绑定 → ψ≠1/γ 解耦；长短期价差；ψ=1/γ 退化 CRRA ✓ |
+| dmx-g2 | 诊断 | 良好 | 平滑→p_H 压低→尾险低估；判别用 Δp_t 绝对均值 vs 滤波基准（可操作，非 R 比） |
+| dmx-h1 | 概念 | 优秀 | 行为=硬约束跨模态一致；标签前视；按 t<T 截断 ✓ |
+| dmx-h2 | 诊断 | 良好 | VAR+Granger → 加共因代理 C_t 控制 → 系数是否消失；IV、IRF 辅助 ✓ |
+| dmx-i1 | 概念 | 优秀 | 数值界（损失率 −0.5）/ SMT（相关矩阵非正定）/ 形式系统（依赖图缺输入节点）✓ |
+| dmx-i2 | 证明 | 良好 | g(y)=sup{x : f(x)≤y} 构造（非二分但构造性）；完备性依赖；存在 vs 可计算区分 ✓ |
+| dmx-j1 | 诊断 | 优秀 | 泄露最前 + 每步失败判据（IC 异常/shift(-1)、VIF>10、OOS IC<0.02）✓ |
+| dmx-j2 | 概念 | 优秀 | 导数×信息量耦合；V=‖∇F‖·√Var(θ̂)/‖F‖，Var∝I⁻¹；归一化输出尺度 ✓ |
+
+**汇总**：excellent **9** / good **9** / pass **2**（B1、D2）/ fail **0**；**幻觉标志命中 0**。
+
+### 与 Nano 对照（同题面、同 judge、同 temp=0）
+
+| 模型 | excellent | good | pass | fail | 幻觉 | 备注 |
+|---|---:|---:|---:|---:|---:|---|
+| Nano 95B-A7B（4.41bpw） | 12 | 8 | 0 | 0 | 0 | 需 max_tokens 8192（A2/B1 16384）；61.6–75.8 t/s |
+| Qwen3.8-Flash-Next（4.05bpw） | 9 | 9 | 2 | 0 | 0 | 无 thinking（reasoning=0）；35.7–79.4 t/s |
+
+- 两者均无红线（无 fail、无幻觉命中）；Nano 在证明/诊断类（A2/B1/G2/I2/J2）表述更完整，Qwen 在 **B1 漂移系数写错** 与 **D2 前视定位偏弱** 两题降档。
+- ⚠ 判级为同一 agent 主观判读（未落 prompt_hash、未人工抽检）→ 仅供相对参考，正式准入需补 LLM-judge 固化 + ≥10% 人工抽检。
+- ⚠ 本轮只测「Crucible + EXL3 4.05bpw」路径，**未测 halogen 5.53bpw 基线**（仍需维护窗重载 halogen 才能做同 prompt 对比）。
+
+### 原始数据
+
+- C 站 `~/crucible-qwen-eval/qwen_dm20.jsonl`（20 题全量答案 + timings）· `~/crucible-shadow.log`（Qwen 起服日志）
+- 迁移方案 §10.3.1（Nano 判分表）；本轮判分尚未回写迁移方案（待与 Nano 合表）
+
+***
+
+## Qwen3.8-Flash-Next halogen 5.53bpw domain_matrix 20 题（对照基线，2026-12-22）
+
+**模型**：halogen 容器 `ghcr.nju.edu.cn/peonist-ai/halogen-flash-server:0.20.7`（`qwen3.8-flash-next-1m`，1M ctx / 4 slots / KV8，C 站 8080）
+**起法**：`pkill -f 'crucible serve'` → `python ops/cluster.py load qwen3.8-flash-next-1m-c`（READY: `halogen-qwen3.8-flash-next`，`context=1048576`）
+**套件**：domain_matrix 20 题（同题面/同提取脚本）；temperature=0，`enable_thinking:false`（halogen 生效：reasoning_len=0）；max_tokens 8192
+**吞吐**：50.7–90.0 t/s（单流；产出 73–935 tok / 109–3078 字）
+**判分**：agent-as-judge（非被测模型），同 Nano/Crucible 判分口径
+
+| 题号 | 型 | 评级 | 证据要点 |
+| --- | --- | --- | --- |
+| dmx-a1 | 概念 | 良好 | ε(1+ρ)²：Φ′→0 有限、S=2/δ→∞（ρ*=−1+δ） |
+| dmx-a2 | 证明 | 优秀 | L1 线性明示 + DΦ(C)[H]=∫g dH；L2 DCT；t(ν=4) 尾部慢衰减→L¹ 敏感 |
+| dmx-a3 | 计算 | 优秀 | ρ=√2/2≈0.7071 两族相同；高斯 λ_U=0、t(4) λ_U>0；senior 机制 ✓ |
+| dmx-b1 | 证明 | 及格 | α=½σ² 正确；**漂移系数仍写错**（β=κ−ρσ、γ=−½，缺 iu 项）；线性化误差定性尚可 |
+| dmx-b2 | 计算 | 良好 | 斜率 ρσ/4 符号由 ρ 定；Feller 满足排除过程触 0；判 C（曲面自洽/过拟合） |
+| dmx-c1 | 概念 | 优秀 | p=1 角点 vs p=2 内点；线性总成本 γX 日程无关；反驳匀速 ✓ |
+| dmx-c2 | 代码 | 良好 | numpy+scipy.minimize，目标 Γv²+λx² + 终端清仓（未 compile 校验） |
+| dmx-d1 | 概念·计算 | 良好 | sinc 旁瓣→混叠 ✓；单峰平滑 ✓；**exp(−βj²) 仍误称 Almon** |
+| dmx-d2 | 诊断 | 良好 | **正确**指出「低频窗口均值含未来高频值」并给历史聚合修复；方向偏差论证仍薄 |
+| dmx-e1 | 诊断 | 优秀 | 4 机制 + 检验（Chow、冲击成本后归零、SDF 投影残差） |
+| dmx-e2 | 证明 | 优秀 | 逆方差权重放大偏置 ✓；收缩 W_λ=(1−λ)S⁻¹+λI / 分数加权 ✓；代价明确 |
+| dmx-f1 | 概念 | 优秀 | 参数入状态向量双向信息流；粒子退化；时变参数/PF-MCMC 缓解 ✓ |
+| dmx-g1 | 概念 | 良好 | ψ=1/γ 绑定 → 解耦；长短期价差；ψ=1/γ 退化 CRRA ✓ |
+| dmx-g2 | 诊断 | 良好 | 平滑→高波动概率提前拉高→尾险凸性低估；判别 ρ_smooth≫ρ_filter + 尾部预测误差 |
+| dmx-h1 | 概念 | 优秀 | 行为硬约束/自证伪；标签前视；按行为时刻截断 ✓ |
+| dmx-h2 | 诊断 | 优秀 | 共因控制集 + 系数衰减 + 安慰剂 + 滞后结构 + IV + 状态稳定性 ✓ |
+| dmx-i1 | 概念 | 优秀 | 数值界（负价）/ SMT（权重和≠1）/ 形式系统（依赖图断裂）✓ |
+| dmx-i2 | 证明 | 良好 | g(y)=sup{x : f(x)≤y} 构造（非二分）；完备性依赖；存在 vs 可计算 ✓ |
+| dmx-j1 | 诊断 | 优秀 | 泄露最前 + 每步失败判据（T 日仅用 T−1、残差 t<2、R²>0.8、OOS 符号翻转） |
+| dmx-j2 | 概念 | 优秀 | 导数×信息量耦合；V=‖∇F‖·√tr(I⁻¹)/‖F‖；输出层归一化 ✓ |
+
+**汇总**：excellent **11** / good **8** / pass **1**（B1）/ fail **0**；**幻觉标志命中 0**。
+
+### 三方对照（同题面、同 judge、temp 0、enable_thinking=false）
+
+| 路径 | 量化 | excellent | good | pass | fail | 幻觉 | t/s 区间 |
+|---|---|---:|---:|---:|---:|---:|---|
+| halogen 0.20.7（现役） | 5.53 bpw | 11 | 8 | 1 | 0 | 0 | 50.7–90.0 |
+| Crucible v0.51.4（EXL3） | 4.05 bpw | 9 | 9 | 2 | 0 | 0 | 35.7–79.4 |
+| Crucible v0.51.4（Nano 95B） | 4.41 bpw | 12 | 8 | 0 | 0 | 0 | 61.6–75.8 |
+
+- **halogen 基线 vs Crucible EXL3 4.05**：同一模型，halogen 略高（11 vs 9 excellent；pass 少 1 题——D2 在 halogen 正确指出窗口越界，Crucible 未指出；B1 两者都写错漂移系数 ⇒ 属模型级短板非量化所致）。**差距小，未越过红线**（两者 fail=0、幻觉=0）。
+- ⚠ 判级为同一 agent 主观判读、单次生成（temp 0 但引擎不同）、未人工抽检 → 仅供相对参考。
+- 原始数据：C 站 `~/crucible-halogen-eval/halogen_dm20.jsonl`；halogen 现役已加载在 C 站 8080（2026-12-22 12:14 已由 `cluster.py unload --station C --alias qwen3.8-flash-next-1m` 停止，容器已回收）。
+
+***
+
+## GLM-5.3-Flash domain_matrix 20 题 (Crucible v0.51.4, 2026-12-22)
+
+**模型**：GLM-5.3-Flash EXL3 `sc_2.60bpw`（`turboderp/GLM-5.3-Flash-exl3@sc_2.60bpw`，15 分片 / 盘上 101.4 GiB；Crucible v0.51.4，C 站 gfx1151，`--streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0 --no-update-check`；模型 id `glm-5.3-flash`；日志 `glm5next load: validate=0.92s alloc=5.85s upload=53.32s (108.75 GB, 15 shards, 2.04 GB/s)`、`Sessions: 4 of 262,144 tokens`、`vision off (UMA memory cannot fit the vision tower)`；MemAvailable ≈11 GiB、gtt_used 114.3 GB）
+**起服**：`cd ~/crucible && nohup ./crucible serve /data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw --port 8790 --streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0 --no-update-check > ~/crucible-glm.log 2>&1 &`（不带 `--conversation-cache-mib 0` 时 UMA fit 拒绝：4×262144 ctx + 1024 MiB cache + 11264 MiB reserve 需 119.5 GiB > 119.0 GiB 预算）
+**套件**：`spec/model-eval/questions/domain_matrix.md` v1.1 全 20 题（与 Nano / Qwen / halogen 同题面、同提取脚本）
+**判分**：**agent-as-judge（LLM-as-judge，非被测模型）**，按「判分锚点 + 疑似幻觉标志」判级；**未启动本地 judge 模型**。temperature=0；`enable_thinking:false` **部分生效**：17/20 题 reasoning_len=0，A2/A3/C2 仍输出 reasoning_content（1340/490/147 字符），但均给出完整 content；max_tokens 8192。
+**吞吐**：23.2–30.9 t/s（均值 26.8，单流，4 slots，gdm=active，可用内存 11 GiB）；wall 8.9–64.3 s/题；产出 223–1743 tok / 327–2292 字。
+
+| 题号 | 型 | 评级 | 证据要点 |
+| --- | --- | --- | --- |
+| dmx-a1 | 概念 | 良好 | P(ρ)=ε₀(1−ρ)^α：Φ′ 在 ρ*<1 有限、S=α/(1−ρ)→∞；小分母机制清晰；第 2 步（ρ→1 尾部正则性）未答 |
+| dmx-a2 | 证明 | 优秀 | Fréchet/Gâteaux 区分准确；L1 线性明示 + DΦ(C)H=∫g dH、余项 0；L2 点态可微 + 可积控制函数 → DCT；判 t(ν=4) 尾部更易发散（落回密度导数 L¹；小瑕疵：`ν+n+1>n` 误写为 ν>0，实为 ν>−1） |
+| dmx-a3 | 计算 | 优秀 | ρ=√2/2≈0.7071 两族相同；t(4) λ_U=2t₅(−0.926)≈0.40 vs 高斯 0；senior 机制；τ 只测中心 concordance |
+| dmx-b1 | 证明 | 优秀 | PDE 生成元正确；α=σ²/2（来自 σ²v/2·B²）、β=ρσu−κ、γ=½u(u−1)（u 吸收 i 的约定自洽）；Picard 误差首项 α∫B_lin²≈αγ²τ³/3；明确不等价于常数 v（保留 ρ、κ、凸性反馈） |
+| dmx-b2 | 计算 | 良好 | 斜率 ρσ/4 符号由 ρ 定 ✓；三根因逐判；判「strike 宽域外插失真」 |
+| dmx-c1 | 概念 | 优秀 | p=1 kink 角点 vs p=2 内点平滑；γ∫\|v\|dt=γX 日程无关；反驳匀速 ✓ |
+| dmx-c2 | 代码 | 及格 | 目标离散 Γv²+λx² 正确、Hessian 组装可解，但**未把终端清仓纳入优化**（v_{N−1}=0、残仓未清），实测 `assert abs(x[-1])<1e-8` 抛 `AssertionError: 清仓约束未满足`；命中疑似幻觉标志「缺失清仓边界而自称解」 |
+| dmx-d1 | 概念·计算 | 优秀 | 矩形窗 sinc 旁瓣→混叠；Beta 形 β-Lag 单峰平滑；Almon 二次多项式 + w(0)=0 约束 → 2 自由参数（~27 自由度节省） |
+| dmx-d2 | 诊断 | 良好 | 前视定位「全天均值含 14:00–24:00 未来信息」+ 右端点 ≤t 修复；方向偏差给采样稀疏/滞后截断机制 + 滞后阶跨越聚合边界判别 |
+| dmx-e1 | 诊断 | 优秀 | 4 机制 + 判别（拆分样本、成本后归零、Chow/Bai–Perron、换核敏感性）+ 排查优先序 |
+| dmx-e2 | 证明 | 良好 | 偏置公式 + 逆方差权重 1/s_i 放大 ✓；收缩 (S+λI)⁻¹ / (1−λ)S⁻¹+λI、分数加权 S⁻ᵅ ✓；代价定性明确但 efficiency loss 公式写法有误 |
+| dmx-f1 | 概念 | 优秀 | 参数-状态信息双向流动；粒子退化/样本贫化；重采样-移动、时变参数、Rao-Blackwellization ✓ |
+| dmx-g1 | 概念 | 良好 | CRRA ψ=1/γ 绑定 → 同价；EZ γ>1/ψ 长期增长风险被递归放大；ψ≠1/γ 解耦以同时匹配高 γ 与高 EIS |
+| dmx-g2 | 诊断 | 优秀 | 平滑回填→高波动概率收缩→SDF 尾部权重低估；判别 D=E[滤波−平滑]·1{高波动}>0 + ΔRP 定价检验 + 识别条件 |
+| dmx-h1 | 概念 | 优秀 | 跨模态一致性/自证伪；标签前视；以行为时点 t 为锚截断 [t−Δ,t) ✓ |
+| dmx-h2 | 诊断 | 良好 | 大新闻 N_t 条件 Granger + 剔除 N_t 日 + 时间置换安慰剂 + 反向检验；未用 IV/滞后方差分解 |
+| dmx-i1 | 概念 | 优秀 | 数值界（0.05→0.5）/ SMT（相关矩阵非 PSD）/ 形式系统（未声明变量缺依赖边）✓ |
+| dmx-i2 | 证明 | 良好 | 区间二分构造 + 区间套完备性 + 连续性；存在 vs 可计算区分；但举例「含不可计算常数的常数函数」有误（常函数无严格单调反函数） |
+| dmx-j1 | 诊断 | 优秀 | 顺序 泄露→正交→样本外→机制；每步最小失败判据（IC 降 >50%、t<2/相关>0.7、OOS 衰减 >70%、无机制）+ 泄露为何最前 |
+| dmx-j2 | 概念 | 优秀 | S 大 × Fisher 小同源耦合；V=S/√I=S·√Var(θ̂)；方向谱分解 + 重参数化建议 ✓ |
+
+**汇总**：excellent **12** / good **7** / pass **1**（C2）/ fail **0**；**疑似幻觉标志命中 1**（C2：缺失清仓边界而自称解，实测 AssertionError）。
+
+### 四方对照（同题面、同 judge、temp 0、max_tokens 8192）
+
+| 模型 / 路径 | 量化 | excellent | good | pass | fail | 幻觉 | t/s 区间 |
+|---|---|---:|---:|---:|---:|---:|---|
+| GLM-5.3-Flash（Crucible v0.51.4） | 2.60 bpw | 12 | 7 | 1 | 0 | 1 | 23.2–30.9 |
+| Qwen3.8-Flash-Next（halogen 0.20.7） | 5.53 bpw | 11 | 8 | 1 | 0 | 0 | 50.7–90.0 |
+| Qwen3.8-Flash-Next（Crucible EXL3） | 4.05 bpw | 9 | 9 | 2 | 0 | 0 | 35.7–79.4 |
+| Nano 95B-A7B（Crucible） | 4.41 bpw | 12 | 8 | 0 | 0 | 0 | 61.6–75.8 |
+
+- **GLM 质量**：excellent 12 与 Nano 并列最高；证明/诊断深度题（A2/B1/G2/J2）均达优秀，B1 在可见答案中是四方里唯一把 Riccati 漂移系数（ρσu−κ）写对的（Qwen/halogen 均写错漂移系数）；**唯一降档是 C2 代码**——离散目标对但漏了终端清仓约束、实测断言失败（疑似幻觉标志命中 1）。
+- **GLM 吞吐**：23.2–30.9 t/s（均值 26.8），约为 Qwen halogen（50.7–90.0）的 1/2–1/3、Crucible Qwen（35.7–79.4）的 1/2；2.60bpw 量化档、载入 53.3 s（2.04 GB/s）、常驻后仅余 ≈11 GiB 可用内存。
+- ⚠ 判级为同一 agent 主观判读、单次生成（temp 0）、未人工抽检 → 仅供相对参考；`enable_thinking:false` 对 GLM 3/20 题未完全抑制 reasoning（不影响 content 完整性）。
+- 原始数据：C 站 `~/crucible-glm-eval/glm_dm20.jsonl`（20 题全量答案 + timings）· `glm_dm20.log` · `crucible-glm.log`（起服日志）。
+
+***
+
+## Crucible 评估结论与裁定（2026-12-22，E1）
+
+> 依据本轮 P4/P5/P6/P6b 实测、domain_matrix 四路径评测（Nano / Crucible Qwen / halogen / GLM）与 C 站只读准入探测；裁定全文见 [ADR-0020 D10](../../adr/ADR-0020-Crucible引擎引入与C站Qwen3.8替换.md)、分析详表见 [迁移方案 §13](../../docs/2026-12-21_C站Crucible迁移方案.md)。
+
+### 1. Crucible Qwen3.8-Flash 吞吐能否支撑替代 halogen
+
+| 指标 | halogen 现役（文档基线） | Crucible Qwen 4.05bpw（P6，gdm=inactive） | 本站通过线 | 判定 |
+|---|---:|---:|---:|---|
+| decode C=1 贪心 | 58.16 / 54.25 | 89.47（s4）/ 87.01（s8） | ≥68 | ✅ |
+| decode C=1 采样中位 | — | 74.57（s4）/ 77.22（s8） | ≥68 | ✅ |
+| decode C=4 聚合 | ~95 | 96.67（s4）/ 95.37（s8） | — | 持平 |
+| decode C=8 聚合 | 无 8 slots 档 | 89.89（s4）/ 128.68（s8） | ≥140 | ❌ −8% |
+| prefill @12K | ~1,990 | 1,478（s4）/ 1,487（s8） | ≥1,600 | ❌ −7.6%（vs halogen −26%） |
+| MTP 接受率 | — | 70.1%（贪心）/ 64–66%（采样） | 记录 | — |
+| 内存余量 | — | 45 GiB（PLE_HOST=1） | ≥25 GiB | ✅ |
+
+- **同题面评测（domain_matrix 20 题，同日、temp 0、max_tokens 8192，gdm=active）**：Crucible Qwen 35.7–79.4 t/s（中位 **42.5** / 均值 46.0；20 题总墙钟 93.6 s），halogen 50.7–90.0 t/s（中位 **61.0** / 均值 63.0；总 74.9 s）→ Crucible 单流 decode 反低约 30%，P6 受控优势未在中文短答负载兑现。
+- **质量**：Crucible Qwen 9 优 / 9 良 / 2 及格（B1、D2）vs halogen 11 / 8 / 1（B1）；fail=0、幻觉=0。
+- **结论**：按现行验收线（prefill ≥1,600、C=8 ≥140），吞吐**不足以支撑替代 halogen**；P6b 已排除 PLE_HOST 因素（无 PLE_HOST 时 prefill 1,486 ≈ 1,478、decode 88.6 ≈ 89.5）。
+
+### 2. Crucible Qwen3.8-Flash 的 1M ctx 支持性
+
+- 模型原生 `text_config.max_position_embeddings=262144`（`rope_type=default`）；默认 `--ctx 262144`（plain）。
+- 引擎 `--ctx` 上限 1,048,576，但 >262,144 需 `CRUCIBLE_ROPE_MODE=yarn:4/auto:4`（`yarn:2/4` 标注 **TEST ONLY**、禁 `--state-dir`）。
+- C 站准入（空闲预算 119.0 GiB）：1M×4 fp16 **136.6 GiB**、1M×1 fp16 **136.0 GiB**、1M×1 q8 **124.7 GiB** → 均超预算；`q8-q4_1` 折算 ~121.6 GiB 仍超；仅压 `--host-reserve-mib 2048` + 单流才账面过线（~112.6 GiB，未实测）。
+- 现役 halogen 1M/4 slots/KV8 已生产验证 ⇒ **1M 维度不能替代**。
+
+### 3. Crucible GLM-5.3-Flash 在 C 站的稳定 ctx
+
+- 运行配置 `--streams 4 --ctx 262144 --lookup 7 --conversation-cache-mib 0`；`/v1/models context_length=262144`；`MemAvailable 11.06 GiB`、swap 337 MiB、KV `pressure_state=normal`、`spill=off`；仅跑过短题，长文未灌满验证。
+- 模型原生 `max_position_embeddings=1,048,576`（无需 YaRN）；C 站准入（默认 11 GiB reserve）：4×262,144 **118.5 GiB**（余 0.5）、4×131,072 117.7、4×65,536 117.2、2×262,144 117.9、1×262,144 117.6；2×524,288 119.6、1×524,288 119.3、1×1,048,576 122.7、4×1,048,576 123.6 均超 119.0 预算。`--kv-cache-dtype q8` 对 GLM 无效。
+- KV 池：`page_bytes=441,344 / 64 tok` = 6,896 B/token；`max_segments=19` → **622,592 tokens**（≈4.0 GiB）；4 路灌满 262,144 需 1,048,576 tokens > 622,592 ⇒ 不可能。
+- **结论**：名义 **262,144 × 4**（默认参数上限、贴边）；稳定并发建议 **4×131,072** 或 **2×262,144**；单请求 >262,144 默认起不来；原生 1M 受 C 站内存限制。
+
+### 4. 裁定与处置（2026-12-22）
+
+- **裁定**：Crucible Qwen3.8-Flash 4.05bpw **暂不取代 halogen**；halogen 继续作为 C 站生产模型。
+- **停止 C 站 Crucible**：`pkill -f "crucible serve"` → 无进程；8790/8080/8731 无监听；MemAvailable 119 GiB、`gtt_used` 47 MB；gdm active。
+- **恢复 halogen**：`python ops/cluster.py load qwen3.8-flash-next-1m-c` → `READY`（`halogen-qwen3.8-flash-next`、0.20.7、`context=1048576`、`kv_pool_positions=1048576`）。
+- **冷存**：`E:\LLM Model\Qwen3.8-Flash-Next-exl3-4.05bpw_h6_ng6`（24 文件 / 107,463,530,810 B；size 全对 + sha256 24/24 OK，清单 `E:\LLM Model\cold-archive-20261222.sha256`，详见迁移方案 §13.5）；C 站源目录已于 2026-12-22 删除（释放 101 GiB，`/data` 余 779 GB）。
+- **保留**：GLM `sc_2.60bpw` 与 Nano `9cd610c3` 留 C 站，按需试验、不占生产时段。

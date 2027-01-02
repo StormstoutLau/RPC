@@ -22,7 +22,7 @@
 #   stations 与 conf 不一致 = 已知漂移, 记在文件末尾 known_issues
 # ============================================================================
 version: 1
-updated: 2026-12-16
+updated: 2026-12-24
 
 models:
   - alias: gpt-oss-120b
@@ -110,30 +110,77 @@ models:
   - alias: deepseek-v4-flash-1214
     engine_id: dsv41
     quant: EXL3-2.9bpw
-    stations: [A, B]
+    stations: [C, B]
     conf: []
     note: |
       2026-12-16: **StrixFold 双机 TP2（A=rank0/API + B=rank1/控制站）** 纳入统一管理
       （ADR-0018 阶段 A；别名 deepseek-v4-flash-1214 / 后端 strixfold）。
+      **2026-12-22: C 替换 A 作 rank0（C=rank0/API + B=rank1/控制站；A 因反复掉电/热问题退出 pair）**；
+      B-C 双 USB4 直连（10.10.10.1/.2 + 10.10.13.1/.2，MTU 1500）。
       配方单一真值 = `ops/cluster_const.py` 的 `STRIXFOLD_MODELS`（不在 GGUF 扫描面，不是 llama conf）。
-      conf = `/etc/strixfold/pair-1214.conf`（两站同 sha256，pin 在 STRIXFOLD_MODELS.conf_sha256）；
-      部署 = `/opt/strixfold/deploy/current`（commit `a58d64d96274`）；部署树工具 = `.../tools/dsv41-hip`。
+      conf = `/etc/strixfold/pair-1214.conf`（两站同 sha256 `66806622…`，pin 在 STRIXFOLD_MODELS.conf_sha256）；
+      部署 = `/opt/strixfold/deploy/current`（commit `23fe13fadb4a`）；部署树工具 = `.../tools/dsv41-hip`。
       权重/输入 = `/data/models/tf-port/` 下 `inputs-tp2-nixlab1214-307f7d7c`（bundle_sha256 `c544315c…`）、
       `ds1214-1589ebaa`（Engram）、`vision-nixlab1214-307f7d7c`（视觉塔 sidecar）、
       `nixlab-1214-2.9bpw-307f7d7c`（原始 EXL3 pack，运行时不读）。
-      API 仅 A 站 `127.0.0.1:18080`（`/health` model=dsv41、context_length=1046510、/v1/models id=dsv41）；
-      `/metrics` 为 `tensorfold:*` 指标。pair 占满 A+B（各约 114 GiB GTT），无单站回退路径；
+      API 仅 C 站 `127.0.0.1:18080`（`/health` model=dsv41、context_length=1046510、/v1/models id=dsv41）；
+      `/metrics` 为 `tensorfold:*` 指标。pair 占满 C+B（GTT 约 105 GiB/站），无单站回退路径；
       pair 无单站 route 语义（不写 `route` 字段）；起停走 `cluster.py load/unload deepseek-v4-flash-1214`。
       运行目录 `/var/lib/strixfold/serve`；WRAP 注入 `/opt/strixfold/bin/hip-env.sh`。
-      阶段 A 访问面仅统一管理面（不含三站 agent provider）；阶段 B 另行调研（见ADR-0018 D4）。
+      三站 18084 访问面：C relay → 18080；A/B tunnel → C 18080。
+      2026-12-23 00:14 C+B 加载验收通过：run `20261222T161415Z`，verify-rank0-seaviv PASS（13/13），
+      BENCH code 74.47 / prose 40.19 / prefill 1157.4 t/s，/health dsv41/context 1046510。
       证据：docs/research/2026-12-11_StrixFold… §5.4.9（性能）+ 2026-12-16_StrixFold-1214统一纳管调研与方案.md。
 
-  - alias: glm-5.3-flash
-    engine_id: unsloth/GLM-5.3-Flash-GGUF
-    quant: UD-IQ4_XS
-    stations: [A, B]
-    conf: [B]
+  - alias: mistral-5-nano
+    engine_id: nemochonk-nano-95b-a7b-preview
+    quant: 4.41bpw
+    stations: [A, B, C]
+    conf: []
+    route: A
     note: |
+      2026-12-23: **Mistral 5 Nano（`mistralai/NemoChonk-Nano-95B-A7B-Preview` revision `9cd610c3`，
+      95.2B 总参 / 6.7B 激活，Preview）纳入统一管理入口**（backend `crucible`）。
+      配方单一真值 = `ops/cluster_const.py` 的 `CRUCIBLE_MODELS["mistral-5-nano"]`：
+      站上 `~/crucible/crucible serve`（**2027-01-02 三站升级 Crucible v0.63.0**，commit `986eb9d1…`；
+      旧 v0.58.2 tar 冷存 `E:\LLM Model\crucible-v0.58.2-linux-x86_64-gfx1151.tar.gz`，清单
+      `cold-archive-20270102.sha256`，站上 `~/crucible-v0.58.2` 回滚；旧 v0.55.0/v0.51.4 仍在冷档/站上）按需起服，
+      `--host 127.0.0.1 --port 8790 --streams 4 --ctx 1048576 --lookup 7 --no-update-check
+      --trunk $HOME/.local/share/crucible/trunk/nemochonk-full-k54-5ee92c6`（full-k54 pinned trunk 三文件
+      1.88 GB，sha256 入迁移方案 §22.2；回退 = 去掉 `--trunk`），
+      **无 systemd unit、不常驻、用完即停**（`cluster.py unload --alias mistral-5-nano`）。
+      权重三站同路径 `/data/models/nemo/NemoChonk-Nano-95B-A7B-Preview-9cd610c3`（4 分片 safetensors
+      63,329,284,335 B + tokenizer/params；C 源站，2026-12-22 已 rsync 至 A/B 并 sha256 7/7 OK）；
+      驻留足迹 ≈52 GiB（vision on 66.0 GB estimated）；**预算 `mem_gib=60`**（预检 +8=68 GiB，
+      覆盖 v0.63.0 实测 GTT 62.42 GB / MemAvail 62.94 GiB）；裸名默认落 **A 站**（当前空闲；C/B 被 StrixFold pair 占用），
+      按站路由名 `mistral-5-nano-{a,b,c}`。实测（2026-12-22，C/B/A）：decode 62–79 t/s、prefill 2,515@16K、
+      1M ctx 可起；`/v1/models` id `nemochonk-nano-95b-a7b-preview`、`/v1/chat/completions` 与 `/v1/messages` 均 200。
+      ⚠ Preview 不进生产基线；用途授权=推理/agent 执行器（不做事实检索/知识库，见迁移方案 §10.5）。
+      详见 docs/2026-12-21_C站Crucible迁移方案.md §10/§17。
+
+  - alias: glm-5.3-flash
+    engine_id: turboderp/GLM-5.3-Flash-exl3
+    quant: sc_2.60bpw
+    stations: [A, B, C]
+    conf: []
+    route: A
+    note: |
+      ★ 2026-12-23 纳入统一管理入口（backend `crucible`，配方真值 `CRUCIBLE_MODELS["glm-5.3-flash"]`）：
+      包 `/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw`（15 shards / 109,001,745,062 B，三站同路径）；
+      站上 `~/crucible/crucible serve <checkpoint> --host 127.0.0.1 --port 8790 --streams 4 --ctx 262144
+      --lookup 7 --conversation-cache-mib 0 --no-update-check`（2027-01-02 起三站 Crucible v0.63.0，
+      commit `986eb9d1…`；旧 v0.58.2 冷存 `E:\LLM Model`，站上 `~/crucible-v0.58.2`）；无 systemd unit、不常驻、用完即停；
+      裸名默认 A 站（`route: A`），按站路由 `glm-5.3-flash-{a,b,c}`；与 `mistral-5-nano` 共用 :8790（同站互斥，
+      加载前 `reclaim_and_unload` 会先停既有 Crucible）；`/v1/models` id = `glm-5.3-flash`、max_model_len=262144；
+      驻留 GTT ≈114.3 GB（A 加载后 MemAvailable ≈14 GiB），内存门 108+8=116 GiB。
+      2026-12-23 验收（E1）：A 站 load → READY（`/health` sessions=4/context=262144；`/v1/models` id `glm-5.3-flash`；
+      `/v1/chat/completions` 200 content=OK 1.24s）；Web 模型页 glm loaded=True / nano loaded=False；unload 后 A 空闲、pair 未受影响。
+      以下为历史记录（2026-12-22 退役 GLM RPC）：旧权重（mainline 5 分片 156,822,111,200 B）已冷存
+      `E:\LLM Model\GLM-5.3-Flash-GGUF\UD-IQ4_XS`（sha256 5/5 OK，清单 cold-archive-20261222.sha256）；
+      A/B 热副本与软链、B 站 `/etc/llama-instances/glm-5.3-flash.env` 已删；
+      `ops/cluster_const.py` 已从 `RPC_MODELS` / `STATION_ROUTES` 摘除（RPC 通道为空集合）。
+      GLM-5.3-Flash 改由 Crucible 在 A/B/C 按需 serve（包 `/data/models/exl3/GLM-5.3-Flash-exl3-sc_2.60bpw`，
+      见 docs/2026-12-21_C站Crucible迁移方案.md §17）。以下为历史记录：
       2026-09-29 重新启用: 146.1 GiB **单文件** > 单站 124 GiB ⇒ 走 **RPC 双机层切分**
       (已入 cluster.py 的 RPC_MODELS; 按站路由 glm-5.3-flash-b)。权重在 B 站
       ~/models/glm53/GLM-5.3-Flash-UD-IQ4_XS.gguf, 经软链进模型库
@@ -277,6 +324,22 @@ models:
     stations: [A, B]
     conf: []
     note: 嵌入模型, 非生成模型；2026-12-10 A 站同步（25,008,064 B）
+
+  - alias: qwen3-embedding-8b
+    engine_id: Qwen/Qwen3-Embedding-8B-GGUF
+    quant: Q8_0
+    stations: [A]
+    conf: [A]
+    route: A
+    note: |
+      2026-12-24 部署到 A 站（Qwen3-Embedding-8B，8B，32K ctx，4096 维，Apache-2.0）。
+      权重 `~/.lmstudio/models/Qwen/Qwen3-Embedding-8B-GGUF/Qwen3-Embedding-8B-Q8_0.gguf`
+      （8,047,105,824 B，sha256 `d20ddc71e8a5c4344f2343481e242233a997dc5eaff442427a945836c97b4deb`；
+      `/data/models/gguf/Qwen/Qwen3-Embedding-8B-GGUF` 为聚合视图软链），Q8_0 量化。
+      实例 conf `/etc/llama-instances/qwen3-embedding-8b.env`：`BACKEND=llama-single`、`PORT=8080`、
+      `CTX=32768`、`EXTRA_FLAGS="-fa on --embedding --pooling last -ub 8192"`（llama.cpp `/opt/llama.cpp` Vulkan，
+      Qwen3-Embedding 必须 last-token pooling）；`/v1/embeddings` OpenAI 兼容，API 仅 loopback `127.0.0.1:8080`。
+      裸名路由 `ROUTE -> A`，按站路由 `qwen3-embedding-8b-a`；与 all-minilm 同属 sentence-embedding 族（非生成模型）。
 
   - alias: davidau-q38-27b-q4k
     engine_id: DavidAU/Qwen3.8-27B-Cold-Fusion-GAIN-V1.1-NM-DAU-NEO-MAX-MTP-GGUF
