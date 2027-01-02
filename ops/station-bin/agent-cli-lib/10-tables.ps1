@@ -140,11 +140,13 @@ $Script:JUDGE_TABLE = @{
     #   ctx 值经厂商 API 核实 (`/api/v1/models` ⇒ 1000000), 非沿用旧值。见 ROUTE_TABLE 处同一段说明。
     'ultra'       = @{ type='egress';      id='openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; station='B'; ctx=1000000; egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
     'free-1m'     = @{ type='egress';      id='openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; station='B'; ctx=1000000; egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
-    'main'        = @{ type='local';       id='main-opencode-cli';               station='';  ctx=1000000; egress=$false; compliance='all'; maxtokens=4000; backend='c-halogen:qwen3.8-flash-next' }
-    # ★ 2026-12-17（O-197）：`main` 的 backend = C 站 halogen `qwen3.8-flash-next`
-    #   —— 主控 opencode `local` provider 经 SSH 隧道 18082 打到**同一** C 站 `:8080`（`main-opencode-cli` 只是
-    #   端点别名）⇒ 与下方 `flash-next` **同后端** ⇒ `Select-Reviewer` 不得让二者同时入选（否则 `-Judges 2`
-    #   会用同一模型审两次冒充 Council）。
+    'main'        = @{ type='local';       id='main-opencode-cli';               station='';  ctx=1000000; egress=$false; compliance='all'; maxtokens=4000; backend='a-halogen:qwen3.8-flash-next' }
+    # ★ 2027-01-02：`main` 的 backend 改回 `a-halogen:qwen3.8-flash-next` —— 主控 opencode `local` provider 已指回
+    #   A 站 halogen Qwen（`http://127.0.0.1:18083/v1` → SSH 隧道 18083 → A:8080，模型 `qwen3.8-flash-next`）；
+    #   `Invoke-Judge` local 分支默认 `-m local/qwen3.8-flash-next`（`REVIEW_MAIN_MODEL` 可覆盖，如 `strixfold/dsv41`
+    #   走 18084 → C:18080）。`main-opencode-cli` 仍为端点别名；其实际后端 = A 站 halogen `qwen3.8-flash-next`
+    #   （qwen 族）。历史：2026-12-26 曾改指 StrixFold 1214 `strixfold:dsv41`（18082 隧道退役后），2027-01-02 改回
+    #   （dsv41 留给显式任务；判官 trim 隔离已由 O-205 `--standalone` 修复）。
     # `commercial` 是 **ENV 注入**的外部 /v1(K 与 base 都由调用方给) ⇒ 默认按**出网**处理。
     #   若把它指向**本地**端点: 必须**同时**改 `egress=$false` 与 `compliance='all'`（两处一起改，别只改一处）。
     'commercial'  = @{ type='http';        id='commercial';                      station='';  ctx=131072;  egress=$true;  compliance='public,sanitized'; maxtokens=2500 }
@@ -155,7 +157,9 @@ $Script:JUDGE_TABLE = @{
     #   仍可调，调用期响应 `model` 校验不符即 throw `JUDGE_MODEL_MISMATCH` fail-closed）。
     'm27'         = @{ type='http-local';  id='local/m27-q4ks';                  station='C'; ctx=131072;  egress=$false; compliance='all'; maxtokens=8000; selectable=$false }
     # 2026-12-17（O-197）：halogen 常驻 `qwen3.8-flash-next`（1M/4 slots）= 现役跨族 local-only 判官。
-    #   `backend` 与 `main` 同值（同一 C 站 halogen）⇒ `Select-Reviewer` 同后端去重（不得与 `main` 同时入选）。
+    #   ⚠ 2027-01-02：`main` 已改回 A 站 halogen qwen3.8-flash-next（backend=`a-halogen:qwen3.8-flash-next`）⇒
+    #   与 `flash-next` 物理同模型，但 `flash-next` 的 `backend` 仍是历史标签 `c-halogen:qwen3.8-flash-next`
+    #   （station 已于 2027-01-01 改 A）⇒ 两键字符串不同；同后端去重逻辑保留（按 backend 字符串判）。
     #   ★ 2027-01-01（D7-P3-2 council 真跑前置更正）：`station` C→**A** —— 2026-12-22 起 1214 pair 占 C+B
     #   （C 站 halogen 已停，C:8080 实测 health=000），halogen 现跑 A 站 :8080（health=200
     #   `halogen-qwen3.8-flash-next`，容器 Up 3 days）⇒ 站上直发打 A 站才落到真实 halogen（原 C 会 JUDGE_HTTP_ON_STATION_FAIL）。

@@ -6228,10 +6228,14 @@ function Invoke-Judge {
             $body = @"
 set -eu
 D=`$(mktemp -d)
+trap 'rm -rf "`$D"' EXIT
 printf '%s' "$b64" | base64 -d > "`$D/judge-in.txt"
 if [ -n "$cfgB64" ]; then printf '%s' "$cfgB64" | base64 -d > "`$D/opencode.json"; export OPENCODE_CONFIG="`$D/opencode.json"; fi
 cd "`$D"
-timeout -k 10 $timeoutS opencode run -m "$($judge['id'])" < "`$D/judge-in.txt" > "`$D/judge-out.txt" 2>&1
+# ★ O-205（2027-01-02）：--standalone 必须带 —— 不带时 opencode run 走后台 serve --service，服务不采纳
+#   OPENCODE_CONFIG（trim deny-all 不生效，判官以 build 全工具面运行）；--standalone 下 trim 生效（U-6 实测）。
+#   timeout -k 10 杀进程组（含 standalone 起的子进程）；trap ... EXIT 清临时目录（含超时/失败路）。
+timeout -k 10 $timeoutS opencode run --standalone -m "$($judge['id'])" < "`$D/judge-in.txt" > "`$D/judge-out.txt" 2>&1
 echo "REVIEW_B64_START"
 base64 -w0 "`$D/judge-out.txt" 2>/dev/null || base64 "`$D/judge-out.txt"
 echo ""
@@ -6261,9 +6265,19 @@ echo "REVIEW_B64_END"
             if (-not $m) { $m = 'local/qwen3.8-flash-next' }
             # ★ RULE-5 复审 finding#12（2026-12-12）：临时目录创建/配置写入**纳入 try** ——
             #   此前在 try 外，失败即泄漏 $td 且不走失败路（无 trim_error 记因）。
+            # ★ O-205（2027-01-02）：判官隔离三处修正（D7-P3-1/O-190 的 trim 在服务模式不生效 + 无超时）——
+            #   ① `--standalone`：`opencode run` 不带它时走后台 `opencode serve --service`，服务不采纳
+            #      OPENCODE_CONFIG ⇒ deny-all trim 形同虚设、判官以 build 全工具面运行（O-204 U-6 实测；
+            #      服务模式 `debug agents` build 规则 7 条无 deny-all，`--standalone` 下含 deny-all）。
+            #   ② 超时清理：原先 local 分支对 `$timeoutS` 无消费（只有 egress 用 `timeout -k 10`）⇒ 判官
+            #      工具循环可无限挂（实测 dsv41 判官 639 次工具调用/37.5min；客户端断开后服务端会话仍在跑）。
+            #      改为 Start-Process + WaitForExit($timeoutMs) + 超时 taskkill /T /F 进程树（--standalone 下
+            #      无服务端残留会话），临时目录仍由 finally 删除。
+            #   ③ 文件重定向 stdin/stdout/stderr（judge-in.txt 原字节 → stdin；judge-out.txt ← stdout；judge.err
+            #      ← stderr）：不再走 PS 管道 native 调用 ⇒ O-199 的 EAP=Stop 陷阱与 PS 5.1 管道编码坑
+            #      （2027-01-01 dsv41 乱码 prompt 事故）一并消失；stdout 用 `-Encoding UTF8` 读回。
             $td = Join-Path $env:TEMP ("agent-judge-" + [guid]::NewGuid().ToString('N'))
             $oldCfg = $env:OPENCODE_CONFIG
-            $pushed = $false
             try {
                 New-Item -ItemType Directory -Path $td -Force | Out-Null
                 $cfgPath = Join-Path $td 'opencode.json'
@@ -6271,30 +6285,45 @@ echo "REVIEW_B64_END"
                     [IO.File]::WriteAllText($cfgPath, [string]$TrimProfile['text'], (New-Object System.Text.UTF8Encoding $false))
                 }
                 if (Test-Path -LiteralPath $cfgPath) { $env:OPENCODE_CONFIG = $cfgPath }
-                Push-Location $td; $pushed = $true
                 $tf = Join-Path $td 'judge-in.txt'
                 [System.IO.File]::WriteAllText($tf, $prompt, (New-Object System.Text.UTF8Encoding $false))
+                $outPath = Join-Path $td 'judge-out.txt'
                 $errPath = Join-Path $td 'judge.err'
-                # ★ O-199（2026-12-17 实测）：PS 5.1 在 `$ErrorActionPreference='Stop'` 下，native 命令（opencode
-                #   启动横幅写 stderr：`> build · …`）会被当成 terminating error ⇒ 被本函数 catch 吞成
-                #   `JUDGE_LOCAL_FAIL: …` 文本（call_code 仍 0）⇒ 判官回复恒 unparseable（真跑 `review -Model main` 暴露）。
-                #   ⇒ 仅本次 native 调用期间把 EAP 降为 Continue（stderr 本就重定向到 errPath），其余路径 Stop 纪律不变。
-                $prevEap = $ErrorActionPreference
-                $ErrorActionPreference = 'Continue'
-                # ★ 2027-01-01（D7-P3-2 council 真跑暴露）：PS 5.1 `-NoProfile` 下两处编码默认值把中文 prompt 毁掉：
-                #   ① `Get-Content -Raw` 无 `-Encoding UTF8` ⇒ 按 ANSI(GBK) 解码 UTF-8 字节 = 乱码；
-                #   ② `$OutputEncoding` 默认 **us-ascii** ⇒ 管道喂给 opencode 的非 ASCII 全变 `?`。
-                #   实测后果：dsv41 收到乱码 prompt ⇒ 不按 JSON 契约答、陷入工具循环（判官永不返回，挂 >15min）。
-                #   ⚠ `$exe` 是 npm shim `opencode.ps1`（`$input | & opencode.exe`）⇒ 局部 `$OutputEncoding` 只在本函数
-                #     作用域生效、**传不到 shim 的作用域**（实测仍 us-ascii）⇒ 必须写 **`$global:OutputEncoding`**，
-                #     调用后恢复。`-Encoding UTF8` 同时显式给（读侧同病）。
-                $prevOutEnc = $global:OutputEncoding
-                $global:OutputEncoding = New-Object System.Text.UTF8Encoding $false
-                try {
-                    $raw = (Get-Content -Raw -Encoding UTF8 -Path $tf | & $exe run -m $m 2>$errPath) | Out-String
-                } finally {
-                    $ErrorActionPreference = $prevEap
-                    $global:OutputEncoding = $prevOutEnc
+                # 真可执行体：npm shim `opencode.ps1` → node_modules\@opencode\cli\bin\opencode.exe（实测布局）；
+                # 找不到真 exe ⇒ 回退 powershell -File 跑 shim（仍走 Start-Process，超时语义不变）。
+                $runExe = $exe
+                $runArgs = @('run', '--standalone', '-m', $m)
+                if ($exe -match '\.ps1$') {
+                    $realExe = Join-Path (Split-Path -Parent $exe) 'node_modules\@opencode\cli\bin\opencode.exe'
+                    if (Test-Path -LiteralPath $realExe) { $runExe = $realExe }
+                    else { $runExe = 'powershell.exe'; $runArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $exe) + $runArgs }
+                }
+                $argStr = (($runArgs | ForEach-Object { if ([string]$_ -match '\s') { '"' + ([string]$_ -replace '"', '\"') + '"' } else { [string]$_ } }) -join ' ')
+                $timeoutMs = if ($timeoutS -gt 0) { $timeoutS * 1000 } else { 600 * 1000 }
+                $proc = Start-Process -FilePath $runExe -ArgumentList $argStr -WorkingDirectory $td `
+                    -RedirectStandardInput $tf -RedirectStandardOutput $outPath -RedirectStandardError $errPath `
+                    -WindowStyle Hidden -PassThru
+                if (-not $proc.WaitForExit($timeoutMs)) {
+                    # 超时：杀进程树（含 opencode 子进程）；返回不可解析文本（与 egress timeout 同语义，走既有 JSON 重试/失败路）
+                    try {
+                        Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/PID', [string]$proc.Id, '/T', '/F') `
+                            -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue | Out-Null
+                    } catch { }
+                    try { [void]$proc.WaitForExit(5000) } catch { }
+                    if ($Facts) { $Facts['trim_error'] = 'local-timeout' }
+                    return ("JUDGE_LOCAL_TIMEOUT: opencode run --standalone 超过 $([int]($timeoutMs / 1000))s 未返回（已 taskkill /T /F 进程树）")
+                }
+                $raw = ''
+                if (Test-Path -LiteralPath $outPath) {
+                    $raw = [string](Get-Content -Raw -Encoding UTF8 -Path $outPath)
+                }
+                if ([string]::IsNullOrWhiteSpace($raw)) {
+                    # stdout 空（异常退出）⇒ 回传 stderr 摘要（仍不可解析 ⇒ 触发既有重试/失败路），避免静默空串
+                    $errTxt = ''
+                    if (Test-Path -LiteralPath $errPath) { $errTxt = [string](Get-Content -Raw -Encoding UTF8 -Path $errPath) }
+                    if (-not [string]::IsNullOrWhiteSpace($errTxt)) {
+                        return ("JUDGE_LOCAL_FAIL: " + $errTxt.Trim())
+                    }
                 }
                 if ($Facts -and $TrimProfile) {
                     $Facts['trimmed'] = 'true'; $Facts['profile_sha256'] = [string]$TrimProfile['sha256']
@@ -6306,7 +6335,6 @@ echo "REVIEW_B64_END"
                 return ("JUDGE_LOCAL_FAIL: " + $_.Exception.Message)
             }
             finally {
-                if ($pushed) { Pop-Location }
                 $env:OPENCODE_CONFIG = $oldCfg
                 Remove-Item $td -Recurse -Force -ErrorAction SilentlyContinue | Out-Null
             }

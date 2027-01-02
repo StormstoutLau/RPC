@@ -368,7 +368,7 @@ def main() -> int:
         "timeout -k 10 $timeout opencode run -m",
         "timeout -k 10 $continueTimeout opencode run --continue",
         'timeout -k 10 "$BUDGET" claude',
-        "timeout -k 10 $timeoutS opencode run -m"))
+        "timeout -k 10 $timeoutS opencode run --standalone -m"))
     need("O-48 4 处生产派发命令位都已加 `-k`（主路/续跑/claude 备路/judge）",
          o48_sites == 4,
          f"只命中 {o48_sites}/4 ⇒ 有命令位漏改（漏的那个悬挂时永不返回）")

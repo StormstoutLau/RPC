@@ -4,8 +4,8 @@
 # ⚠ 强度诚实: 仅当已 push 且历史被他人见证时成立; 持推送凭据者可改写 — 非密码学不可否认
 entries=387
 head_run=dogfood/202701020018493552
-head_digest=8bb8f299ff85d240652ab023e2824a932143dc0dfd70700f29ecd5c857da8793
-chain_sha256=fb668b623eed9d1bb1e3a4f293dd2f1c37c0b67ce46201a8dca372b8c745ffcd
-cold_sha256=fb668b623eed9d1bb1e3a4f293dd2f1c37c0b67ce46201a8dca372b8c745ffcd
+head_digest=255844488ada257b53d5585cf6f2759bbf0d0981fd41c78e919130de88473ebe
+chain_sha256=be2bca3037e056eeea5b4be53a26a30ba05aa7ff2571ee940776a1094b2f68c1
+cold_sha256=be2bca3037e056eeea5b4be53a26a30ba05aa7ff2571ee940776a1094b2f68c1
 recipe=v1
-generated_at=2027-01-02T01:17:08
+generated_at=2027-01-02T12:02:58

@@ -2054,10 +2054,11 @@ Assert-True "sr-13 有显式放行通道（不是偷偷放行）" (
 $jT = [ordered]@{
     # ★ D7-P3-2（2026-12-13）：补 `compliance` —— `Select-Reviewer` 现在**参与敏感度筛选**
     #   （真实 `JUDGE_TABLE` 每条都声明它；缺声明 ⇒ fail-closed 拒，见 cj-16）。
-    # ★ O-197（2026-12-17）：`rpc-v4flash` 已从真表移除（O-198），夹具镜像真表改 `flash-next`；
-    #   `main`/`flash-next` 同 `backend`（C 站 halogen `qwen3.8-flash-next`）⇒ 去重后只算一票。
+    # ★ O-197（2026-12-17）：`rpc-v4flash` 已从真表移除（O-198），夹具镜像真表改 `flash-next`。
+    # ★ 2027-01-02：`main` backend 改 `a-halogen:qwen3.8-flash-next`（A 站 halogen qwen），与 `flash-next`
+    #   （历史标签 `c-halogen:qwen3.8-flash-next`）键不同 ⇒ fn-5 期望 Count=2；同后端去重由 cj-3/ultra+free-1m 守。
     'ultra'       = @{ egress = $true;  id = 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'; compliance = 'public,sanitized' }
-    'main'        = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all'; backend = 'c-halogen:qwen3.8-flash-next' }
+    'main'        = @{ egress = $false; id = 'main-opencode-cli'; compliance = 'all'; backend = 'a-halogen:qwen3.8-flash-next' }
     'm27'         = @{ egress = $false; id = 'local/m27-q4ks'; compliance = 'all' }
     'flash-next'  = @{ egress = $false; id = 'local/qwen3.8-flash-next'; compliance = 'all'; backend = 'c-halogen:qwen3.8-flash-next' }
 }
@@ -2128,19 +2129,20 @@ Assert-True ("fn-1 ★真表 `flash-next` 字段正确（A 站 halogen / http-lo
     $fnj['compliance'] -eq 'all' -and [int]$fnj['maxtokens'] -eq 16384)
 $mainBk = if ($Script:JUDGE_TABLE.ContainsKey('main')) { [string]$Script:JUDGE_TABLE['main']['backend'] } else { '' }
 $fnBk = if ($fnj) { [string]$fnj['backend'] } else { '' }
-Assert-True ("fn-2 ★`main` 与 `flash-next` 同后端标识 (actual main='$mainBk' flash-next='$fnBk')") (
-    $mainBk -and $fnBk -and ($mainBk -eq $fnBk))
+Assert-True ("fn-2 ★`main` 后端 = A 站 halogen qwen3.8-flash-next（backend=a-halogen:qwen3.8-flash-next；2027-01-02 主控改回 local/qwen3.8-flash-next）(actual main='$mainBk' flash-next='$fnBk')") (
+    $mainBk -eq 'a-halogen:qwen3.8-flash-next' -and $fnBk -eq 'c-halogen:qwen3.8-flash-next' -and ($mainBk -ne $fnBk))
 Assert-True "fn-3 ★真表无 `rpc-v4flash`（O-198 退役移除）" (-not $Script:JUDGE_TABLE.ContainsKey('rpc-v4flash'))
 Assert-True "fn-4 `m27` 保留（O-198 仅加互斥注记，非死条目）" ($Script:JUDGE_TABLE.ContainsKey('m27'))
-# 同后端去重（行为断言，吃**真表条目**）：main + flash-next 只算一票 ⇒ Count=2 时 short=true
+# 不同 backend 键（行为断言，吃**真表条目**）：2027-01-02 起 main=a-halogen:qwen3.8-flash-next / flash-next=c-halogen:qwen3.8-flash-next
+#   ⇒ 两键字符串不同，Count=2 应能同时入选（不去重成 1 票）；同后端去重仍由下方 cj-3 / ultra+free-1m 守。
 $jTbk = [ordered]@{}
 foreach ($a in @('main', 'flash-next')) {
     if ($Script:JUDGE_TABLE.ContainsKey($a)) { $jTbk[$a] = $Script:JUDGE_TABLE[$a] }
 }
 $sBk = Select-Reviewer -ProducerModel 'local/x' -Table $jTbk -PreferAlias 'main' -Sensitivity 'public' -Count 2
-Assert-True ("fn-5 ★同后端去重：main+flash-next（真表条目）Count=2 ⇒ 只选 1 个且 short=true (picked=" +
+Assert-True ("fn-5 ★main+flash-next（真表条目，已非同后端）Count=2 ⇒ 同时入选 2 个且 short=false (picked=" +
              ((@($sBk['picked']) | ForEach-Object { $_.alias }) -join ',') + "; short=$($sBk['short']))") (
-    $sBk['ok'] -and @($sBk['picked']).Count -eq 1 -and $sBk['short'] -and @($sBk['picked'])[0].alias -eq 'main')
+    $sBk['ok'] -and @($sBk['picked']).Count -eq 2 -and (-not $sBk['short']))
 Assert-True "fn-6 unknown-judge 报错名单动态取自 JUDGE_TABLE（不再硬编码）" (
     $content.Contains('JUDGE_TABLE.Keys) | Sort-Object') -and -not $content.Contains('rpc-v4flash'))
 
@@ -3886,13 +3888,34 @@ if (Get-Command Resolve-LoadedMatch -ErrorAction SilentlyContinue) {
         (Resolve-LoadedMatch -Snapshot $snapJsonNo -JudgeId 'local/qwen3.8-flash-next') -eq 'none')
 } else { Assert-True "perm⑨: Resolve-LoadedMatch 存在（Round4）" $false }
 
-# ★ O-199（2026-12-17）：IRL 接线钉 —— `Invoke-Judge` local 分支须在 native opencode 调用期间把
-#   `$ErrorActionPreference` 降为 Continue（PS5.1 下 EAP=Stop 会把 opencode 写 stderr 的启动横幅
-#   当 terminating error ⇒ 被 catch 吞成 JUDGE_LOCAL_FAIL 文本 ⇒ 判官回复恒 unparseable）。
-Assert-True "o199-1 接线：Invoke-Judge local 分支临时降 EAP=Continue 包住 native opencode 调用" (
-    $content.Contains('$ErrorActionPreference = ''Continue''') -and
-    $content.Contains('$ErrorActionPreference = $prevEap') -and
-    $content.Contains('2>$errPath'))
+# ★ O-199（2026-12-17）：IRL 接线钉 —— 判官 local 分支的 native opencode 调用不得让 PS5.1 EAP=Stop
+#   把 stderr 横幅当 terminating error（旧形态 = EAP=Continue 包住 PS 管道调用）。
+# ★ O-205（2027-01-02）：local 判官改走 Start-Process 文件重定向（stdin=judge-in.txt / stdout=judge-out.txt /
+#   stderr=judge.err）⇒ 不再经 PS 管道 native 调用，O-199 的 EAP 陷阱与 PS 5.1 管道编码坑一并消失。
+Assert-True "o199-1/o205-1 接线：Invoke-Judge local 分支走 Start-Process 文件重定向（stdin/stdout/stderr）" (
+    $content.Contains('-RedirectStandardInput $tf') -and
+    $content.Contains('-RedirectStandardOutput $outPath') -and
+    $content.Contains('-RedirectStandardError $errPath'))
+Assert-True "o205-2 反例：local 判官不再走 PS 管道 native 调用（无 `| & `$exe run`）" (
+    -not $content.Contains('| & $exe run'))
+
+# ★★ O-205（2027-01-02）：判官隔离两处修正 —— ① 两路 `--standalone`（不带时走后台 serve --service，
+#   服务不采纳 OPENCODE_CONFIG ⇒ deny-all trim 不生效、判官以 build 全工具面运行；U-6 实测）；
+#   ② local 分支超时清理（WaitForExit + taskkill /T /F；egress 站上脚本 timeout -k 10 杀进程组 + trap 清临时目录）。
+Assert-True 'o205-3 接线：egress 判官站上行 = timeout -k 10 $timeoutS opencode run --standalone -m <judge.id>' (
+    $content.Contains('timeout -k 10 $timeoutS opencode run --standalone -m "$($judge[''id''])"'))
+Assert-True 'o205-4 接线：local 判官 runArgs = run --standalone -m $m' (
+    $content.Contains("`$runArgs = @('run', '--standalone', '-m', `$m)"))
+Assert-True 'o205-5 接线：local 判官 WaitForExit($timeoutMs) 超时 + taskkill /T /F 进程树' (
+    $content.Contains('$proc.WaitForExit($timeoutMs)') -and
+    $content.Contains('taskkill.exe') -and
+    $content.Contains("'/T', '/F'"))
+Assert-True 'o205-6 接线：local 判官超时返回 JUDGE_LOCAL_TIMEOUT（不可解析 ⇒ 走既有重试/失败路）' (
+    $content.Contains('JUDGE_LOCAL_TIMEOUT'))
+Assert-True 'o205-7 接线：egress 站上脚本 trap EXIT 清理临时目录（含超时/失败路）' (
+    $content.Contains('trap ''rm -rf "`$D"'' EXIT'))
+Assert-True 'o205-8 接线：local 判官超时上限取 $timeoutS（<=0 回退 600s）' (
+    $content.Contains('$timeoutMs = if ($timeoutS -gt 0) { $timeoutS * 1000 } else { 600 * 1000 }'))
 
 # ★★ RULE-5 Round3 复审（2026-12-12）：盲判段**输入面声明完整性**（接线层源文本钉）
 #   Round1/Round2 只钉了 assertionText 的内容形态，没钉「落盘时声明了什么覆盖面」。实测缺口：
