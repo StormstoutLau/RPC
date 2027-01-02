@@ -5,7 +5,7 @@
 id: graph-shard-dependency-DESIGN
 type: design
 version: 1.0
-status: draft
+status: verified
 date: 2026-10-31
 depends: [research-graph-shard-dependency-2026-10-31]
 upstream: [ADR-0004, ADR-0009]
@@ -14,7 +14,7 @@ upstream: [ADR-0004, ADR-0009]
 
 > **Feature**: 把 `split` 的片间依赖声明（`needs=`）从**观测面**推进为**执行面**：先以 fail-closed 拒绝「声明了却忽略」，再按 Kahn 波次派发并把容量判据改为「单层最大宽度」，最后补上「片产物 → 依赖片输入」的搬运链。
 > **创建日期**: 2026-10-31
-> **状态**: draft（Step 3 设计稿；§1.3 两条语义裁定**待用户确认**，未确认前不实施乙）
+> **状态**: verified（2027-01-02：§1.3 两条语义裁定 S1/S2 已由用户批复；已按本设计实施并验收——见 [CHECKLIST.md](./CHECKLIST.md)，有条件通过，真站实测待跑）
 > **Spec 步骤**: Step 3（设计文档）→ Step 4（设计评审）
 > **基于调研**: [片间依赖边从观测到执行 · 调研](../../docs/research/2026-10-31_片间依赖边从观测到执行_调研.md)（本设计的**全部事实与外部锚点来源**）
 > **台账**: [O-184](../d6-agent-standard/OPEN-ISSUES.md)

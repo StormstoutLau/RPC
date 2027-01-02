@@ -4063,6 +4063,7 @@ if (-not (Test-Path (Join-Path $splitTmpProj 'agent-out'))) { New-Item -ItemType
 $Script:PROJECTS = @{ 'p008test' = $splitTmpProj }
 $Script:SplitSpawnLog = New-Object System.Collections.ArrayList
 $Script:SplitSpawnRc = @{}
+$Script:SplitOmitTaskDone = $false
 $Script:SplitAttachSeen = @{}
 function Start-Process {
     param([string]$FilePath, [object[]]$ArgumentList, [string]$RedirectStandardOutput, [string]$RedirectStandardError, [string]$WindowStyle, [switch]$PassThru)
@@ -4077,7 +4078,10 @@ function Start-Process {
     if ($Script:SplitSpawnRc.ContainsKey($shard)) { $rc = [int]$Script:SplitSpawnRc[$shard] }
     $fakeRun = Join-Path $splitTmpProj ("agent-out\\shard$shard-run")
     if (-not (Test-Path $fakeRun)) { New-Item -ItemType Directory -Path $fakeRun -Force | Out-Null }
-    if ($RedirectStandardOutput) { Set-Content -Path $RedirectStandardOutput -Value ("stub log shard$shard`nTASK_DONE dir=$fakeRun exit=$rc") -Encoding utf8 }
+    if ($RedirectStandardOutput) {
+        if ($Script:SplitOmitTaskDone) { Set-Content -Path $RedirectStandardOutput -Value "stub log shard$shard" -Encoding utf8 }
+        else { Set-Content -Path $RedirectStandardOutput -Value ("stub log shard$shard`nTASK_DONE dir=$fakeRun exit=$rc") -Encoding utf8 }
+    }
     $fake = New-Object psobject
     $fake | Add-Member -MemberType NoteProperty -Name Id -Value (1000 + $shard)
     $fake | Add-Member -MemberType NoteProperty -Name ExitCode -Value $rc
@@ -4086,7 +4090,7 @@ function Start-Process {
     return $fake
 }
 function New-SplitTestCard {
-    param([string]$Name, [string[]]$Decompose, [bool]$Manifest = $false, [string]$DigestMode = '')
+    param([string]$Name, [string[]]$Decompose, [bool]$Manifest = $false, [string]$DigestMode = '', [switch]$TwoSubjects)
     $p = Join-Path $env:TEMP ("agent-cli-p008-card-$Name.md")
     $lines = @('---', 'model: stub-model', 'sensitivity: public', 'readonly: true', 'timeout_s: 30', 'accept:', '  - test -s out/x.txt', 'decompose:')
     foreach ($d in $Decompose) { $lines += "  - $d" }
@@ -4098,6 +4102,11 @@ function New-SplitTestCard {
         $lines += '      path: shard-written.txt'
         $lines += '      state: out/shard-written.txt'
         if ($DigestMode) { $lines += "      digest: $DigestMode" }
+        if ($TwoSubjects) {
+            $lines += '    - name: shard-missing'
+            $lines += '      path: missing.txt'
+            $lines += '      state: out/missing.txt'
+        }
     }
     $lines += '---'
     $lines += ''
@@ -4284,6 +4293,21 @@ $x5Shard1Card = if (Test-Path (Join-Path $x5SubDir 'shard1.md')) { Get-Content (
 $x5AttachCount = @($Script:SplitSpawnLog | ForEach-Object { @($_.attach).Count } | Measure-Object -Sum).Sum
 Assert-True "XPORT⑤(无 needs 零变化): 子卡 front-matter 不派生 manifest、无 --Attach；rc=0" (
     ($rX5.rc -eq 0) -and ($x5Shard1Card -notmatch 'evidence-manifest:') -and ([int]$x5AttachCount -eq 0))
+
+# ── XPORT⑦（ERR-7：SPLIT_TRANSFER_FAIL —— 日志缺 TASK_DONE dir / 回收不全）──
+$Script:SplitSpawnRc = @{}
+$Script:SplitOmitTaskDone = $true
+$Script:SplitSpawnLog.Clear()
+$cardX7a = New-SplitTestCard -Name 'xport7a' -Manifest $true -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+$rX7a = Invoke-SplitCapture -Card $cardX7a
+$Script:SplitOmitTaskDone = $false
+Assert-True "XPORT⑦a(ERR-7 通道失败): 日志缺 TASK_DONE dir ⇒ SPLIT_TRANSFER_FAIL · 中止后续波次（仅派发 shard 1）· rc=1" (
+    ($rX7a.rc -eq 1) -and ($rX7a.out -match 'SPLIT_TRANSFER_FAIL: shard=1') -and ($Script:SplitSpawnLog.Count -eq 1))
+$Script:SplitSpawnLog.Clear()
+$cardX7b = New-SplitTestCard -Name 'xport7b' -Manifest $true -TwoSubjects -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+$rX7b = Invoke-SplitCapture -Card $cardX7b
+Assert-True "XPORT⑦b(ERR-7 回收不全): 2 声明件仅回收 1 ⇒ SPLIT_TRANSFER_FAIL 回收不全 pulled=1 expected=2 · rc=1" (
+    ($rX7b.rc -eq 1) -and ($rX7b.out -match 'SPLIT_TRANSFER_FAIL: shard=1 回收不全 pulled=1 expected=2') -and ($Script:SplitSpawnLog.Count -eq 1))
 $Script:SplitSpawnRc = @{}
 
 Write-Host "--------------------------------"

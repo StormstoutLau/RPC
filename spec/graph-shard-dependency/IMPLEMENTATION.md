@@ -5,7 +5,7 @@
 id: graph-shard-dependency-IMPLEMENTATION
 type: design
 version: 1.0
-status: draft
+status: verified
 date: 2026-10-31
 depends: [graph-shard-dependency-DESIGN]
 upstream: null
@@ -14,7 +14,7 @@ upstream: null
 
 > **Feature**: 按 DESIGN 的三期（乙 → 甲1 → 甲2）落地片间依赖边，每期**一提交且门禁全绿**。
 > **创建日期**: 2026-10-31
-> **状态**: draft（尚未开工；§1 的 P0 前置为用户确认 DESIGN §1.3 两条语义裁定）
+> **状态**: verified（2027-01-02：乙/甲1/甲2 已落地提交 `8aee7616`/`1c848948`/`74eb5726`；夹具 `FM_GOLDEN_TEST pass=863 fail=0`；见 [CHECKLIST.md](./CHECKLIST.md)）
 > **Spec 步骤**: Step 5-6
 > **基于设计**: [DESIGN.md](./DESIGN.md)
 > **基于调研**: [片间依赖边从观测到执行 · 调研](../../docs/research/2026-10-31_片间依赖边从观测到执行_调研.md)

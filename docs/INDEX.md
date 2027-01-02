@@ -308,9 +308,9 @@
 | [调研文档：strong-accept（主控站侧 golden 测试，防模型自证）](../spec/d6-agent-standard/strong-accept/RESEARCH.md) | `d6-strong-accept-RESEARCH` | design | draft | 2026-09-09 |
 | [Unsloth Studio 调研落档：A站单机模型管理后端](../spec/d6-agent-standard/unsloth-a-station.md) | `—` | spec | — | — |
 | [设计文档：ds4 (DwarfStar) 后端并入统一管理面](../spec/ds4-backend/DESIGN.md) | `ds4-backend-DESIGN` | design | draft | 2026-09-28 |
-| [审查验收 Checklist：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/CHECKLIST.md) | `graph-shard-dependency-CHECKLIST` | design | pending | 2026-10-31 |
-| [设计：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/DESIGN.md) | `graph-shard-dependency-DESIGN` | design | draft | 2026-10-31 |
-| [实施文档：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/IMPLEMENTATION.md) | `graph-shard-dependency-IMPLEMENTATION` | design | draft | 2026-10-31 |
+| [审查验收 Checklist：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/CHECKLIST.md) | `graph-shard-dependency-CHECKLIST` | design | accepted | 2026-10-31 |
+| [设计：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/DESIGN.md) | `graph-shard-dependency-DESIGN` | design | verified | 2026-10-31 |
+| [实施文档：片间依赖边从「只记录」到「可执行」](../spec/graph-shard-dependency/IMPLEMENTATION.md) | `graph-shard-dependency-IMPLEMENTATION` | design | verified | 2026-10-31 |
 | [B5i 手动模型加载层 DESIGN](../spec/infer-load/DESIGN.md) | `—` | spec | — | — |
 | [推理实例参数台账 (params-ledger)](../spec/infer-load/params-ledger.md) | `—` | spec | — | — |
 | [C 站 unsloth HIP 推理验证报告（2026-09-08）](../spec/infer-load/research/C站unsloth推理验证_20260908.md) | `—` | spec | — | — |
