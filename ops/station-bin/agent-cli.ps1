@@ -4373,6 +4373,8 @@ function Invoke-SplitTask {
     $resultsByShard = @{}
     $failedRc = @{}
     $skipped = @()
+    $shardRunDirs = @{}
+    $abortMsg = ''
     $needEdges = @($needChk.edges)
     $wallStartAll = [DateTime]::UtcNow
     for ($wIdx = 0; $wIdx -lt @($wavesInfo.waves).Count; $wIdx++) {
@@ -4425,6 +4427,22 @@ function Invoke-SplitTask {
             $lines += "  source: $($golden['source'])"
             $lines += "  cmd: $($golden['cmd'])"
         }
+        # ★★ P-008 甲2（T5）：主卡声明 evidence-manifest 且本片带 needs ⇒ 逐字派生进子卡 front-matter（否则不写，保无 needs 零变化）
+        $evmMain = $fm['evidence-manifest']
+        $evmMainSubs = @($evmMain['subjects'])
+        if (($evmMainSubs.Count -gt 0) -and (@($shardSpec.needs).Count -gt 0)) {
+            $lines += 'evidence-manifest:'
+            if ($evmMain['version']) { $lines += "  version: $($evmMain['version'])" }
+            $lines += '  subjects:'
+            foreach ($s in $evmMainSubs) {
+                $lines += "    - name: $($s['name'])"
+                if ($s['path']) { $lines += "      path: $($s['path'])" }
+                if ($s['collect']) { $lines += "      collect: $($s['collect'])" }
+                if ($s['state']) { $lines += "      state: $($s['state'])" }
+                if ($s['digest']) { $lines += "      digest: $($s['digest'])" }
+                if ([bool]$s['ephemeral']) { $lines += '      ephemeral: true' }
+            }
+        }
         $lines += '---'
         $lines += ''
         $lines += "任务描述: (shard $($i+1)/$($shards.Count) of $cid) $shardTask"
@@ -4452,6 +4470,23 @@ function Invoke-SplitTask {
         foreach ($a in @($attach)) {
             if (Test-Path $a) { $childArgs += '--Attach', ("`"$a`"") }
         }
+        # ★★ P-008 甲2（T6）：依赖片派发前把上游片 runDir 声明件拷到主控暂存目录 split-<cid>/attach/shard<i>/，以 --Attach 注入
+        foreach ($e in $ups) {
+            $uIdx = [int]$e.to_idx
+            $upRun = if ($shardRunDirs.ContainsKey($uIdx)) { [string]$shardRunDirs[$uIdx] } else { '' }
+            if (-not $upRun -or -not (Test-Path -LiteralPath $upRun)) { continue }
+            $attDir = Join-Path (Join-Path $subDir 'attach') ("shard$uIdx")
+            if (-not (Test-Path $attDir)) { New-Item -ItemType Directory -Path $attDir -Force | Out-Null }
+            foreach ($evSub in @($fm['evidence-manifest']['subjects'])) {
+                $pth = ([string]$evSub['path']).Trim()
+                if (-not $pth) { continue }
+                $srcF = Join-Path $upRun $pth
+                if (Test-Path -LiteralPath $srcF) {
+                    Copy-Item -LiteralPath $srcF -Destination (Join-Path $attDir (Split-Path $pth -Leaf)) -Force | Out-Null
+                }
+            }
+            if (Test-Path $attDir) { $childArgs += '--Attach', ("`"$attDir`"") }
+        }
             $p = Start-Process -FilePath $pshell -ArgumentList $childArgs -RedirectStandardOutput $logFile -RedirectStandardError ($logFile + '.err') -WindowStyle Hidden -PassThru
             Write-Host "SPLIT_SHARD[$($i+1)] dispatched station=$station host=$hostArg pid=$($p.Id) card=$subCard"
             $waveProcs += @{ proc = $p; idx = ($i + 1); station = $station; log = $logFile }
@@ -4473,6 +4508,61 @@ function Invoke-SplitTask {
             if (-not $ok) { $failedRc[$wp.idx] = [int]$rc }
             $resultsByShard[$wp.idx] = [pscustomobject]@{ idx = $wp.idx; station = $wp.station; rc = $rc; ok = $ok; log = $out }
             Write-Host "SPLIT_SHARD_DONE[$($wp.idx)] rc=$rc ok=$ok"
+        }
+        # ── P-008 甲2（T6）：波末回收 + 产物/摘要校验（仅主卡声明 evidence-manifest 时）──
+        $evmWaveSubs = @($fm['evidence-manifest']['subjects'])
+        if ($evmWaveSubs.Count -gt 0) {
+            $expSubs = @($evmWaveSubs | Where-Object { ([string]$_['state']).Trim() })
+            foreach ($wp in $waveProcs) {
+                $rb = $resultsByShard[$wp.idx]
+                if (-not $rb -or -not $rb.ok) { continue }
+                $sRun = ''
+                if (([string]$rb.log) -match 'TASK_DONE\s+dir=(\S+)\s+exit=') { $sRun = $Matches[1] }
+                if (-not $sRun) {
+                    Write-Host "SPLIT_TRANSFER_FAIL: shard=$($wp.idx) 日志缺 TASK_DONE dir（无法定位片 runDir）⇒ 中止后续波次"
+                    $abortMsg = 'SPLIT_TRANSFER_FAIL'; break
+                }
+                $shardRunDirs[$wp.idx] = $sRun
+                $stationWork = "$Script:WORKSPACE_ROOT/$proj"
+                $pullRes = Invoke-EvmStatePull -Subjects $evmWaveSubs -RunDir $sRun -WorkRoot $stationWork -HostName (Get-TargetHost $wp.station)
+                $pulledN = [int]$pullRes['pulled']
+                if (($expSubs.Count -gt 0) -and ($pulledN -eq 0)) {
+                    Write-Host "SPLIT_PRODUCT_MISSING: shard=$($wp.idx) 声明 $($expSubs[0]['name']) 但回收 0 件"
+                    $abortMsg = 'SPLIT_PRODUCT_MISSING'; break
+                }
+                if ($pulledN -lt $expSubs.Count) {
+                    Write-Host "SPLIT_TRANSFER_FAIL: shard=$($wp.idx) 回收不全 pulled=$pulledN expected=$($expSubs.Count)"
+                    $abortMsg = 'SPLIT_TRANSFER_FAIL'; break
+                }
+                foreach ($sub in $expSubs) {
+                    $pth = ([string]$sub['path']).Trim()
+                    if (-not $pth) { continue }
+                    $file = Join-Path $sRun $pth
+                    if (-not (Test-Path -LiteralPath $file)) { continue }
+                    $dg = ([string]$sub['digest']).Trim()
+                    if (-not $dg) { continue }
+                    $actual = 'sha256:' + (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower()
+                    if ($dg -match '^sha256:([0-9a-fA-F]{64})$') {
+                        if ($actual -ne ('sha256:' + $Matches[1].ToLower())) {
+                            Write-Host "SPLIT_DIGEST_MISMATCH: shard=$($wp.idx) $pth expected=$dg actual=$actual"
+                            $abortMsg = 'SPLIT_DIGEST_MISMATCH'; break
+                        }
+                    } elseif ($dg -ne 'sha256') {
+                        Write-Host "SPLIT_DIGEST_MISMATCH: shard=$($wp.idx) $pth expected=$dg actual=$actual"
+                        $abortMsg = 'SPLIT_DIGEST_MISMATCH'; break
+                    }
+                }
+                if ($abortMsg) { break }
+            }
+        }
+        if ($abortMsg) { break }
+    }
+    if ($abortMsg) {
+        for ($i = 0; $i -lt $shards.Count; $i++) {
+            if (-not $resultsByShard.ContainsKey($i + 1)) {
+                $resultsByShard[$i + 1] = [pscustomobject]@{ idx = ($i + 1); station = ''; rc = 'SKIPPED'; ok = $false; log = '' }
+                $skipped += @{ shard = ($i + 1); needs = ''; upstream = 0; rc = -1 }
+            }
         }
     }
     $wallMS = ([DateTime]::UtcNow - $wallStartAll).TotalMilliseconds

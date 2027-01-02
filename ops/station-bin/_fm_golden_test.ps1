@@ -4075,7 +4075,9 @@ function Start-Process {
     [void]$Script:SplitSpawnLog.Add(@{ shard = $shard; card = $cardArg; args = $al; attach = @($att) })
     $rc = 0
     if ($Script:SplitSpawnRc.ContainsKey($shard)) { $rc = [int]$Script:SplitSpawnRc[$shard] }
-    if ($RedirectStandardOutput) { Set-Content -Path $RedirectStandardOutput -Value "stub log shard$shard" -Encoding utf8 }
+    $fakeRun = Join-Path $splitTmpProj ("agent-out\\shard$shard-run")
+    if (-not (Test-Path $fakeRun)) { New-Item -ItemType Directory -Path $fakeRun -Force | Out-Null }
+    if ($RedirectStandardOutput) { Set-Content -Path $RedirectStandardOutput -Value ("stub log shard$shard`nTASK_DONE dir=$fakeRun exit=$rc") -Encoding utf8 }
     $fake = New-Object psobject
     $fake | Add-Member -MemberType NoteProperty -Name Id -Value (1000 + $shard)
     $fake | Add-Member -MemberType NoteProperty -Name ExitCode -Value $rc
@@ -4207,6 +4209,81 @@ Assert-True "NEEDS-甲1(join.json): skipped_count=2 · status=skipped · waves=[
 $mergedFail = if ($lastSplitDir) { Get-Content (Join-Path $lastSplitDir.FullName 'merged-output.txt') -Raw } else { '' }
 Assert-True "NEEDS-甲1(merged): 跳过片写占位行 rc=SKIPPED（不伪装成通过）" (
     ($mergedFail -match 'shard 2 \(skipped\) rc=SKIPPED') -and ($mergedFail -match 'shard 3 \(skipped\) rc=SKIPPED'))
+$Script:SplitSpawnRc = @{}
+
+# ── XPORT①–⑥（甲2：manifest 派生 + 波末回收 + --Attach 注入 + digest 校验）──
+$Script:SplitStationWork = Join-Path $env:TEMP 'agent-cli-p008-workroot'
+if (Test-Path $Script:SplitStationWork) { Remove-Item $Script:SplitStationWork -Recurse -Force }
+New-Item -ItemType Directory -Path (Join-Path $Script:SplitStationWork 'out') -Force | Out-Null
+Set-Content -Path (Join-Path $Script:SplitStationWork 'out/shard-written.txt') -Value 'upstream product v1' -Encoding utf8
+function Invoke-EvmStatePull {
+    param($Subjects, [string]$RunDir, [string]$WorkRoot, [string]$HostName = '', [string]$RemoteUser = '')
+    $pulled = 0; $rejected = 0
+    foreach ($sub in @($Subjects)) {
+        $st = ([string]$sub['state']).Trim()
+        $rp = ([string]$sub['path']).Trim()
+        if (-not $st -or -not $rp) { continue }
+        $src = Join-Path $Script:SplitStationWork $st
+        $dst = Join-Path $RunDir $rp
+        if (Test-Path -LiteralPath $src) {
+            $dDir = Split-Path $dst -Parent
+            if (-not (Test-Path $dDir)) { New-Item -ItemType Directory -Path $dDir -Force | Out-Null }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            $pulled++
+        } else { $rejected++ }
+    }
+    return [ordered]@{ pulled = $pulled; rejected = $rejected }
+}
+
+$Script:SplitSpawnRc = @{}
+$Script:SplitSpawnLog.Clear()
+$cardX1 = New-SplitTestCard -Name 'xport1' -Manifest $true -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+Remove-Item -LiteralPath (Join-Path $Script:SplitStationWork 'out/shard-written.txt') -Force -ErrorAction SilentlyContinue
+$rX1 = Invoke-SplitCapture -Card $cardX1
+Assert-True "XPORT①(上游零产物): 回收 0 件 ⇒ SPLIT_PRODUCT_MISSING · 中止后续波次（仅派发 shard 1）· rc=1" (
+    ($rX1.rc -eq 1) -and ($rX1.out -match 'SPLIT_PRODUCT_MISSING: shard=1') -and ($Script:SplitSpawnLog.Count -eq 1))
+Set-Content -Path (Join-Path $Script:SplitStationWork 'out/shard-written.txt') -Value 'upstream product v1' -Encoding utf8
+
+$Script:SplitSpawnLog.Clear()
+$cardX2 = New-SplitTestCard -Name 'xport2' -Manifest $true -DigestMode ('sha256:' + ('0' * 64)) -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+$rX2 = Invoke-SplitCapture -Card $cardX2
+Assert-True "XPORT②(摘要不符): digest 显式声明且不符 ⇒ SPLIT_DIGEST_MISMATCH · 中止（仅派发 shard 1）· rc=1" (
+    ($rX2.rc -eq 1) -and ($rX2.out -match 'SPLIT_DIGEST_MISMATCH: shard=1') -and ($Script:SplitSpawnLog.Count -eq 1))
+
+$Script:SplitSpawnLog.Clear()
+$cardX3 = New-SplitTestCard -Name 'xport3' -Manifest $true -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+$rX3 = Invoke-SplitCapture -Card $cardX3
+$x3Spawn = @($Script:SplitSpawnLog | Where-Object { $_.shard -eq 2 })
+$x3Attach = @()
+if ($x3Spawn.Count -gt 0) { $x3Attach = @($x3Spawn[0].attach | ForEach-Object { [string]$_ }) }
+Assert-True "XPORT③(产物可见): 正常回收 + 依赖片 --Attach 注入（attach 目录含上游件）· rc=0 · 派发 2 片" (
+    ($rX3.rc -eq 0) -and ($Script:SplitSpawnLog.Count -eq 2) -and ($x3Attach.Count -eq 1) -and
+    (Test-Path (Join-Path $x3Attach[0] 'shard-written.txt')))
+Assert-True "XPORT⑥(跨站路径): attach 目录位于 split-<cid>/attach/shard1" (
+    ($x3Attach.Count -eq 1) -and ($x3Attach[0] -match 'split-[^\\/]+[\\/]attach[\\/]shard1$'))
+$x3SubDir = Join-Path $Script:TMP_ROOT 'split-agent-cli-p008-card-xport3'
+$x3Shard2Card = if (Test-Path (Join-Path $x3SubDir 'shard2.md')) { Get-Content (Join-Path $x3SubDir 'shard2.md') -Raw } else { '' }
+$x3Shard1Card = if (Test-Path (Join-Path $x3SubDir 'shard1.md')) { Get-Content (Join-Path $x3SubDir 'shard1.md') -Raw } else { '' }
+Assert-True "XPORT③(T5 派生): 仅带 needs 的子卡（shard2）派生 evidence-manifest；无 needs 的 shard1 不派生" (
+    ($x3Shard2Card -match 'evidence-manifest:') -and ($x3Shard1Card -notmatch 'evidence-manifest:'))
+
+$Script:SplitSpawnLog.Clear()
+$cardX4 = New-SplitTestCard -Name 'xport4' -Manifest $false -Decompose @('subject=X1 | 任务1', 'subject=X2 | needs=X1 | 任务2')
+$rX4 = Invoke-SplitCapture -Card $cardX4
+$x4SubDir = Join-Path $Script:TMP_ROOT 'split-agent-cli-p008-card-xport4'
+$x4Shard2Card = if (Test-Path (Join-Path $x4SubDir 'shard2.md')) { Get-Content (Join-Path $x4SubDir 'shard2.md') -Raw } else { '' }
+$x4AttachCount = @($Script:SplitSpawnLog | Where-Object { $_.shard -eq 2 } | ForEach-Object { @($_.attach).Count } | Measure-Object -Sum).Sum
+Assert-True "XPORT④(无 manifest): 不派生、不改子卡、无 --Attach；行为与甲1一致（rc=0 · 派发 2 片）" (
+    ($rX4.rc -eq 0) -and ($Script:SplitSpawnLog.Count -eq 2) -and ($x4Shard2Card -notmatch 'evidence-manifest:') -and ([int]$x4AttachCount -eq 0))
+
+$Script:SplitSpawnLog.Clear()
+$cardX5 = New-SplitTestCard -Name 'xport5' -Manifest $true -Decompose @('subject=X1 | 任务1', 'subject=X2 | 任务2')
+$rX5 = Invoke-SplitCapture -Card $cardX5
+$x5SubDir = Join-Path $Script:TMP_ROOT 'split-agent-cli-p008-card-xport5'
+$x5Shard1Card = if (Test-Path (Join-Path $x5SubDir 'shard1.md')) { Get-Content (Join-Path $x5SubDir 'shard1.md') -Raw } else { '' }
+$x5AttachCount = @($Script:SplitSpawnLog | ForEach-Object { @($_.attach).Count } | Measure-Object -Sum).Sum
+Assert-True "XPORT⑤(无 needs 零变化): 子卡 front-matter 不派生 manifest、无 --Attach；rc=0" (
+    ($rX5.rc -eq 0) -and ($x5Shard1Card -notmatch 'evidence-manifest:') -and ([int]$x5AttachCount -eq 0))
 $Script:SplitSpawnRc = @{}
 
 Write-Host "--------------------------------"
