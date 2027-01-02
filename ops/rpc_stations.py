@@ -905,6 +905,9 @@ STATION_CMD = (
     "~/.config/opencode/opencode.jsonc 2>/dev/null || true; "
     "printf '\\n[bproc]\\n'; ps -eo pid=,ppid=,comm=,args= 2>/dev/null "
     "| awk '$3 ~ /^(cc-connect|claude)$/' | head -6; "
+    # (n) 拉起前 OOM 保护（O-196 收口，2027-01-02）—— `llama-server@.service` 的有效 OOMScoreAdjust（含 drop-in）。
+    #   ⚠ 读不出/无输出 ⇒ 该段为空 ⇒ 门禁侧 `_parse_station_oom` 返回 None ⇒ warn「未取证」（不静默通过）。
+    "printf '\\n[oom]\\n'; systemctl show llama-server@m27-q4ks.service -p OOMScoreAdjust 2>/dev/null | head -1; "
 )
 # 刻意不取 infer-list: (1) 它自身约 10s+, 三站并行也要 30s+ (实测全量从 31s 涨到 60s);
 # (2) 判定"别名在该站是否可用"本来就该看 conf —— infer-load 读的正是
@@ -1143,6 +1146,43 @@ def _is_loopback_addr(a):
     "只覆盖 loopback + 已知 owner")。纯函数 ⇒ 可离线单测。"""
     s = str(a or "").strip()
     return s.startswith("127.") or s in ("::1", "[::1]", "localhost")
+
+
+# ── O-196 收口（2027-01-02）：拉起前 OOM 保护真值 ────────────────────────────
+#   2026-12-12 实测：llama-server(oom_score_adj=0) 触发全局 OOM 却存活，halogen 容器 flash_serve(500) 被杀
+#   ⇒ killer 杀错人。修法 = `llama-server@.service` 加 `OOMScoreAdjust=1000`（OOM 时优先杀触发者）。
+#   ⚠ 2027-01-02 收口实测：A 站 2026-12-14 已加，**B/C 两站缺**（`systemctl show` = 0）⇒ 已补齐三站一致；
+#   本判据锁「三站都 = 1000」，防再漂移（真值只此一处定义）。
+LLAMA_OOM_SCORE_ADJ = 1000
+
+
+def _parse_station_oom(raw):
+    """解析 STATION_CMD `[oom]` 段（`OOMScoreAdjust=1000`）⇒ int；空/坏 ⇒ None（判据报「未取证」）。"""
+    for line in str(raw or "").splitlines():
+        s = line.strip()
+        if s.startswith("OOMScoreAdjust="):
+            try:
+                return int(s.split("=", 1)[1])
+            except ValueError:
+                return None
+    return None
+
+
+def validate_station_oom(station, val):
+    """O-196：单站 `llama-server@.service` 的 `OOMScoreAdjust` 判定（纯函数 ⇒ 可离线正反夹测）。
+
+    返回 `(detail, warn, info, n)`：
+      · `val is None`（探针缺失/解析失败）⇒ warn「未取证」、n=0（判不了 ≠ 通过）；
+      · `val != 1000` ⇒ detail（FAIL 级）；
+      · `val == 1000` ⇒ info + n=1。
+    """
+    if val is None:
+        return [], [f"{station} 站 llama-server@.service 的 OOMScoreAdjust 未取证"
+                    f"（systemctl show 无输出/解析失败 ⇒ 判不了 ≠ 通过）"], [], 0
+    if val != LLAMA_OOM_SCORE_ADJ:
+        return [f"{station} 站 llama-server@.service OOMScoreAdjust={val} ≠ 基线 {LLAMA_OOM_SCORE_ADJ}"
+                f"（O-196：OOM 时须优先杀触发者 llama-server，而不是 halogen 容器）"], [], [], 1
+    return [], [], [f"{station} 站 llama-server@.service OOMScoreAdjust={val}（O-196 一致）"], 1
 
 
 def check_stations(ctx):
@@ -1586,6 +1626,16 @@ def check_stations(ctx):
             info += i
             ocperm_checked += n
 
+    # (n) 拉起前 OOM 保护（O-196 收口，2027-01-02）—— 三站 `llama-server@.service` 的 OOMScoreAdjust 须 = 1000。
+    #   为什么必须有：A 站 2026-12-14 已加，B/C 漏（2027-01-02 实测 = 0）⇒ 仅靠「改了 A」没有判据盯三站。
+    oom_checked = 0
+    for st in reach:
+        d_o, w_o, i_o, n_o = validate_station_oom(st, _parse_station_oom(live[st].get("oom")))
+        detail += d_o
+        warn += w_o
+        info += i_o
+        oom_checked += n_o
+
     # (h) LAN 地址对账 (ADR-0006 v1.1 · D6, 2026-09-29) —— 两个面：
     #     ① master 侧**名字绑定**（`ssh -G <别名>` == net.yaml 的 ip；D1 的资产，纯本地展开）；
     #     ② ★ **站上实况**（站上 `ip -4 -o addr` 的 LAN 地址 == net.yaml 的 ip；D6 新增）。
@@ -1695,7 +1745,7 @@ def check_stations(ctx):
             f"/weight{sum(1 for st in reach for _ in (live[st].get('mpath') or '').splitlines())}"
             f"/orph{orphan_checked}"
             f"/orphx{orph2_checked}"
-            f"/mcp{mcp_checked}/perm{perm_checked}/ocperm{ocperm_checked}/bridge{bridge_checked}"
+            f"/mcp{mcp_checked}/perm{perm_checked}/ocperm{ocperm_checked}/bridge{bridge_checked}/oom{oom_checked}"
             # ★ O-70 (2026-09-26): 把**第二类的 stale 条数**也放进 note —— 此前 note 只有 `orphx`
             #   （= 探针**见到几行**，与年龄无关），而"有几条超阈值"只在 >0 时才出现在 info 里
             #   ⇒ 采样时无法**直接读**这个数（只能靠"info 里有没有那行"，脆弱）。
