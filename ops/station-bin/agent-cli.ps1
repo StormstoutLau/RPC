@@ -4037,7 +4037,7 @@ exit `$FINAL_RC
 #     · 片→站映射 = `Pool[$i % Pool.Count]`（**必须走 `.Count`**，不得写字面量）。
 function Get-SplitDispatchPlan {
     param(
-        [int]$ShardCount,
+        [int]$Width,
         [string[]]$StationPool = $Script:STATION_POOL,
         [int]$LegsPerStation = 1
     )
@@ -4046,10 +4046,10 @@ function Get-SplitDispatchPlan {
     $cap = $pool.Count * $LegsPerStation
     $assign = @()
     if ($pool.Count -gt 0) {
-        for ($i = 0; $i -lt $ShardCount; $i++) { $assign += $pool[$i % $pool.Count] }
+        for ($i = 0; $i -lt $Width; $i++) { $assign += $pool[$i % $pool.Count] }
     }
     return [pscustomobject]@{
-        ok          = (($pool.Count -gt 0) -and ($ShardCount -le $cap))
+        ok          = (($pool.Count -gt 0) -and ($Width -le $cap))
         capacity    = $cap
         assignments = $assign
     }
@@ -4187,6 +4187,55 @@ function Resolve-SplitNeeds {
 }
 
 
+function Get-SplitWaves {
+    # ── ★★ P-008 甲1（DESIGN §4.1）：分片依赖的**波次**（Kahn 分层）—— **唯一计算点**（纯函数 ⇒ 离线可单测）──
+    #   输入：`$Edges` = Resolve-SplitNeeds 的 edges（@{ from=int; to_subject=str; to_idx=int }）；`$ShardCount`。
+    #   输出：@{ ok; waves=@(@(idx…),…); width_max; reasons }；边引用越界 / ShardCount<=0 ⇒ ok=$false（fail-closed）。
+    #   ⚠ 本函数只分层（不吃卡面、不重算引用完整性）；`Invoke-SplitTask` 不得就地再算一遍。
+    param([object[]]$Edges, [int]$ShardCount)
+    if ($ShardCount -le 0) {
+        return @{ ok = $false; waves = @(); width_max = 0; reasons = @('ShardCount<=0') }
+    }
+    $adj = @{}; $indeg = @{}
+    for ($i = 1; $i -le $ShardCount; $i++) { $adj[$i] = @(); $indeg[$i] = 0 }
+    $reasons = @()
+    foreach ($e in @($Edges)) {
+        $f = [int]$e.from; $t = [int]$e.to_idx
+        if (($f -lt 1) -or ($f -gt $ShardCount) -or ($t -lt 1) -or ($t -gt $ShardCount)) {
+            $reasons += ("边越界: from=$f to=$t (ShardCount=$ShardCount)")
+            continue
+        }
+        # 边语义：from = 依赖方（下游），to_idx = 被依赖方（上游）⇒ 邻接表 = 上游 → 下游，入度 = 未满足上游数
+        $adj[$t] += $f
+        $indeg[$f] = [int]$indeg[$f] + 1
+    }
+    if ($reasons.Count -gt 0) {
+        return @{ ok = $false; waves = @(); width_max = 0; reasons = @($reasons) }
+    }
+    $waves = @()
+    $ready = @(1..$ShardCount | Where-Object { [int]$indeg[$_] -eq 0 } | Sort-Object)
+    $done = 0
+    while ($ready.Count -gt 0) {
+        $wave = @($ready | Sort-Object -Unique)
+        $waves += , @($wave)
+        $next = @()
+        foreach ($n in $wave) {
+            $done++
+            foreach ($k in @($adj[$n])) {
+                $indeg[$k] = [int]$indeg[$k] - 1
+                if ([int]$indeg[$k] -eq 0) { $next += $k }
+            }
+        }
+        $ready = @($next | Sort-Object -Unique)
+    }
+    if ($done -lt $ShardCount) {
+        return @{ ok = $false; waves = @(); width_max = 0; reasons = @("环: 仅 $done/$ShardCount 片可分层") }
+    }
+    $wmax = 0
+    foreach ($w in $waves) { if (@($w).Count -gt $wmax) { $wmax = @($w).Count } }
+    return @{ ok = $true; waves = @($waves); width_max = $wmax; reasons = @() }
+}
+
 function Invoke-SplitTask {
     param(
         [string]$proj,
@@ -4229,9 +4278,10 @@ function Invoke-SplitTask {
         return 2
     }
     Write-Host "SPLIT_NEEDS: n=$($decls.Count) with_needs=$($needChk.n_with_needs) status=ok"
-    # ★★ P-008 乙（DESIGN §1.3-S1）：`needs=` = 数据依赖；本版尚未支持依赖执行 ⇒ 带 `needs` 一律响亮拒绝（零子进程）
-    if ($needChk.n_with_needs -gt 0) {
-        Write-Host ("SPLIT_NEEDS_UNSUPPORTED: 本版不支持依赖执行（乙）—— card 含 needs=（$($needChk.n_with_needs) 片声明）；未派发任何子进程 [exit 2]")
+    # ★★ P-008 甲1（DESIGN §3.1/§4.1）：波次 = `Get-SplitWaves` 唯一计算点（吃 Resolve-SplitNeeds 的 edges）
+    $wavesInfo = Get-SplitWaves -Edges $needChk.edges -ShardCount $shards.Count
+    if (-not $wavesInfo.ok) {
+        Write-Host ("SPLIT_WAVES_FAIL: " + (@($wavesInfo.reasons) -join ' · ') + " [exit 2] - 波次计算失败；未派发任何子进程")
         return 2
     }
     $m = if ($model) { $model } else { if ($fm['model']) { $fm['model'] } else { '' } }
@@ -4275,9 +4325,15 @@ function Invoke-SplitTask {
     #   ⇒ ★ 本次改动 = **结构显式化 + 假边界措辞清除**；容量数值不变（3 = 3 站 × 1 腿）⇒ **行为零变化**。
     $legsPerStation = 1   # ★ 口径见 Get-SplitDispatchPlan（升 2 须先有 P0② 实测）
     $stationPool = @($Script:STATION_POOL)
-    $plan = Get-SplitDispatchPlan -ShardCount $shards.Count -StationPool $stationPool -LegsPerStation $legsPerStation
+    $plan = Get-SplitDispatchPlan -Width $wavesInfo.width_max -StationPool $stationPool -LegsPerStation $legsPerStation
     if (-not $plan.ok) {
-        Write-Host "SPLIT_INFEASIBLE: $($shards.Count) shards > split capacity $($plan.capacity) (stations $($stationPool.Count) x legs/station $legsPerStation; this is a DISPATCH-POLICY bound, NOT a physical bound; O-18 + ADR-0003) [exit 18]"
+        $badW = 0; $badK = 0
+        for ($wk = 0; $wk -lt @($wavesInfo.waves).Count; $wk++) {
+            $ww = @($wavesInfo.waves[$wk]).Count
+            if ($ww -gt $plan.capacity) { $badW = $ww; $badK = $wk + 1; break }
+        }
+        if ($badW -eq 0) { $badW = $wavesInfo.width_max; $badK = 0 }
+        Write-Host "SPLIT_INFEASIBLE: wave #$badK width $badW > split capacity $($plan.capacity) (stations $($stationPool.Count) x legs/station $legsPerStation; this is a DISPATCH-POLICY bound, NOT a physical bound; O-18 + ADR-0003) [exit 18]"
         return 18
     }
     $t0 = [DateTime]::UtcNow
@@ -4312,10 +4368,38 @@ function Invoke-SplitTask {
     $accept = @($fm['accept'])
     $golden = $fm['accept-golden']
 
-    $procs = @(); $shardFiles = @()
-    for ($i = 0; $i -lt $shards.Count; $i++) {
-        $station = $plan.assignments[$i]
-        $shardBody = [string]$shards[$i]
+    $shardFiles = @()
+    $shardStations = @{}
+    $resultsByShard = @{}
+    $failedRc = @{}
+    $skipped = @()
+    $needEdges = @($needChk.edges)
+    $wallStartAll = [DateTime]::UtcNow
+    for ($wIdx = 0; $wIdx -lt @($wavesInfo.waves).Count; $wIdx++) {
+        $wave = @($wavesInfo.waves[$wIdx])
+        $wPlan = Get-SplitDispatchPlan -Width $wave.Count -StationPool $stationPool -LegsPerStation $legsPerStation
+        $waveProcs = @()
+        $posInWave = 0
+        foreach ($shardNo in $wave) {
+            $i = [int]$shardNo - 1
+            $ups = @($needEdges | Where-Object { [int]$_.from -eq ($i + 1) })
+            $skipBy = $null
+            foreach ($e in $ups) {
+                $u = [int]$e.to_idx
+                if ($failedRc.ContainsKey($u)) { $skipBy = @{ idx = $u; rc = [int]$failedRc[$u]; subj = [string]$e.to_subject }; break }
+                $skPrev = @($skipped | Where-Object { [int]$_.shard -eq $u })
+                if ($skPrev.Count -gt 0) { $skipBy = @{ idx = $u; rc = -1; subj = [string]$e.to_subject }; break }
+            }
+            if ($skipBy) {
+                Write-Host "SPLIT_SKIPPED shard=$($i+1) needs=$($skipBy.subj) upstream=shard$($skipBy.idx) rc=$($skipBy.rc)"
+                $skipped += @{ shard = ($i + 1); needs = $skipBy.subj; upstream = $skipBy.idx; rc = $skipBy.rc }
+                $resultsByShard[$i + 1] = [pscustomobject]@{ idx = ($i + 1); station = ''; rc = 'SKIPPED'; ok = $false; log = '' }
+                continue
+            }
+            $station = $wPlan.assignments[$posInWave]
+            $posInWave++
+            $shardStations[$i + 1] = $station
+            $shardBody = [string]$shards[$i]
         # ★★ 2026-10-13（P1 · `#6` 载体①）：解析本片**声明**（`subject=<X> | <task>`）—— join 的唯一抓手；
         #   ⚠ 声明面 = **卡（作者）**（机器可控面），**不是**产物自述 —— 该"理想形态 vs 本仓映射"已**明写**（契约 §6.3，`O-145` 同款）。
         $shardSpec = Expand-DecomposeSubject $shardBody
@@ -4368,15 +4452,30 @@ function Invoke-SplitTask {
         foreach ($a in @($attach)) {
             if (Test-Path $a) { $childArgs += '--Attach', ("`"$a`"") }
         }
-        $p = Start-Process -FilePath $pshell -ArgumentList $childArgs -RedirectStandardOutput $logFile -RedirectStandardError ($logFile + '.err') -WindowStyle Hidden -PassThru
-        Write-Host "SPLIT_SHARD[$($i+1)] dispatched station=$station host=$hostArg pid=$($p.Id) card=$subCard"
-        $procs += $p
+            $p = Start-Process -FilePath $pshell -ArgumentList $childArgs -RedirectStandardOutput $logFile -RedirectStandardError ($logFile + '.err') -WindowStyle Hidden -PassThru
+            Write-Host "SPLIT_SHARD[$($i+1)] dispatched station=$station host=$hostArg pid=$($p.Id) card=$subCard"
+            $waveProcs += @{ proc = $p; idx = ($i + 1); station = $station; log = $logFile }
+        }
+        foreach ($wp in $waveProcs) { $wp.proc.WaitForExit() | Out-Null }
+        foreach ($wp in $waveProcs) {
+            $p = $wp.proc
+            $out = if (Test-Path $wp.log) { Get-Content $wp.log -Raw } else { '' }
+            # 权威退出码: 优先子进程 .ExitCode; 偶发 $null 时回退解析子任务日志序列化的远程退出码（O-26）
+            $rc = $null
+            try { $p.Refresh(); $rc = $p.ExitCode } catch { $rc = $null }
+            if ($null -eq $rc) {
+                if ($out -match 'TASK remote excode=(\d+)') { $rc = [int]$Matches[1] }
+                elseif ($out -match 'TASK_DONE\s+.*exit=(\d+)') { $rc = [int]$Matches[1] }
+                elseif ($out -match 'ACCEPT_OK=1') { $rc = 0 }
+                else { $rc = 1 }
+            }
+            $ok = ($rc -eq 0)
+            if (-not $ok) { $failedRc[$wp.idx] = [int]$rc }
+            $resultsByShard[$wp.idx] = [pscustomobject]@{ idx = $wp.idx; station = $wp.station; rc = $rc; ok = $ok; log = $out }
+            Write-Host "SPLIT_SHARD_DONE[$($wp.idx)] rc=$rc ok=$ok"
+        }
     }
-
-    # wait all sub-processes concurrently
-    $wallT0 = [DateTime]::UtcNow
-    foreach ($p in $procs) { $p.WaitForExit() | Out-Null }
-    $wallMS = ([DateTime]::UtcNow - $wallT0).TotalMilliseconds
+    $wallMS = ([DateTime]::UtcNow - $wallStartAll).TotalMilliseconds
 
     # collect + merge results
     $mergedRoot = Join-Path $projRoot 'agent-out'
@@ -4391,31 +4490,24 @@ function Invoke-SplitTask {
     New-Item -ItemType Directory -Path $mergedDir -Force | Out-Null
     $results = @()
     $allOk = $true
-    for ($i = 0; $i -lt $procs.Count; $i++) {
-        $p = $procs[$i]
-        $out = if (Test-Path ($logFile = Join-Path $subDir ("shard$($i+1).log"))) { Get-Content $logFile -Raw } else { '' }
-        # 权威退出码: 优先子进程 .ExitCode; Start-Process -PassThru 读 .ExitCode 偶发 $null (O-26,
-        #   观察到两分片功能成功但 rc 空), 故 Refresh 后回退解析子任务日志序列化的远程退出码。
-        $rc = $null
-        try { $p.Refresh(); $rc = $p.ExitCode } catch { $rc = $null }
-        if ($null -eq $rc) {
-            if ($out -match 'TASK remote excode=(\d+)') { $rc = [int]$Matches[1] }
-            elseif ($out -match 'TASK_DONE\s+.*exit=(\d+)') { $rc = [int]$Matches[1] }
-            elseif ($out -match 'ACCEPT_OK=1') { $rc = 0 }
-            else { $rc = 1 }
-        }
-        $ok = ($rc -eq 0)
-        if (-not $ok) { $allOk = $false }
-        $results += [pscustomobject]@{ idx = $i+1; station = $plan.assignments[$i]; rc = $rc; ok = $ok; log = $out }
-        Write-Host "SPLIT_SHARD_DONE[$($i+1)] rc=$rc ok=$ok"
+    for ($i = 0; $i -lt $shards.Count; $i++) {
+        $rb = $resultsByShard[$i + 1]
+        if (-not $rb) { $rb = [pscustomobject]@{ idx = ($i + 1); station = ''; rc = 'SKIPPED'; ok = $false; log = '' } }
+        if (-not $rb.ok) { $allOk = $false }
+        $results += $rb
     }
 
     # readonly merge: concatenate each shard terminal product into merged out.txt (by shard order)
     $mergedTxt = Join-Path $mergedDir 'merged-output.txt'
     $mergedBuf = [System.Collections.Generic.List[string]]::new()
     for ($i = 0; $i -lt $shards.Count; $i++) {
-        $mergedBuf.Add("===== shard $($i+1) ($($plan.assignments[$i])) rc=$($results[$i].rc) =====")
         $rb = $results[$i]
+        if ($rb.rc -eq 'SKIPPED') {
+            $mergedBuf.Add("===== shard $($i+1) (skipped) rc=SKIPPED =====")
+            $mergedBuf.Add('')
+            continue
+        }
+        $mergedBuf.Add("===== shard $($i+1) ($($rb.station)) rc=$($rb.rc) =====")
         $mergedBuf.Add($rb.log)
         $mergedBuf.Add('')
     }
@@ -4426,14 +4518,22 @@ function Invoke-SplitTask {
     #   `subject` 缺 ⇒ 报「未声明」且**禁**读成"无冲突" · **禁阈值/相似度**（`O-126`）—— 判定核 = `Resolve-SplitJoin`（纯函数）。
     $joinRows = @()
     for ($i = 0; $i -lt $shards.Count; $i++) {
-        $joinRows += @{ idx = $i + 1; station = $plan.assignments[$i]; rc = [int]$results[$i].rc
+        $jrc = if ($results[$i].rc -is [int]) { [int]$results[$i].rc } else { -1 }
+        $joinRows += @{ idx = $i + 1; station = [string]$results[$i].station; rc = $jrc
                         subject = (Expand-DecomposeSubject ([string]$shards[$i])).subject }
     }
     $join = Resolve-SplitJoin -Shards $joinRows
     $joinFile = Join-Path $mergedDir 'join.json'
     # ★★ 2026-10-16（方案 `a`）：血缘图（**观测面**）—— ★ 标「**派生非真值**」（机械由卡面 `decompose:` 重算
     #   ⇒ 不许当第二个定义点；见 `Resolve-SplitNeeds` 注释与门禁 `conclusion-ledger` 的"不新造账本"纪律）。
+    # ★★ P-008 甲1（DESIGN §6.1）：join.json 扩展 waves / width_max / skipped / skipped_count；
+    #   跳过不伪装成 ok（有 skipped 且 status 原为 ok ⇒ 记 skipped）。
     $join['needs_graph'] = @{ note = '派生非真值（机械由卡面 decompose: 重算）'; edges = @($needChk.edges) }
+    $join['waves'] = @($wavesInfo.waves)
+    $join['width_max'] = $wavesInfo.width_max
+    $join['skipped'] = @($skipped)
+    $join['skipped_count'] = @($skipped).Count
+    if ((@($skipped).Count -gt 0) -and ($join['status'] -eq 'ok')) { $join['status'] = 'skipped' }
     $join | ConvertTo-Json -Depth 6 | Set-Content $joinFile -Encoding utf8
     $jline = "SPLIT_JOIN: n=$($join.n) declared=$($join.declared) undeclared=$($join.undeclared_count) status=$($join.status)"
     if ($join.undeclared_count -gt 0) {

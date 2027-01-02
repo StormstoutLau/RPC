@@ -2990,35 +2990,35 @@ Assert-True "b3-52(先验红·同源对照): 恒 false 桩 ⇒ 非真；且**写
 #   被测 = `Get-SplitDispatchPlan`（纯函数 · 由文件头「提取全部函数定义」自动载入 ⇒ 本组是**真调用**）。
 #   钉三件：① 容量 = 站 × 腿（**"腿"真的乘进去**，用**同源对照**证非恒真）· ② 片→站映射走 `.Count`
 #   （★ 回归：本次修掉的**静默错位** = 旧代码里字面量 `% 3`）· ③ 边界不崩（空池 / 0 片 / legs<1 归一）。
-$sp2 = Get-SplitDispatchPlan -ShardCount 2 -StationPool @('A','B','C') -LegsPerStation 1
+$sp2 = Get-SplitDispatchPlan -Width 2 -StationPool @('A','B','C') -LegsPerStation 1
 Assert-True "O141-split①: 2 片/3 站/1 腿 ⇒ ok、容量 3、映射 A,B" (
     $sp2.ok -and ($sp2.capacity -eq 3) -and (($sp2.assignments -join ',') -eq 'A,B'))
 
-$sp3 = Get-SplitDispatchPlan -ShardCount 3 -StationPool @('A','B','C') -LegsPerStation 1
+$sp3 = Get-SplitDispatchPlan -Width 3 -StationPool @('A','B','C') -LegsPerStation 1
 Assert-True "O141-split②: 3 片/3 站 ⇒ ok（恰好满 ⇒ 边界含等号）" (
     $sp3.ok -and (($sp3.assignments -join ',') -eq 'A,B,C'))
 
 # ★ 先验红·同源对照：**同一个 4 片输入**，只改 legs ⇒ ok 必须翻转（证"腿"真进了容量、① 非恒真）
-$sp4a = Get-SplitDispatchPlan -ShardCount 4 -StationPool @('A','B','C') -LegsPerStation 1
-$sp4b = Get-SplitDispatchPlan -ShardCount 4 -StationPool @('A','B','C') -LegsPerStation 2
+$sp4a = Get-SplitDispatchPlan -Width 4 -StationPool @('A','B','C') -LegsPerStation 1
+$sp4b = Get-SplitDispatchPlan -Width 4 -StationPool @('A','B','C') -LegsPerStation 2
 Assert-True "O141-split③(先验红·同源对照): 4 片/3 站/legs=1 ⇒ **not ok**（容量 3）" (
     (-not $sp4a.ok) -and ($sp4a.capacity -eq 3))
 Assert-True "O141-split④: 同 4 片/legs=2 ⇒ ok、容量 6（腿乘进去了 ⇒ ③ 非恒真）" (
     $sp4b.ok -and ($sp4b.capacity -eq 6))
 
 # ★★ 回归（本次修掉的静默错位）：**池缩到 2 站** ⇒ 4 片映射必须 A,B,A,B（走 .Count，不是字面量 3）
-$sp2b = Get-SplitDispatchPlan -ShardCount 4 -StationPool @('A','B') -LegsPerStation 1
+$sp2b = Get-SplitDispatchPlan -Width 4 -StationPool @('A','B') -LegsPerStation 1
 Assert-True "O141-split⑤(回归): 池=2 站 ⇒ 4 片映射 A,B,A,B（**不得**按字面量 3 错位）" (
     (($sp2b.assignments -join ',') -eq 'A,B,A,B') -and ($sp2b.capacity -eq 2))
 
 # 边界三例：空池 / 0 片 / legs<1 归一 —— 均不得崩、且语义正确
-$spE = Get-SplitDispatchPlan -ShardCount 2 -StationPool @() -LegsPerStation 1
+$spE = Get-SplitDispatchPlan -Width 2 -StationPool @() -LegsPerStation 1
 Assert-True "O141-split⑥(边界): 空池 ⇒ not ok、容量 0、不崩" (
     (-not $spE.ok) -and ($spE.capacity -eq 0) -and (@($spE.assignments).Count -eq 0))
-$spZ = Get-SplitDispatchPlan -ShardCount 0 -StationPool @('A','B','C') -LegsPerStation 1
+$spZ = Get-SplitDispatchPlan -Width 0 -StationPool @('A','B','C') -LegsPerStation 1
 Assert-True "O141-split⑦(边界): 0 片 ⇒ ok、映射为空" (
     $spZ.ok -and (@($spZ.assignments).Count -eq 0))
-$spN = Get-SplitDispatchPlan -ShardCount 3 -StationPool @('A','B','C') -LegsPerStation 0
+$spN = Get-SplitDispatchPlan -Width 3 -StationPool @('A','B','C') -LegsPerStation 0
 Assert-True "O141-split⑧(边界): legs=0 ⇒ 归一为 1（容量 3、3 片 ok）" (
     $spN.ok -and ($spN.capacity -eq 3))
 
@@ -4039,6 +4039,10 @@ if (Get-Command Get-PermissionSection -ErrorAction SilentlyContinue) {
 #   最小桩：`Start-Process`（记录调用 + 可控 rc，绝不真起子进程）、`Resolve-Model`/`Get-BackendEgress`/
 #   `Get-SensitivityBackendReject`（不触真路由表）；其余全走真函数。
 $script:SplitOpsDir = $PSScriptRoot
+# P-008 甲1（2027-01-02）：波次唯一计算点（纯函数）—— 旧实现缺失时落「恒单波」桩（先验红：分层用例当场红）
+$gwFn = @($fns) | Where-Object { $_.Name -eq 'Get-SplitWaves' } | Select-Object -First 1
+if ($gwFn) { Invoke-Expression $gwFn.Extent.Text }
+else { function Get-SplitWaves { param([object[]]$Edges, [int]$ShardCount) return @{ ok = $true; waves = @(,@(1..$ShardCount)); width_max = $ShardCount; reasons = @() } } }
 $splitFnAst = @($fns) | Where-Object { $_.Name -eq 'Invoke-SplitTask' } | Select-Object -First 1
 if (-not $splitFnAst) { throw 'Invoke-SplitTask not found in agent-cli.ps1' }
 # Invoke-Expression 提取的函数体在 PS5.1 下 $MyInvocation.MyCommand.Path 为空 ⇒ 以真实路径字面量代入（仅夹具内）
@@ -4115,14 +4119,14 @@ function Invoke-SplitCapture {
 $Script:SplitSpawnLog.Clear()
 $cardYi1 = New-SplitTestCard -Name 'yi1' -Decompose @('subject=路由层 | 说明路由层', 'subject=缓存层 | needs=路由层 | 说明缓存层')
 $rYi1 = Invoke-SplitCapture -Card $cardYi1
-Assert-True "NEEDS-乙①: 带 1 条 needs ⇒ exit 2 · SPLIT_NEEDS_UNSUPPORTED · 零子进程" (
-    ($rYi1.rc -eq 2) -and ($rYi1.out -match 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+Assert-True "NEEDS-乙①（甲1 起：按波次派发）: 带 1 条 needs ⇒ exit 0 · 不再拒 · 派发 2 片（波次 [[1],[2]]）" (
+    ($rYi1.rc -eq 0) -and ($rYi1.out -notmatch 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 2))
 
 $Script:SplitSpawnLog.Clear()
 $cardYi2 = New-SplitTestCard -Name 'yi2' -Decompose @('subject=A层 | 说明A', 'subject=B层 | needs=A层 | 说明B', 'subject=C层 | needs=A层,B层 | 说明C')
 $rYi2 = Invoke-SplitCapture -Card $cardYi2
-Assert-True "NEEDS-乙②: 带 2 条 needs（3 片）⇒ exit 2 · SPLIT_NEEDS_UNSUPPORTED · 零子进程" (
-    ($rYi2.rc -eq 2) -and ($rYi2.out -match 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+Assert-True "NEEDS-乙②（甲1 起：按波次派发）: 带 2 条 needs（3 片）⇒ exit 0 · 派发 3 片（波次 [[1],[2,3]]）" (
+    ($rYi2.rc -eq 0) -and ($rYi2.out -notmatch 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 3))
 
 $Script:SplitSpawnLog.Clear()
 $cardYi3 = New-SplitTestCard -Name 'yi3' -Decompose @('subject=A层 | needs= | 任务A', 'subject=B层 | 任务B')
@@ -4135,6 +4139,75 @@ $cardYi4 = New-SplitTestCard -Name 'yi4' -Decompose @('subject=A层 | 任务A', 
 $rYi4 = Invoke-SplitCapture -Card $cardYi4
 Assert-True "NEEDS-乙④: 带 needs 且坏声明（悬空）⇒ 先报 SPLIT_NEEDS_FAIL（非 UNSUPPORTED）· exit 2 · 零子进程" (
     ($rYi4.rc -eq 2) -and ($rYi4.out -match 'SPLIT_NEEDS_FAIL') -and ($rYi4.out -notmatch 'SPLIT_NEEDS_UNSUPPORTED') -and ($Script:SplitSpawnLog.Count -eq 0))
+
+# ── WAVES①–⑩（甲1 纯函数 `Get-SplitWaves`：Kahn 分层 + width_max + fail-closed）──
+$wv0 = Get-SplitWaves -Edges @() -ShardCount 3
+Assert-True "WAVES①: 无边 3 片 ⇒ 单波 [[1,2,3]] · width_max=3 · ok" (
+    $wv0.ok -and (@($wv0.waves).Count -eq 1) -and ((@($wv0.waves[0]) -join ',') -eq '1,2,3') -and ($wv0.width_max -eq 3))
+$wvChain = Get-SplitWaves -Edges @(@{ from = 2; to_idx = 1 }, @{ from = 3; to_idx = 2 }) -ShardCount 3
+Assert-True "WAVES②(链): 2→1、3→2 ⇒ [[1],[2],[3]] · width_max=1" (
+    $wvChain.ok -and (@($wvChain.waves).Count -eq 3) -and ((@($wvChain.waves[0]) -join ',') -eq '1') -and ((@($wvChain.waves[1]) -join ',') -eq '2') -and ((@($wvChain.waves[2]) -join ',') -eq '3') -and ($wvChain.width_max -eq 1))
+Assert-True "WAVES⑧(先验红·同源对照): 恒单波桩在链输入上为假（waves.Count=1≠3 / width_max=3≠1）⇒ ② 非恒真" (
+    (@($wvChain.waves).Count -ne 1) -and ($wvChain.width_max -ne 3))
+$wvDia = Get-SplitWaves -Edges @(@{ from = 2; to_idx = 1 }, @{ from = 3; to_idx = 1 }, @{ from = 4; to_idx = 2 }, @{ from = 4; to_idx = 3 }) -ShardCount 4
+Assert-True "WAVES③(菱形): 2,3→1；4→2,3 ⇒ [[1],[2,3],[4]] · width_max=2" (
+    $wvDia.ok -and (@($wvDia.waves).Count -eq 3) -and ((@($wvDia.waves[0]) -join ',') -eq '1') -and ((@($wvDia.waves[1]) -join ',') -eq '2,3') -and ((@($wvDia.waves[2]) -join ',') -eq '4') -and ($wvDia.width_max -eq 2))
+$wvMulti = Get-SplitWaves -Edges @(@{ from = 3; to_idx = 1 }, @{ from = 3; to_idx = 2 }) -ShardCount 3
+Assert-True "WAVES④(多入边): 3→1,2 ⇒ [[1,2],[3]] · width_max=2" (
+    $wvMulti.ok -and (@($wvMulti.waves).Count -eq 2) -and ((@($wvMulti.waves[0]) -join ',') -eq '1,2') -and ((@($wvMulti.waves[1]) -join ',') -eq '3') -and ($wvMulti.width_max -eq 2))
+$wvBad = Get-SplitWaves -Edges @(@{ from = 1; to_idx = 5 }) -ShardCount 3
+Assert-True "WAVES⑤(越界边): to_idx=5 > ShardCount=3 ⇒ ok=false · waves 空" (
+    (-not $wvBad.ok) -and (@($wvBad.waves).Count -eq 0))
+$wvZero = Get-SplitWaves -Edges @() -ShardCount 0
+Assert-True "WAVES⑥(边界): ShardCount=0 ⇒ ok=false（fail-closed）" (
+    (-not $wvZero.ok) -and (@($wvZero.waves).Count -eq 0))
+$wvCycle = Get-SplitWaves -Edges @(@{ from = 1; to_idx = 2 }, @{ from = 2; to_idx = 1 }) -ShardCount 2
+Assert-True "WAVES⑦(自造环): 1→2、2→1 ⇒ ok=false · reasons 非空" (
+    (-not $wvCycle.ok) -and (@($wvCycle.reasons).Count -gt 0))
+$wvShuf = Get-SplitWaves -Edges @(@{ from = 3; to_idx = 2 }, @{ from = 2; to_idx = 1 }) -ShardCount 3
+Assert-True "WAVES⑨(确定性): 边序打乱 ⇒ 波次与 ② 相同（[[1],[2],[3]]）" (
+    $wvShuf.ok -and (@($wvShuf.waves).Count -eq 3) -and ((@($wvShuf.waves[0]) -join ',') -eq '1'))
+$wvOne = Get-SplitWaves -Edges @() -ShardCount 1
+Assert-True "WAVES⑩(单节点): 1 片无边 ⇒ [[1]] · width_max=1" (
+    $wvOne.ok -and (@($wvOne.waves).Count -eq 1) -and ((@($wvOne.waves[0]) -join ',') -eq '1') -and ($wvOne.width_max -eq 1))
+
+# ── O141-split⑩–⑫（甲1：波次派发 + 宽度判据 + 唯一计算点结构护栏）──
+$Script:SplitSpawnRc = @{}
+$Script:SplitSpawnLog.Clear()
+$cardSerial = New-SplitTestCard -Name 'serial4' -Decompose @('subject=S1 | 任务1', 'subject=S2 | needs=S1 | 任务2', 'subject=S3 | needs=S2 | 任务3', 'subject=S4 | needs=S3 | 任务4')
+$rSerial = Invoke-SplitCapture -Card $cardSerial
+Assert-True "O141-split⑩(串行链 4 片/宽度1): 不再 SPLIT_INFEASIBLE/UNSUPPORTED ⇒ exit 0 · 派发 4 片 · 波次 [[1],[2],[3],[4]]" (
+    ($rSerial.rc -eq 0) -and ($rSerial.out -notmatch 'SPLIT_INFEASIBLE') -and ($Script:SplitSpawnLog.Count -eq 4) -and
+    ((@($Script:SplitSpawnLog | ForEach-Object { $_.shard }) -join ',') -eq '1,2,3,4'))
+$Script:SplitSpawnLog.Clear()
+$cardWide = New-SplitTestCard -Name 'wide4' -Decompose @('subject=W1 | 任务1', 'subject=W2 | 任务2', 'subject=W3 | 任务3', 'subject=W4 | 任务4')
+$rWide = Invoke-SplitCapture -Card $cardWide
+Assert-True "O141-split⑪(宽度 4 > 容量 3): exit 18 · 日志含 wave #1 width 4 · 零子进程" (
+    ($rWide.rc -eq 18) -and ($rWide.out -match 'wave #1 width 4') -and ($Script:SplitSpawnLog.Count -eq 0))
+$splitFnNow = @($fns) | Where-Object { $_.Name -eq 'Invoke-SplitTask' } | Select-Object -First 1
+$splitFnTxt = $splitFnNow.Extent.Text
+Assert-True "O141-split⑫(结构·唯一计算点): Invoke-SplitTask 调 Get-SplitWaves / Get-SplitDispatchPlan -Width，且无就地 Kahn（indeg）实现" (
+    $splitFnTxt.Contains('Get-SplitWaves -Edges $needChk.edges -ShardCount $shards.Count') -and
+    $splitFnTxt.Contains('Get-SplitDispatchPlan -Width') -and
+    (-not ($splitFnTxt -match '\bindeg\b')) -and
+    $splitFnTxt.Contains("`$join['waves'] = @(`$wavesInfo.waves)"))
+
+# ── NEEDS-甲1（失败传播：上游 rc≠0 ⇒ 下游不派发 · SPLIT_SKIPPED · 整体 rc=1）──
+$Script:SplitSpawnLog.Clear()
+$Script:SplitSpawnRc = @{ 1 = 1 }
+$cardFail = New-SplitTestCard -Name 'failchain' -Decompose @('subject=F1 | 任务1', 'subject=F2 | needs=F1 | 任务2', 'subject=F3 | needs=F2 | 任务3')
+$rFail = Invoke-SplitCapture -Card $cardFail
+$spawnedFail = @($Script:SplitSpawnLog | ForEach-Object { $_.shard }) -join ','
+Assert-True "NEEDS-甲1(失败传播): 片1 rc=1 ⇒ 片2/3 不派发（仅派发 shard 1）· SPLIT_SKIPPED · 整体 rc=1" (
+    ($rFail.rc -eq 1) -and ($spawnedFail -eq '1') -and ($rFail.out -match 'SPLIT_SKIPPED shard=2 needs=F1 upstream=shard1 rc=1') -and ($rFail.out -match 'SPLIT_SKIPPED shard=3 needs=F2 upstream=shard2 rc=-1'))
+$lastSplitDir = Get-ChildItem (Join-Path $splitTmpProj 'agent-out') -Directory -Filter 'split-*' | Sort-Object LastWriteTime | Select-Object -Last 1
+$lastJoin = if ($lastSplitDir) { Get-Content (Join-Path $lastSplitDir.FullName 'join.json') -Raw | ConvertFrom-Json } else { $null }
+Assert-True "NEEDS-甲1(join.json): skipped_count=2 · status=skipped · waves=[[1],[2],[3]] · width_max=1" (
+    $lastJoin -and ($lastJoin.skipped_count -eq 2) -and ($lastJoin.status -eq 'skipped') -and (@($lastJoin.waves).Count -eq 3) -and ($lastJoin.width_max -eq 1))
+$mergedFail = if ($lastSplitDir) { Get-Content (Join-Path $lastSplitDir.FullName 'merged-output.txt') -Raw } else { '' }
+Assert-True "NEEDS-甲1(merged): 跳过片写占位行 rc=SKIPPED（不伪装成通过）" (
+    ($mergedFail -match 'shard 2 \(skipped\) rc=SKIPPED') -and ($mergedFail -match 'shard 3 \(skipped\) rc=SKIPPED'))
+$Script:SplitSpawnRc = @{}
 
 Write-Host "--------------------------------"
 Write-Host "FM_GOLDEN_TEST pass=$pass fail=$fail"
